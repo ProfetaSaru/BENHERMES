@@ -28,6 +28,7 @@ interface Formulario {
   supervisores_clt: string;
   funcionarios_ativos: string;
   incluir_sempre: string;
+  equipes_fora_supervisores: string;
   vinculos: string;
   argus_em: string | null;
   renomear: string;
@@ -47,6 +48,7 @@ const paraFormulario = (c: ConfigRanking | null): Formulario => ({
   supervisores_clt: (c?.supervisores_clt ?? []).join('\n'),
   funcionarios_ativos: (c?.funcionarios_ativos ?? []).join('\n'),
   incluir_sempre: (c?.incluir_sempre ?? []).join('\n'),
+  equipes_fora_supervisores: (c?.equipes_fora_supervisores ?? ['ADMINISTRATIVO']).join('\n'),
   vinculos: Object.entries(c?.vinculos_argus ?? {})
     .map(([de, para]) => `${de} = ${para}`)
     .join('\n'),
@@ -83,6 +85,7 @@ const doFormulario = (f: Formulario) => ({
   supervisores_clt: linhas(f.supervisores_clt),
   funcionarios_ativos: linhas(f.funcionarios_ativos),
   incluir_sempre: linhas(f.incluir_sempre),
+  equipes_fora_supervisores: linhas(f.equipes_fora_supervisores),
   // "ESTEIRA = ARGUS"; lado direito vazio = não é a mesma pessoa
   vinculos_argus: Object.fromEntries(
     linhas(f.vinculos)
@@ -153,7 +156,7 @@ export const RankingConfiguracao: React.FC<RankingConfiguracaoProps> = ({ config
       // O config.json do pacote não tem a escolha das IAs nem as ligações com a Argus: mantém as que estão salvas.
       // A lista de ativos importada vale até o próximo ranking, quando a Argus a substitui.
       if (json && typeof json === 'object' && config) {
-        for (const campo of ['ia', 'incluir_sempre', 'vinculos_argus'] as const) if (json[campo] === undefined) json[campo] = config[campo];
+        for (const campo of ['ia', 'incluir_sempre', 'vinculos_argus', 'equipes_fora_supervisores'] as const) if (json[campo] === undefined) json[campo] = config[campo];
       }
       await salvar(json, 'arquivo');
     } catch {
@@ -173,7 +176,7 @@ export const RankingConfiguracao: React.FC<RankingConfiguracaoProps> = ({ config
     URL.revokeObjectURL(url);
   };
 
-  const lista = ({ chave, titulo, ajuda }: { chave: 'vendedores_clt' | 'supervisores_clt' | 'funcionarios_ativos' | 'incluir_sempre' | 'feriados'; titulo: string; ajuda: string }) => (
+  const lista = ({ chave, titulo, ajuda }: { chave: 'vendedores_clt' | 'supervisores_clt' | 'funcionarios_ativos' | 'incluir_sempre' | 'equipes_fora_supervisores' | 'feriados'; titulo: string; ajuda: string }) => (
     <div className="formatter-mapping-field mapped">
       <label htmlFor={`ranking-${chave}`} className="formatter-field-label">
         {titulo} <span className="badge badge-muted">{linhas(form[chave]).length}</span>
@@ -263,6 +266,11 @@ export const RankingConfiguracao: React.FC<RankingConfiguracaoProps> = ({ config
           ajuda: form.argus_em
             ? `Atualizada sozinha pela Argus a cada ranking (última: ${new Date(form.argus_em).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}). Só é usada se a Argus não responder.`
             : 'Vem da Argus no próximo ranking. Até lá, vale esta lista (a do config.json).',
+        })}
+        {lista({
+          chave: 'equipes_fora_supervisores',
+          titulo: 'Fora do ranking de supervisores',
+          ajuda: 'Uma equipe por linha, como vem na coluna Equipe da esteira (ex.: ADMINISTRATIVO). Não aparecem nem entram no Total Geral.',
         })}
         {lista({ chave: 'incluir_sempre', titulo: 'Incluir sempre', ajuda: 'Entram mesmo sem estar ativos na Argus (nome como na esteira).' })}
         {lista({ chave: 'vendedores_clt', titulo: 'Vendedores CLT', ajuda: 'Um por linha. Quem não está aqui usa as metas de estágio.' })}

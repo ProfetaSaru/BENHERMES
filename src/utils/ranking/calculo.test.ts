@@ -21,6 +21,7 @@ const CONFIG: ConfigRanking = {
   incluir_sempre: [],
   vinculos_argus: {},
   argus_em: null,
+  equipes_fora_supervisores: [],
 };
 
 const CAB = 'Proposta;Etapa;Produto;Agente;Equipe;Valor Contrato';
@@ -143,6 +144,23 @@ describe('ranking', () => {
     expect(caio.andamento).toBe(8000);
     expect(caio.margemCartao).toBe(1);
     expect(caio.potencial).toBeCloseTo(309, 6);
+  });
+
+  it('equipe da lista "fora do ranking de supervisores" some da tabela e do total geral', () => {
+    const normal = relatorio();
+    const semA = gerarRelatorio(lerEsteira(ANDAMENTO).linhas, lerEsteira(PAGAMENTO).linhas, { ...CONFIG, equipes_fora_supervisores: [' equipe a '] }, DIA);
+    const a = normal.supervisores.find((l) => l.nome === 'EQUIPE A')!;
+    expect(semA.supervisores.map((l) => [l.posicao, l.nome])).toEqual([['1º', 'CAIO RAMOS']]);
+    expect(semA.total.portabilidade).toBeCloseTo(normal.total.portabilidade - a.portabilidade, 6);
+    expect(semA.total.andamento).toBeCloseTo(normal.total.andamento - a.andamento, 6);
+    expect(semA.vendedores).toEqual(normal.vendedores);
+  });
+
+  it('configuração salva antes do campo existir: ADMINISTRATIVO já fica fora dos supervisores', () => {
+    const { equipes_fora_supervisores: _, ...antiga } = CONFIG;
+    const pagamento = `${PAGAMENTO}\n99;Pago;PORTABILIDADE;ANA - 11;ADMINISTRATIVO;10.000,00`;
+    const r = gerarRelatorio(lerEsteira(ANDAMENTO).linhas, lerEsteira(pagamento).linhas, antiga as any, DIA);
+    expect(r.supervisores.map((l) => l.nome)).not.toContain('ADMINISTRATIVO');
   });
 
   it('total geral', () => {

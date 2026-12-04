@@ -299,7 +299,11 @@ export const gerarRelatorio = (
   // ---------------- supervisores (pela coluna Equipe)
   const sup = agregar(lista, 'equipe');
   const renomear = new Map(Object.entries(config.renomear_supervisores).map(([k, v]) => [normalizar(k), v]));
-  const candS: [string, number][] = sup.ordem.map((e) => [e, sup.dados.get(e)!.port / est.meta_supervisor]);
+  // Equipes fora do ranking de supervisores (ex.: ADMINISTRATIVO): não aparecem nem entram no Total Geral
+  const foraSup = new Set((config.equipes_fora_supervisores ?? ['ADMINISTRATIVO']).map(normalizar));
+  const candS: [string, number][] = sup.ordem
+    .filter((e) => !foraSup.has(normalizar(e)) && !foraSup.has(normalizar(renomear.get(normalizar(e)) ?? '')))
+    .map((e) => [e, sup.dados.get(e)!.port / est.meta_supervisor]);
   const supervisores = ordenarComEmpate(candS).map(([equipe, pos]) => {
     const d = sup.dados.get(equipe)!;
     const ehClt = supCLT.has(equipe);

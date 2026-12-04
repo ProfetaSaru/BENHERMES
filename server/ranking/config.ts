@@ -46,6 +46,10 @@ export const validarConfig = (bruto: unknown): { config: ConfigRanking } | { err
   if (argusEm !== null && (typeof argusEm !== 'string' || Number.isNaN(Date.parse(argusEm)) || !/^\d{4}-\d{2}-\d{2}T/.test(argusEm))) {
     return { erro: 'argus_em precisa ser uma data e hora (ISO).' };
   }
+  const foraSup = d.equipes_fora_supervisores ?? ['ADMINISTRATIVO'];
+  if (!Array.isArray(foraSup) || !foraSup.every((n: unknown) => typeof n === 'string')) {
+    return { erro: 'equipes_fora_supervisores precisa ser uma lista de nomes de equipe.' };
+  }
   const ia = d.ia ?? {};
   const grupo = (g: any): MetasGrupo => Object.fromEntries(CAMPOS_META.map((c) => [c, g[c]])) as unknown as MetasGrupo;
   return {
@@ -61,6 +65,7 @@ export const validarConfig = (bruto: unknown): { config: ConfigRanking } | { err
       incluir_sempre: incluir.map((n: string) => n.trim()).filter(Boolean),
       vinculos_argus: Object.fromEntries(Object.entries(vinculos as Record<string, string>).map(([de, para]) => [de.trim(), para.trim()]).filter(([de]) => de)),
       argus_em: argusEm,
+      equipes_fora_supervisores: foraSup.map((n: string) => n.trim()).filter(Boolean),
     },
   };
 };
