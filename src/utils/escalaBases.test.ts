@@ -234,6 +234,19 @@ describe('quinta base, reserva do dia e lote acabou', () => {
     expect(nomesDe(r.atribuicoes)).toEqual([RESERVA, 'BRUNO', 'CARLA', 'DIEGO', 'ANA']);
   });
 
+  it('equipe nova entra no lugar da RESERVA e as outras seguem o mesmo fluxo', () => {
+    const historico = [
+      ...dia('2026-12-01', [RESERVA, 'ANA', 'BRUNO', 'CARLA', 'DIEGO'], CINCO),
+      ...dia('2026-12-02', ['DIEGO', RESERVA, 'ANA', 'BRUNO', 'CARLA'], CINCO),
+    ];
+    const com5 = { bases: CINCO, pessoas: [...PESSOAS, 'EDU'], semLote: [] };
+    const r1 = realizarSorteio(com5, historico, '2026-12-03', []);
+    // sem a EDU seria [CARLA, DIEGO, RESERVA, ANA, BRUNO]: ela fica no lugar da reserva
+    expect(nomesDe(r1.atribuicoes)).toEqual(['CARLA', 'DIEGO', 'EDU', 'ANA', 'BRUNO']);
+    const r2 = realizarSorteio(com5, registrarSorteio(historico, r1), '2026-12-04', []);
+    expect(nomesDe(r2.atribuicoes)).toEqual(['BRUNO', 'CARLA', 'DIEGO', 'EDU', 'ANA']);
+  });
+
   it('texto do chat: reserva e sem lote em linhas próprias', () => {
     const r0 = realizarSorteio(cadastro(), [], SEMANA[0], []);
     const daAna = r0.atribuicoes.find((a) => a.responsavel === 'ANA')!.base;

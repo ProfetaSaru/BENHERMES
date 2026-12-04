@@ -24,7 +24,7 @@ import type { Workbook } from 'exceljs';
  *    quem não teve essa base no sorteio anterior) e, quando voltam, retomam sua posição;
  *  - com menos pessoas que bases, algumas ficam com uma base a mais (nunca duas a mais);
  *  - com mais pessoas que bases, quem fica sem base também entra no rodízio;
- *  - pessoa nova no cadastro entra no fim da roda.
+ *  - pessoa nova no cadastro ocupa o lugar da RESERVA; sem reserva, entra no fim da roda.
  */
 
 /** Responsável das bases que sobram no dia (mais bases que equipes): para onde vai quem ficou sem lote */
@@ -110,7 +110,13 @@ export const pontoDePartida = (
         roda.push(oficiais.get(n)!);
       }
     }
-    roda.push(...pessoas.filter((p) => !roda.includes(p)));
+    // Quem é novo no cadastro ocupa a posição da RESERVA (as outras equipes seguem o mesmo fluxo);
+    // sem reserva, entra no fim da roda
+    for (const p of pessoas.filter((x) => !roda.includes(x))) {
+      const vaga = roda.indexOf(RESERVA);
+      if (vaga >= 0) roda[vaga] = p;
+      else roda.push(p);
+    }
     return { roda: ajustarReservas(roda, bases.length), passos: i + 1 };
   }
   return { roda: ajustarReservas([...pessoas], bases.length), passos: 0 };
