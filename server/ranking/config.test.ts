@@ -59,6 +59,15 @@ describe('validar a configuração do ranking', () => {
     expect('config' in validarConfig({ ...PACOTE, metas: { ...PACOTE.metas, clt: { ...PACOTE.metas.clt, meta_cartao: 0 } } })).toBe(true);
   });
 
+  it('equipes fora do ranking de supervisores: padrão ADMINISTRATIVO e guarda a lista informada', () => {
+    const padrao = validarConfig(PACOTE);
+    expect('config' in padrao && padrao.config.equipes_fora_supervisores).toEqual(['ADMINISTRATIVO']);
+    const lista = validarConfig({ ...PACOTE, equipes_fora_supervisores: [' ADMINISTRATIVO ', 'SEM SUPERVISOR', ''] });
+    expect('config' in lista && lista.config.equipes_fora_supervisores).toEqual(['ADMINISTRATIVO', 'SEM SUPERVISOR']);
+    expect('config' in validarConfig({ ...PACOTE, equipes_fora_supervisores: [] }) && (validarConfig({ ...PACOTE, equipes_fora_supervisores: [] }) as any).config.equipes_fora_supervisores).toEqual([]);
+    expect(validarConfig({ ...PACOTE, equipes_fora_supervisores: 'X' })).toMatchObject({ erro: expect.stringMatching(/equipes_fora_supervisores/) });
+  });
+
   it('recusa com mensagem que diz o campo', () => {
     const casos: [unknown, RegExp][] = [
       [{ ...PACOTE, metas: { ...PACOTE.metas, clt: { ...PACOTE.metas.clt, meta_vendedor: '450000' } } }, /metas\.clt\.meta_vendedor/],

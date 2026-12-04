@@ -29,4 +29,6 @@ export interface ConfigRanking {
   vinculos_argus: Record<string, string>;
   /** Quando a lista de ativos veio da Argus pela última vez (ISO) */
   argus_em: string | null;
+  /** Equipes (coluna Equipe da esteira) que não entram na tabela de supervisores nem no Total Geral */
+  equipes_fora_supervisores: string[];
 }
