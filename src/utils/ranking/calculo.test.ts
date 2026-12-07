@@ -156,6 +156,16 @@ describe('ranking', () => {
     expect(semA.vendedores).toEqual(normal.vendedores);
   });
 
+  it('supervisor que consta como operador na Argus não entra na tabela de vendedores', () => {
+    const pagamento = `${PAGAMENTO}\n98;Pago;PORTABILIDADE;Equipe A - 20;ADMINISTRATIVO;30.000,00\n97;Pago;PORTABILIDADE;Caio Ramos - 21;EQUIPE A;40.000,00`;
+    const config = { ...CONFIG, funcionarios_ativos: [...CONFIG.funcionarios_ativos, 'EQUIPE A', 'caio ramos'] };
+    const r = gerarRelatorio(lerEsteira(ANDAMENTO).linhas, lerEsteira(pagamento).linhas, config, DIA);
+    expect(r.vendedores.map((l) => l.nome)).toEqual(relatorio().vendedores.map((l) => l.nome));
+    // o contrato continua contando para a equipe
+    const a = r.supervisores.find((l) => l.nome === 'EQUIPE A')!;
+    expect(a.portabilidade).toBeCloseTo(relatorio().supervisores.find((l) => l.nome === 'EQUIPE A')!.portabilidade + 40000, 6);
+  });
+
   it('configuração salva antes do campo existir: ADMINISTRATIVO já fica fora dos supervisores', () => {
     const { equipes_fora_supervisores: _, ...antiga } = CONFIG;
     const pagamento = `${PAGAMENTO}\n99;Pago;PORTABILIDADE;ANA - 11;ADMINISTRATIVO;10.000,00`;

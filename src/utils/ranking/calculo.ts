@@ -278,9 +278,16 @@ export const gerarRelatorio = (
 
   // ---------------- vendedores
   const vend = agregar(lista, 'agente');
+  // Supervisores nunca entram na tabela de vendedores, mesmo constando como operador na Argus:
+  // quem é nome de Equipe na esteira ou nome de supervisor renomeado
+  const supervisoresPorNome = new Set([
+    ...lista.map((c) => normalizar(c.equipe)),
+    ...Object.values(config.renomear_supervisores).map(normalizar),
+  ]);
   const candidatos: [string, number][] = [];
   for (const nome of vend.ordem) {
     if (ativos.size > 0 && !ativos.has(nome)) continue; // REMOVER_DEMITIDOS
+    if (supervisoresPorNome.has(normalizar(nome))) continue;
     candidatos.push([nome, vend.dados.get(nome)!.port / metasDe(vendCLT.has(nome)).meta_vendedor]);
   }
   const vendedores = ordenarComEmpate(candidatos).map(([nome, pos]) => {
