@@ -77,15 +77,26 @@ describe('ReportVisualRenderer Component', () => {
           equipe: 'Alpha',
           login_vanguard: 'amanda.vanguard',
           senha_vanguard: 'Vanguard@123',
+          login_bencot: 'amanda.bencot',
+          senha_bencot: 'Bencot@456',
         }}
         rawReportText="NOVO COLABORADOR: AMANDA SILVA"
         title="Novo Colaborador (TI / Acessos)"
       />
     );
     expect(html).toBeDefined();
+    expect(html).toContain('amanda.bencot');
+    expect(html).toContain('Bencot@456');
     if (mode === 'cards') {
       expect(html).toContain('AMANDA SILVA');
       expect(html).toContain('Sistema Vanguard');
+      expect(html).toContain('Sistema Bencot');
+    }
+    if (mode === 'terminal') {
+      expect(html).toContain('SISTEMA BENCOT');
+    }
+    if (mode === 'executive') {
+      expect(html).toContain('Bencot');
     }
   });
 

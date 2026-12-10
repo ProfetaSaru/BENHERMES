@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Settings, CalendarX2, Plus, Trash2, Upload, Flag, UserCheck, Sun, Moon, KeyRound } from 'lucide-react';
+import { Settings, CalendarX2, Plus, Trash2, Upload, Flag, UserCheck, Sun, Moon, KeyRound, Info } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { NotificationType } from '../../types/task';
 import { AuthUser, canEditFeriados, ROLE_LABELS } from '../../types/auth';
@@ -14,6 +14,7 @@ import {
   hojeIso,
   isoParaBr,
 } from '../../utils/calendario';
+import { obterDataVersaoApp, obterIsoVersaoApp } from '../../utils/versao';
 
 interface ConfiguracoesHubProps {
   onNotify: (message: string, type?: NotificationType) => void;
@@ -86,6 +87,8 @@ export const ConfiguracoesHub: React.FC<ConfiguracoesHubProps> = ({
   const hoje = hojeIso();
   const proximos = feriados.filter((f) => f.data >= hoje);
   const passados = feriados.filter((f) => f.data < hoje);
+  const versaoIso = obterIsoVersaoApp();
+  const versaoFormatada = obterDataVersaoApp(versaoIso);
 
   const handleAdicionar = (e: React.FormEvent) => {
     e.preventDefault();
@@ -395,6 +398,21 @@ export const ConfiguracoesHub: React.FC<ConfiguracoesHubProps> = ({
               {isoParaBr(f.data).slice(0, 5)} • {f.descricao}
             </span>
           ))}
+        </div>
+      </div>
+
+      <div className="formatter-card">
+        <div className="formatter-card-header">
+          <h2 className="formatter-card-title">
+            <Info size={20} />
+            Versão do Sistema
+          </h2>
+          <div className="badge-wrapper">
+            <span className="badge badge-muted">Horário de Brasília</span>
+          </div>
+        </div>
+        <div className="formatter-field-sample" title={versaoIso || undefined}>
+          <strong>Data da versão (última modificação):</strong> {versaoFormatada}
         </div>
       </div>
     </div>

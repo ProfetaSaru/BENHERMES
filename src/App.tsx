@@ -58,6 +58,15 @@ const NotesHub = lazy(() =>
 const FilesHub = lazy(() =>
   import('./components/files/FilesHub').then((m) => ({ default: m.FilesHub }))
 );
+const AssignedTasksHub = lazy(() =>
+  import('./components/tasks/AssignedTasksHub').then((m) => ({ default: m.AssignedTasksHub }))
+);
+const BasesHub = lazy(() =>
+  import('./components/bases/BasesHub').then((m) => ({ default: m.BasesHub }))
+);
+const BadgesHub = lazy(() =>
+  import('./components/badges/BadgesHub').then((m) => ({ default: m.BadgesHub }))
+);
 
 interface ServerUserDrafts {
   activeTemplateId: string;
@@ -116,6 +125,7 @@ export const App: React.FC = () => {
   const [autoSaveStatus, setAutoSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [lastAutoSavedTime, setLastAutoSavedTime] = useState<string | null>(null);
   const [unreadNotesCount, setUnreadNotesCount] = useState(0);
+  const [pendingAssignedTasksCount, setPendingAssignedTasksCount] = useState(0);
   const lastSignatureByTemplateRef = useRef<Record<string, string>>({});
 
   const clearWorkingReportState = useCallback(() => {
@@ -260,6 +270,7 @@ export const App: React.FC = () => {
 
   // Navegação e Layout
   const [activeToolId, setActiveToolId] = useState<string>('relatorios');
+  const [filesInitialFolderId, setFilesInitialFolderId] = useState<string | null>(null);
   // Abas do gerador de senhas (só o Admin vê): dentro de Relatórios e de Usuários
   const [abaRelatorios, setAbaRelatorios] = useState<'relatorios' | 'senhas'>('relatorios');
   const [abaUsuarios, setAbaUsuarios] = useState<'contas' | 'senhas'>('contas');
@@ -321,7 +332,7 @@ export const App: React.FC = () => {
     const timer = window.setTimeout(async () => {
       const reportId = getOrAssignActiveReportId(tplId);
       const parsed = templateControls.parsedActiveTemplate;
-      const compiledText = renderTemplate(parsed.templateBody, fields, tasks);
+      const compiledText = renderTemplate(parsed.templateBody, fields, tasks, parsed.meta.id);
 
       let titleToUse: string | undefined = undefined;
       if (restoredTracking[tplId]?.pendingNameUpdate) {
@@ -462,11 +473,30 @@ export const App: React.FC = () => {
     return () => clearInterval(interval);
   }, [refreshUnreadNotes]);
 
+  const refreshPendingAssignedTasks = useCallback(() => {
+    if (!currentUser) {
+      setPendingAssignedTasksCount(0);
+      return;
+    }
+    apiRequest<{ pendingCount: number }>('/api/tasks/pending-count')
+      .then((res) => {
+        setPendingAssignedTasksCount(res.pendingCount || 0);
+      })
+      .catch(() => {});
+  }, [currentUser]);
+
+  useEffect(() => {
+    refreshPendingAssignedTasks();
+    const interval = setInterval(refreshPendingAssignedTasks, 30000);
+    return () => clearInterval(interval);
+  }, [refreshPendingAssignedTasks]);
+
   const navItems = getNavigationItems(
     tasks.length,
     savedReports.length,
     currentUser?.role || 'admin',
-    unreadNotesCount
+    unreadNotesCount,
+    pendingAssignedTasksCount
   );
   const activeItem = navItems.find((item) => item.id === activeToolId) || navItems[0];
 
@@ -719,7 +749,12 @@ export const App: React.FC = () => {
             >
               {activeToolId === 'arquivos' && currentUser.role !== 'operador' ? (
                 <main className="container" style={{ maxWidth: '1480px', padding: '0 16px', boxSizing: 'border-box', width: '100%' }}>
-                  <FilesHub currentUser={currentUser} onNotify={notify} />
+                  <FilesHub
+                    currentUser={currentUser}
+                    onNotify={notify}
+                    initialFolderId={filesInitialFolderId}
+                    onInitialFolderConsumed={() => setFilesInitialFolderId(null)}
+                  />
                 </main>
               ) : activeToolId === 'historico' ? (
                 <main className="container" style={{ maxWidth: '1200px' }}>
@@ -732,6 +767,14 @@ export const App: React.FC = () => {
                     onNotify={notify}
                     onNavigateToGenerator={() => setActiveToolId('relatorios')}
                     currentUser={currentUser}
+                  />
+                </main>
+              ) : activeToolId === 'tarefas' ? (
+                <main className="container" style={{ maxWidth: '1480px', padding: '0 16px', boxSizing: 'border-box', width: '100%' }}>
+                  <AssignedTasksHub
+                    currentUser={currentUser}
+                    onNotify={notify}
+                    onPendingCountChanged={refreshPendingAssignedTasks}
                   />
                 </main>
               ) : activeToolId === 'anotacoes' ? (
@@ -788,6 +831,21 @@ export const App: React.FC = () => {
               ) : activeToolId === 'ranking' && currentUser.role === 'admin' ? (
                 <main className="container" style={{ maxWidth: '1480px', padding: '0 16px' }}>
                   <RankingHub onNotify={notify} usuario={currentUser.displayName || currentUser.username} />
+                </main>
+              ) : activeToolId === 'bases' && currentUser.role === 'admin' ? (
+                <main className="container" style={{ maxWidth: '1480px', padding: '0 16px' }}>
+                  <BasesHub onNotify={notify} />
+                </main>
+              ) : activeToolId === 'crachas' && currentUser.role === 'admin' ? (
+                <main className="container" style={{ maxWidth: '1480px', padding: '0 16px', boxSizing: 'border-box', width: '100%' }}>
+                  <BadgesHub
+                    currentUser={currentUser}
+                    onNotify={notify}
+                    onOpenFilesTab={(folderId) => {
+                      setFilesInitialFolderId(folderId ?? null);
+                      setActiveToolId('arquivos');
+                    }}
+                  />
                 </main>
               ) : (
                 <ToolPlaceholder

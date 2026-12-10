@@ -24,7 +24,10 @@ export const ROLE_LABELS: Record<UserRole, string> = {
 export function canSeeTool(role: UserRole, toolId: string): boolean {
   if (toolId === 'formatador') return false;
   if (toolId === 'usuarios') return role === 'admin';
+  if (toolId === 'bases') return role === 'admin';
+  if (toolId === 'crachas') return role === 'admin';
   if (toolId === 'anotacoes') return true;
+  if (toolId === 'tarefas') return true;
   if (toolId === 'arquivos') return ['admin', 'gerente', 'supervisor'].includes(role);
 
   switch (role) {
@@ -74,6 +77,10 @@ export function canDeleteReports(role: UserRole): boolean {
 
 export function canEditFeriados(role: UserRole): boolean {
   return role === 'admin';
+}
+
+export function canCreateTasks(role: UserRole): boolean {
+  return role === 'admin' || role === 'gerente' || role === 'supervisor';
 }
 
 /**

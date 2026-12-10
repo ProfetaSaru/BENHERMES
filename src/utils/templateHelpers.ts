@@ -62,27 +62,60 @@ export function buildNewCollaboratorText(data: NewCollaboratorFormData): string 
   const loginArgus = data.argusLogin.trim();
   const senhaArgus = data.argusPassword.trim();
 
-  const nomeNormal = data.benhubName.trim() || data.fullName.trim() || 'Nome Normal';
-  const emailBenhub = data.benhubEmail.trim() || 'nome.ultimonome@benconsig.com';
-  const senhaBenhub = data.benhubPassword.trim() || 'senha';
+  const nomeNormal = data.benhubName.trim();
+  const emailBenhub = data.benhubEmail.trim();
+  const senhaBenhub = data.benhubPassword.trim();
+
+  const loginBencot = (data.bencotLogin || '').trim();
+  const senhaBencot = (data.bencotPassword || '').trim();
 
   const equipe = data.team.trim() || 'Equipe';
 
-  return `💙NOVO COLABORADOR(A): ${nomeMaiusculo} 💙
-SETOR - ${setor}
-Período: ${periodo}
-LOGIN VANGUARD
-Login: ${loginVanguard}
-Senha: ${senhaVanguard}
-Link:
-${linkVanguard}
-===============================
-LOGIN ARGUS
-Login: ${loginArgus}
-Senha: ${senhaArgus}
-LOGIN BENHUB
-${nomeNormal}
-| ${emailBenhub}
-| ${senhaBenhub}
-EQUIPE: ${equipe}.`;
+  const hasVanguard = Boolean(loginVanguard || senhaVanguard);
+  const hasArgus = Boolean(loginArgus || senhaArgus);
+  const hasBenhub = Boolean(nomeNormal || emailBenhub || senhaBenhub);
+  const hasBencot = Boolean(loginBencot || senhaBencot);
+
+  const lines: string[] = [
+    `💙NOVO COLABORADOR(A): ${nomeMaiusculo} 💙`,
+    `SETOR - ${setor}`,
+    `Período: ${periodo}`,
+  ];
+
+  const otherAccountLines: string[] = [];
+
+  if (hasArgus) {
+    otherAccountLines.push('LOGIN ARGUS', `Login: ${loginArgus}`, `Senha: ${senhaArgus}`);
+  }
+
+  if (hasBenhub) {
+    otherAccountLines.push(
+      'LOGIN BENHUB',
+      nomeNormal || data.fullName.trim() || 'Nome Normal',
+      `| ${emailBenhub || 'nome.ultimonome@benconsig.com'}`,
+      `| ${senhaBenhub || 'senha'}`
+    );
+  }
+
+  if (hasBencot) {
+    otherAccountLines.push('LOGIN BENCOT', `Login: ${loginBencot}`, `Senha: ${senhaBencot}`);
+  }
+
+  if (hasVanguard) {
+    lines.push(
+      'LOGIN VANGUARD',
+      `Login: ${loginVanguard}`,
+      `Senha: ${senhaVanguard}`,
+      'Link:',
+      linkVanguard
+    );
+    if (otherAccountLines.length > 0) {
+      lines.push('===============================');
+    }
+  }
+
+  lines.push(...otherAccountLines);
+  lines.push(`EQUIPE: ${equipe}.`);
+
+  return lines.join('\n');
 }

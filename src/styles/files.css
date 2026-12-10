@@ -255,6 +255,7 @@
 
 /* Card de Pasta */
 .folder-card {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -265,6 +266,10 @@
   cursor: pointer;
   transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
   user-select: none;
+}
+
+.folder-card.has-note {
+  padding-right: 2.35rem;
 }
 
 .folder-card:hover {
@@ -340,6 +345,10 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: 0.5rem;
+}
+
+.file-card.has-note .file-card-header {
+  padding-right: 1.75rem;
 }
 
 .file-card-type-badge {
@@ -591,4 +600,175 @@
     opacity: 1;
   }
 }
+
+/* Notas em Pastas e Arquivos */
+.item-note-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 9999px;
+  border: 1px solid var(--line-strong, #cbd5e1);
+  background: var(--blue-soft, #eff6ff);
+  color: var(--blue, #1d4ed8);
+  cursor: help;
+  flex-shrink: 0;
+  transition: transform 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.item-note-badge:hover,
+.item-note-badge:focus-visible {
+  outline: none;
+  border-color: var(--blue, #1d4ed8);
+  transform: scale(1.06);
+}
+
+.item-note-badge.is-editable {
+  cursor: pointer;
+}
+
+.item-note-badge--corner {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+}
+
+.item-note-badge--list {
+  flex-shrink: 0;
+}
+
+.btn-icon-subtle.has-note {
+  color: var(--blue, #1d4ed8);
+  background: var(--blue-soft, #eff6ff);
+}
+
+.btn-icon-subtle.has-note:hover {
+  color: var(--blue-hover, #2563eb);
+  background: var(--blue-soft, #eff6ff);
+  filter: brightness(0.96);
+}
+
+.files-note-tooltip {
+  position: fixed;
+  z-index: 1200;
+  width: 280px;
+  max-width: calc(100vw - 24px);
+  padding: 0.7rem 0.85rem;
+  background: var(--paper, #ffffff);
+  color: var(--ink, #0f172a);
+  border: 1px solid var(--line-strong, #cbd5e1);
+  border-radius: var(--radius-sm, 8px);
+  box-shadow: var(--shadow-lg, 0 20px 45px -10px rgba(15, 23, 42, 0.12));
+  pointer-events: none;
+  animation: fadeIn 0.12s ease;
+}
+
+.files-note-tooltip.is-above {
+  transform: translateY(-100%);
+}
+
+.files-note-tooltip-header {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--blue, #1d4ed8);
+  margin-bottom: 0.35rem;
+  padding-bottom: 0.3rem;
+  border-bottom: 1px solid var(--line, #e2e8f0);
+}
+
+.files-note-tooltip-header span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.files-note-tooltip-text {
+  font-size: 0.82rem;
+  line-height: 1.45;
+  color: var(--ink-secondary, var(--ink, #0f172a));
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 220px;
+  overflow: hidden;
+}
+
+.files-textarea {
+  width: 100%;
+  padding: 0.65rem 0.85rem;
+  border-radius: 6px;
+  border: 1px solid var(--line-strong, #cbd5e1);
+  background: var(--paper, #ffffff);
+  color: var(--ink, #0f172a);
+  font-family: inherit;
+  font-size: 0.88rem;
+  line-height: 1.45;
+  resize: vertical;
+  box-sizing: border-box;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.files-textarea:focus {
+  border-color: var(--blue, #1d4ed8);
+  box-shadow: 0 0 0 2px var(--blue-soft, #eff6ff);
+}
+
+.files-char-counter {
+  font-size: 0.74rem;
+  color: var(--muted, #64748b);
+  text-align: right;
+  margin-top: 0.3rem;
+}
+
+/* Pasta Exclusiva (Sistema / Crachás) */
+.folder-exclusive-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  align-self: flex-start;
+  margin-top: 0.28rem;
+  padding: 0.16rem 0.5rem;
+  border-radius: 9999px;
+  font-size: 0.69rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  background: var(--amber-soft, #fffbeb);
+  color: #b45309;
+  border: 1px solid var(--amber, #f59e0b);
+  white-space: nowrap;
+}
+
+:root[data-theme="dark"] .folder-exclusive-badge {
+  color: var(--amber, #fbbf24);
+}
+
+.table-item-name .folder-exclusive-badge {
+  margin-top: 0;
+}
+
+.files-exclusive-folder-banner {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.8rem 1rem;
+  border-radius: var(--radius-sm, 8px);
+  background: var(--blue-soft, #eff6ff);
+  border: 1px solid var(--blue, #3b82f6);
+  color: var(--ink, #0f172a);
+  font-size: 0.84rem;
+  line-height: 1.45;
+  animation: fadeIn 0.2s ease;
+}
+
+.files-exclusive-folder-banner-icon {
+  color: var(--blue, #2563eb);
+  flex-shrink: 0;
+}
+
 

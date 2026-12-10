@@ -27,6 +27,7 @@ import {
 import { SavedReport } from '../../types/task';
 import { AuthUser, canDeleteReports, ROLE_LABELS } from '../../types/auth';
 import { ReportVisualRenderer, ReportVisualMode } from '../task/ReportVisualRenderer';
+import { renderNovoColaboradorReport } from '../../utils/markdownTemplateParser';
 
 interface ReportsHistoryHubProps {
   savedReports: SavedReport[];
@@ -232,7 +233,11 @@ export const ReportsHistoryHub: React.FC<ReportsHistoryHubProps> = ({
 
   const handleCopy = async (report: SavedReport) => {
     try {
-      await navigator.clipboard.writeText(report.reportText);
+      const textToCopy =
+        report.templateId === 'novo-colaborador' && report.fieldValues
+          ? renderNovoColaboradorReport(report.fieldValues)
+          : report.reportText;
+      await navigator.clipboard.writeText(textToCopy);
       setCopiedId(report.id);
       onNotify('Relatório copiado para o chat com sucesso!', 'success');
       setTimeout(() => setCopiedId(null), 2000);
