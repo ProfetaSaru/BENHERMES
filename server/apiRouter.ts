@@ -3,7 +3,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import type { Plugin } from 'vite';
-import { AppDatabase, validateWhatsappPermissions, type PublicUser } from './db.ts';
+import { AppDatabase, TaskError, validateWhatsappPermissions, type PublicUser } from './db.ts';
+import {
+  isValidTaskStatus,
+  type TaskStatus,
+  type UpdateAssignedTaskInput,
+} from '../src/types/assignedTask.ts';
 import {
   clearAuthCookie,
   extractTokenFromRequest,
@@ -24,6 +29,8 @@ import type { ConfigRanking } from './ranking/tipos.ts';
 const MAX_BODY_BYTES = 5 * 1024 * 1024; // 5 MB (para mapas/relatórios grandes)
 // O mapa do WhatsApp guarda 12 meses de histórico: com ~50 eventos por dia passa de 5 MB
 const MAX_WHATSAPP_BODY_BYTES = 30 * 1024 * 1024;
+const MAX_BASE_UPLOAD_BYTES = 100 * 1024 * 1024; // 100 MB para bases CSV consolidadas
+const BASE_DIGITAL_FILENAME_RE = /^BASE-DIGITAL_\d{8}\.csv$/;
 
 const BLOCKED_FILE_EXTENSIONS = new Set([
   '.exe',
@@ -800,15 +807,17 @@ export function createApiHandler(
             const folder = appDb.createSharedFolder(currentUser, {
               name: String(body.name || ''),
               parentId: body.parentId ? String(body.parentId) : undefined,
+              note: body.note,
             });
             sendJson(res, 201, { folder });
           } catch (err: any) {
-            sendJson(res, 400, { erro: err.message || 'Erro ao criar pasta.' });
+            const status = err instanceof TaskError ? err.statusCode : 400;
+            sendJson(res, status, { erro: err.message || 'Erro ao criar pasta.' });
           }
           return true;
         }
 
-        // Sub-rotas de pastas: /api/files/folders/:id e /api/files/folders/:id/stats
+        // Sub-rotas de pastas: /api/files/folders/:id, /api/files/folders/:id/stats, /api/files/folders/:id/note
         if (pathname.startsWith('/api/files/folders/')) {
           const rest = pathname.slice('/api/files/folders/'.length);
 
@@ -824,6 +833,26 @@ export function createApiHandler(
             return true;
           }
 
+          // Atualizar nota da pasta: PUT /api/files/folders/:id/note
+          if (rest.endsWith('/note') && method === 'PUT') {
+            const folderId = decodeURIComponent(rest.slice(0, -'/note'.length));
+            let body: any;
+            try {
+              body = await readJsonBody(req);
+            } catch (err: any) {
+              sendJson(res, 400, { erro: err.message || 'JSON inválido.' });
+              return true;
+            }
+            try {
+              const updated = appDb.updateSharedFolderNote(currentUser, folderId, body?.note ?? null);
+              sendJson(res, 200, { folder: updated });
+            } catch (err: any) {
+              const status = err instanceof TaskError ? err.statusCode : 400;
+              sendJson(res, status, { erro: err.message || 'Erro ao atualizar nota da pasta.' });
+            }
+            return true;
+          }
+
           const folderId = decodeURIComponent(rest);
 
           // Renomear pasta: PUT /api/files/folders/:id
@@ -833,7 +862,8 @@ export function createApiHandler(
               const updated = appDb.renameSharedFolder(currentUser, folderId, String(body.name || ''));
               sendJson(res, 200, { folder: updated });
             } catch (err: any) {
-              sendJson(res, 403, { erro: err.message || 'Erro ao renomear pasta.' });
+              const status = err instanceof TaskError ? err.statusCode : 403;
+              sendJson(res, status, { erro: err.message || 'Erro ao renomear pasta.' });
             }
             return true;
           }
@@ -844,7 +874,8 @@ export function createApiHandler(
               appDb.deleteSharedFolder(currentUser, folderId);
               sendJson(res, 200, { ok: true });
             } catch (err: any) {
-              sendJson(res, 403, { erro: err.message || 'Erro ao excluir pasta.' });
+              const status = err instanceof TaskError ? err.statusCode : 403;
+              sendJson(res, status, { erro: err.message || 'Erro ao excluir pasta.' });
             }
             return true;
           }
@@ -868,6 +899,13 @@ export function createApiHandler(
 
           const rawFolderId = req.headers['x-folder-id'] || urlObj.searchParams.get('folderId');
           const folderId = typeof rawFolderId === 'string' && rawFolderId.trim() ? rawFolderId.trim() : null;
+
+          if (folderId && appDb.isProtectedSystemFolder(folderId)) {
+            sendJson(res, 403, {
+              erro: 'A pasta "Crachás" é exclusiva. Gere e salve novos crachás através da aba Crachás.',
+            });
+            return true;
+          }
 
           const ext = path.extname(originalName).toLowerCase();
           if (BLOCKED_FILE_EXTENSIONS.has(ext)) {
@@ -906,7 +944,8 @@ export function createApiHandler(
             try {
               if (fs.existsSync(targetFilePath)) fs.unlinkSync(targetFilePath);
             } catch {}
-            sendJson(res, 400, { erro: err.message || 'Erro durante o envio do arquivo.' });
+            const status = err instanceof TaskError ? err.statusCode : 400;
+            sendJson(res, status, { erro: err.message || 'Erro durante o envio do arquivo.' });
           }
           return true;
         }
@@ -970,6 +1009,26 @@ export function createApiHandler(
           return true;
         }
 
+        // Atualizar nota do arquivo: PUT /api/files/:id/note
+        if (rest.endsWith('/note') && method === 'PUT') {
+          const fileId = decodeURIComponent(rest.slice(0, -'/note'.length));
+          let body: any;
+          try {
+            body = await readJsonBody(req);
+          } catch (err: any) {
+            sendJson(res, 400, { erro: err.message || 'JSON inválido.' });
+            return true;
+          }
+          try {
+            const updated = appDb.updateSharedFileNote(currentUser, fileId, body?.note ?? null);
+            sendJson(res, 200, { file: updated });
+          } catch (err: any) {
+            const status = err instanceof TaskError ? err.statusCode : 400;
+            sendJson(res, status, { erro: err.message || 'Erro ao atualizar nota do arquivo.' });
+          }
+          return true;
+        }
+
         const fileId = decodeURIComponent(rest);
 
         // Renomear arquivo: PUT /api/files/:id
@@ -994,6 +1053,348 @@ export function createApiHandler(
           }
           return true;
         }
+      }
+
+      // 15. Tarefas Atribuíveis (/api/tasks)
+      if (pathname === '/api/tasks' && method === 'GET') {
+        const rawStatus = urlObj.searchParams.get('status')?.trim() || undefined;
+        let statusFilter: TaskStatus | undefined;
+        if (rawStatus) {
+          if (!isValidTaskStatus(rawStatus)) {
+            sendJson(res, 400, { erro: 'Estado de filtro inválido.' });
+            return true;
+          }
+          statusFilter = rawStatus;
+        }
+
+        const rawScope = urlObj.searchParams.get('scope')?.trim() || undefined;
+        let scopeFilter: 'mine' | 'created' | 'all' | undefined;
+        if (rawScope) {
+          if (rawScope !== 'mine' && rawScope !== 'created' && rawScope !== 'all') {
+            sendJson(res, 400, { erro: 'Escopo de filtro inválido.' });
+            return true;
+          }
+          scopeFilter = rawScope;
+        }
+
+        const assigneeId = urlObj.searchParams.get('assigneeId')?.trim() || undefined;
+        const tasks = appDb.getAssignedTasksForUser(currentUser, {
+          status: statusFilter,
+          assigneeId,
+          scope: scopeFilter,
+        });
+        sendJson(res, 200, { tasks });
+        return true;
+      }
+
+      if (pathname === '/api/tasks/pending-count' && method === 'GET') {
+        const pendingCount = appDb.getPendingAssignedTasksCountForUser(currentUser);
+        sendJson(res, 200, { pendingCount });
+        return true;
+      }
+
+      if (pathname === '/api/tasks' && method === 'POST') {
+        const body = await readJsonBody(req);
+        try {
+          // createdById é sempre extraído da sessão autenticada (currentUser), nunca do body
+          const task = appDb.createAssignedTask(currentUser, {
+            title: body?.title,
+            description: body?.description,
+            durationMinutes: body?.durationMinutes,
+            assigneeId: body?.assigneeId,
+          });
+          sendJson(res, 201, { task });
+        } catch (err: any) {
+          const status = err instanceof TaskError ? err.statusCode : 400;
+          sendJson(res, status, { erro: err.message || 'Erro ao criar tarefa.' });
+        }
+        return true;
+      }
+
+      if (pathname.startsWith('/api/tasks/')) {
+        const rest = pathname.slice('/api/tasks/'.length);
+        if (rest && !rest.includes('/')) {
+          const taskId = decodeURIComponent(rest);
+
+          if (method === 'GET') {
+            const task = appDb.getAssignedTaskById(taskId, currentUser);
+            if (!task) {
+              sendJson(res, 404, { erro: 'Tarefa não encontrada.' });
+              return true;
+            }
+            sendJson(res, 200, { task });
+            return true;
+          }
+
+          if (method === 'PATCH' || method === 'PUT') {
+            const body = await readJsonBody(req);
+            try {
+              const updates: UpdateAssignedTaskInput = {};
+              if (body && typeof body === 'object' && !Array.isArray(body)) {
+                if ('title' in body) updates.title = body.title;
+                if ('description' in body) updates.description = body.description;
+                if ('durationMinutes' in body) updates.durationMinutes = body.durationMinutes;
+                if ('assigneeId' in body) updates.assigneeId = body.assigneeId;
+                if ('status' in body) updates.status = body.status;
+              }
+              const task = appDb.updateAssignedTask(taskId, currentUser, updates);
+              sendJson(res, 200, { task });
+            } catch (err: any) {
+              const status = err instanceof TaskError ? err.statusCode : 400;
+              sendJson(res, status, { erro: err.message || 'Erro ao atualizar tarefa.' });
+            }
+            return true;
+          }
+
+          if (method === 'DELETE') {
+            try {
+              appDb.deleteAssignedTask(taskId, currentUser);
+              sendJson(res, 200, { ok: true });
+            } catch (err: any) {
+              const status = err instanceof TaskError ? err.statusCode : 400;
+              sendJson(res, status, { erro: err.message || 'Erro ao excluir tarefa.' });
+            }
+            return true;
+          }
+        }
+      }
+
+      // 16. Consolidador de Bases Digitais (/api/bases) — estrito para Admin
+      if (pathname === '/api/bases' || pathname.startsWith('/api/bases/')) {
+        if (currentUser.role !== 'admin') {
+          sendJson(res, 403, { erro: 'Apenas o Admin tem acesso ao Consolidador de Bases.' });
+          return true;
+        }
+
+        const resolveBaseMeta = (rawName: unknown, rawDateStamp: unknown) => {
+          const nameInput = typeof rawName === 'string' ? rawName.trim() : '';
+          const stampInput = typeof rawDateStamp === 'string' ? rawDateStamp.replace(/\D/g, '') : '';
+          let dateStamp = /^\d{8}$/.test(stampInput) ? stampInput : '';
+          let name = nameInput;
+
+          if (!dateStamp && BASE_DIGITAL_FILENAME_RE.test(name)) {
+            dateStamp = name.slice('BASE-DIGITAL_'.length, 'BASE-DIGITAL_'.length + 8);
+          }
+          if (!name && dateStamp) {
+            name = `BASE-DIGITAL_${dateStamp}.csv`;
+          }
+          if (!BASE_DIGITAL_FILENAME_RE.test(name) || !/^\d{8}$/.test(dateStamp)) {
+            return null;
+          }
+          return { name, dateStamp };
+        };
+
+        if (pathname === '/api/bases' && method === 'GET') {
+          const bases = appDb.listGeneratedBases().map(({ storagePath: _omit, ...item }) => item);
+          sendJson(res, 200, { bases });
+          return true;
+        }
+
+        if (pathname === '/api/bases' && method === 'POST') {
+          req.setTimeout(0);
+          const rawMetaHeader = req.headers['x-base-meta'];
+          const contentType = String(req.headers['content-type'] || '').toLowerCase();
+          const isStreamMode =
+            typeof rawMetaHeader === 'string' ||
+            (!contentType.includes('application/json') && (req as any).body === undefined);
+
+          const baseId = crypto.randomUUID();
+          const storageFilename = `base_${baseId}.csv`;
+          const targetFilePath = path.join(appDb.uploadsDir, storageFilename);
+
+          try {
+            if (isStreamMode) {
+              let meta: any = {};
+              if (typeof rawMetaHeader === 'string' && rawMetaHeader.trim()) {
+                try {
+                  meta = JSON.parse(decodeURIComponent(rawMetaHeader));
+                } catch {
+                  sendJson(res, 400, { erro: 'Cabeçalho x-base-meta inválido.' });
+                  return true;
+                }
+              }
+
+              const resolved = resolveBaseMeta(meta.name, meta.dateStamp);
+              if (!resolved) {
+                sendJson(res, 400, {
+                  erro: 'Nome ou data da base inválidos (esperado BASE-DIGITAL_yyyymmdd.csv).',
+                });
+                return true;
+              }
+
+              const { size } = await streamUploadToFile(req, targetFilePath, MAX_BASE_UPLOAD_BYTES);
+              if (size === 0) {
+                try {
+                  if (fs.existsSync(targetFilePath)) fs.unlinkSync(targetFilePath);
+                } catch {}
+                sendJson(res, 400, { erro: 'O arquivo CSV enviado está vazio.' });
+                return true;
+              }
+
+              const rowCount =
+                Number.isFinite(Number(meta.rowCount)) && Number(meta.rowCount) >= 0
+                  ? Math.floor(Number(meta.rowCount))
+                  : 0;
+              const sourceFiles = Array.isArray(meta.sourceFiles)
+                ? meta.sourceFiles.map((s: unknown) => String(s)).filter(Boolean)
+                : [];
+
+              const created = appDb.createGeneratedBase(currentUser, {
+                id: baseId,
+                name: resolved.name,
+                dateStamp: resolved.dateStamp,
+                storagePath: storageFilename,
+                sizeBytes: size,
+                rowCount,
+                sourceFiles,
+              });
+              const { storagePath: _omit, ...publicBase } = created;
+              sendJson(res, 201, { base: publicBase });
+              return true;
+            }
+
+            const body = await readJsonBody(req, MAX_BASE_UPLOAD_BYTES);
+            const resolved = resolveBaseMeta(body?.name, body?.dateStamp);
+            if (!resolved) {
+              sendJson(res, 400, {
+                erro: 'Nome ou data da base inválidos (esperado BASE-DIGITAL_yyyymmdd.csv).',
+              });
+              return true;
+            }
+
+            const content = typeof body?.content === 'string' ? body.content : '';
+            if (!content) {
+              sendJson(res, 400, { erro: 'O conteúdo do arquivo CSV é obrigatório.' });
+              return true;
+            }
+
+            const buffer = Buffer.from(content, 'utf8');
+            fs.writeFileSync(targetFilePath, buffer);
+
+            const rowCount =
+              Number.isFinite(Number(body?.rowCount)) && Number(body.rowCount) >= 0
+                ? Math.floor(Number(body.rowCount))
+                : 0;
+            const sourceFiles = Array.isArray(body?.sourceFiles)
+              ? body.sourceFiles.map((s: unknown) => String(s)).filter(Boolean)
+              : [];
+
+            const created = appDb.createGeneratedBase(currentUser, {
+              id: baseId,
+              name: resolved.name,
+              dateStamp: resolved.dateStamp,
+              storagePath: storageFilename,
+              sizeBytes: buffer.length,
+              rowCount,
+              sourceFiles,
+            });
+            const { storagePath: _omit, ...publicBase } = created;
+            sendJson(res, 201, { base: publicBase });
+            return true;
+          } catch (err: any) {
+            try {
+              if (fs.existsSync(targetFilePath)) fs.unlinkSync(targetFilePath);
+            } catch {}
+            sendJson(res, 400, { erro: err.message || 'Erro ao salvar base gerada.' });
+            return true;
+          }
+        }
+
+        if (pathname.startsWith('/api/bases/')) {
+          const rest = pathname.slice('/api/bases/'.length);
+
+          if (rest.endsWith('/download') && method === 'GET') {
+            req.setTimeout(0);
+            const baseId = decodeURIComponent(rest.slice(0, -'/download'.length));
+            const base = appDb.getGeneratedBaseById(baseId);
+            if (!base) {
+              sendJson(res, 404, { erro: 'Base não encontrada.' });
+              return true;
+            }
+
+            const safeStorageName = path.basename(base.storagePath);
+            const filePath = path.join(appDb.uploadsDir, safeStorageName);
+            if (!fs.existsSync(filePath)) {
+              sendJson(res, 404, { erro: 'Arquivo físico da base não encontrado no servidor.' });
+              return true;
+            }
+
+            const stat = fs.statSync(filePath);
+            const downloadName = BASE_DIGITAL_FILENAME_RE.test(base.name)
+              ? base.name
+              : `BASE-DIGITAL_${base.dateStamp}.csv`;
+
+            res.statusCode = 200;
+            res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+            res.setHeader('Content-Length', String(stat.size));
+            res.setHeader('Content-Disposition', `attachment; filename="${downloadName}"`);
+            res.setHeader('Cache-Control', 'no-store');
+            fs.createReadStream(filePath).pipe(res);
+            return true;
+          }
+
+          if (!rest.includes('/') && method === 'DELETE') {
+            const baseId = decodeURIComponent(rest);
+            const deleted = appDb.deleteGeneratedBase(baseId);
+            if (!deleted) {
+              sendJson(res, 404, { erro: 'Base não encontrada.' });
+              return true;
+            }
+            sendJson(res, 200, { ok: true });
+            return true;
+          }
+        }
+      }
+
+      // 17. Crachás (/api/crachas/save e alias /api/badges/save)
+      if ((pathname === '/api/crachas/save' || pathname === '/api/badges/save') && method === 'POST') {
+        if (currentUser.role !== 'admin') {
+          sendJson(res, 403, { erro: 'Apenas o Admin pode gerar e salvar crachás.' });
+          return true;
+        }
+
+        let body: any;
+        try {
+          body = await readJsonBody(req, 15 * 1024 * 1024);
+        } catch (err: any) {
+          sendJson(res, 400, { erro: err.message || 'Payload inválido.' });
+          return true;
+        }
+
+        const rawImage = typeof body?.imageBase64 === 'string' ? body.imageBase64.trim() : '';
+        if (!rawImage) {
+          sendJson(res, 400, { erro: 'A imagem do crachá em base64 é obrigatória.' });
+          return true;
+        }
+
+        let base64Payload = rawImage;
+        if (/^data:/i.test(rawImage)) {
+          const pngPrefixMatch = rawImage.match(/^data:image\/png;base64,(.+)$/i);
+          if (!pngPrefixMatch) {
+            sendJson(res, 400, {
+              erro: 'Formato de imagem inválido. O crachá deve ser um arquivo PNG válido.',
+            });
+            return true;
+          }
+          base64Payload = pngPrefixMatch[1];
+        }
+
+        const pngBuffer = Buffer.from(base64Payload.replace(/\s+/g, ''), 'base64');
+
+        try {
+          const result = appDb.saveCrachaBadgeFile(currentUser, {
+            name: String(body?.name || ''),
+            roleLabel: body?.roleLabel !== undefined ? String(body.roleLabel) : undefined,
+            gender: body?.gender !== undefined ? String(body.gender) : undefined,
+            pngBuffer,
+            note: body?.note,
+          });
+          sendJson(res, 201, result);
+        } catch (err: any) {
+          const status = err instanceof TaskError ? err.statusCode : 400;
+          sendJson(res, status, { erro: err.message || 'Erro ao salvar crachá.' });
+        }
+        return true;
       }
 
       sendJson(res, 404, { erro: `Rota de API não encontrada: ${method} ${pathname}` });

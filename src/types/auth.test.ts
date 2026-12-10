@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   canSeeTool,
+  canCreateTasks,
   canManageWhatsappMaintenance,
   canDeleteWhatsappItems,
   canImportOverwriteWhatsappMap,
@@ -21,7 +22,7 @@ describe('RBAC e Visibilidade de Abas por Perfil', () => {
     }
   });
 
-  it('Admin vê todas as abas (incluindo Gestão de Contas e Arquivos) e tem acesso total no WhatsApp Baias', () => {
+  it('Admin vê todas as abas (incluindo Tarefas, Gestão de Contas e Arquivos) e tem acesso total no WhatsApp Baias', () => {
     const ids = getNavigationItems(0, 0, 'admin').map((i) => i.id);
     expect(ids).toEqual([
       'relatorios',
@@ -29,13 +30,26 @@ describe('RBAC e Visibilidade de Abas por Perfil', () => {
       'relatorio-ura',
       'ranking',
       'whatsapp',
+      'bases',
+      'crachas',
       'metricas',
+      'tarefas',
       'anotacoes',
       'arquivos',
       'historico',
       'usuarios',
       'configuracoes',
     ]);
+    expect(canSeeTool('admin', 'bases')).toBe(true);
+    expect(canSeeTool('gerente', 'bases')).toBe(false);
+    expect(canSeeTool('supervisor', 'bases')).toBe(false);
+    expect(canSeeTool('operador', 'bases')).toBe(false);
+    expect(canSeeTool('admin', 'crachas')).toBe(true);
+    expect(canSeeTool('gerente', 'crachas')).toBe(false);
+    expect(canSeeTool('supervisor', 'crachas')).toBe(false);
+    expect(canSeeTool('operador', 'crachas')).toBe(false);
+    expect(canSeeTool('admin', 'tarefas')).toBe(true);
+    expect(canCreateTasks('admin')).toBe(true);
     expect(canManageWhatsappMaintenance('admin')).toBe(true);
     expect(canDeleteWhatsappItems('admin')).toBe(true);
     expect(canImportOverwriteWhatsappMap('admin')).toBe(true);
@@ -43,10 +57,12 @@ describe('RBAC e Visibilidade de Abas por Perfil', () => {
     expect(canEditFeriados('admin')).toBe(true);
   });
 
-  it('Supervisor e Gerente veem Central de Relatórios, WhatsApp Baias, Anotações, Arquivos, Histórico e Configurações, sem manutenção ou exclusão', () => {
+  it('Supervisor e Gerente veem Central de Relatórios, WhatsApp Baias, Tarefas, Anotações, Arquivos, Histórico e Configurações, sem manutenção ou exclusão', () => {
     for (const role of ['supervisor', 'gerente'] as const) {
       const ids = getNavigationItems(0, 0, role).map((i) => i.id);
-      expect(ids).toEqual(['relatorios', 'whatsapp', 'anotacoes', 'arquivos', 'historico', 'configuracoes']);
+      expect(ids).toEqual(['relatorios', 'whatsapp', 'tarefas', 'anotacoes', 'arquivos', 'historico', 'configuracoes']);
+      expect(canSeeTool(role, 'tarefas')).toBe(true);
+      expect(canCreateTasks(role)).toBe(true);
       expect(canManageWhatsappMaintenance(role)).toBe(false);
       expect(canDeleteWhatsappItems(role)).toBe(false);
       expect(canImportOverwriteWhatsappMap(role)).toBe(false);
@@ -55,10 +71,12 @@ describe('RBAC e Visibilidade de Abas por Perfil', () => {
     }
   });
 
-  it('Operador vê apenas Central de Relatórios, Anotações, Histórico e Configurações (sem Arquivos)', () => {
+  it('Operador vê apenas Central de Relatórios, Tarefas, Anotações, Histórico e Configurações (sem Arquivos e sem criar tarefas)', () => {
     const ids = getNavigationItems(0, 0, 'operador').map((i) => i.id);
-    expect(ids).toEqual(['relatorios', 'anotacoes', 'historico', 'configuracoes']);
+    expect(ids).toEqual(['relatorios', 'tarefas', 'anotacoes', 'historico', 'configuracoes']);
     expect(ids).not.toContain('arquivos');
+    expect(canSeeTool('operador', 'tarefas')).toBe(true);
+    expect(canCreateTasks('operador')).toBe(false);
     expect(canManageWhatsappMaintenance('operador')).toBe(false);
     expect(canDeleteWhatsappItems('operador')).toBe(false);
   });

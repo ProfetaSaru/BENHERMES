@@ -13,6 +13,8 @@ import './styles/ranking.css';
 import './styles/relatorioUra.css';
 import './styles/whatsapp.css';
 import './styles/files.css';
+import './styles/tasks.css';
+import './styles/badges.css';
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

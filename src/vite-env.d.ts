@@ -9,3 +9,5 @@ declare module '*.md' {
   const content: string;
   export default content;
 }
+
+declare const __BENHERMES_VERSION_ISO__: string;

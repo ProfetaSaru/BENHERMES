@@ -29,7 +29,10 @@ export interface SharedFolder {
   authorRole: 'admin' | 'gerente' | 'supervisor' | 'operador';
   createdAt: string;
   updatedAt: string;
+  note?: string | null;
   canEdit?: boolean;
+  isSystem?: boolean;
+  systemKey?: string | null;
 }
 
 export interface SharedFile {
@@ -45,6 +48,7 @@ export interface SharedFile {
   authorRole: 'admin' | 'gerente' | 'supervisor' | 'operador';
   createdAt: string;
   updatedAt: string;
+  note?: string | null;
   canEdit?: boolean;
 }
 

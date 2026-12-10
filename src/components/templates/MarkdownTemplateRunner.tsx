@@ -110,8 +110,8 @@ export const MarkdownTemplateRunner: React.FC<Props> = ({
 
   // Gera o texto substituindo as variáveis para cópia fiel no chat
   const renderedText = useMemo(() => {
-    return renderTemplate(template.templateBody, fieldValues, tasks);
-  }, [template.templateBody, fieldValues, tasks]);
+    return renderTemplate(template.templateBody, fieldValues, tasks, template.meta.id);
+  }, [template.templateBody, template.meta.id, fieldValues, tasks]);
 
   const handleCopy = async () => {
     try {

@@ -88,8 +88,13 @@ export const ReportsHub: React.FC<Props> = ({
 
   // Texto renderizado para o modelo expansível atual
   const renderedTemplateMarkdown = useMemo(() => {
-    return renderTemplate(parsedActiveTemplate.templateBody, fieldValues, tasks);
-  }, [parsedActiveTemplate.templateBody, fieldValues, tasks]);
+    return renderTemplate(
+      parsedActiveTemplate.templateBody,
+      fieldValues,
+      tasks,
+      parsedActiveTemplate.meta.id
+    );
+  }, [parsedActiveTemplate.templateBody, parsedActiveTemplate.meta.id, fieldValues, tasks]);
 
   // Campos manuais do modelo expansível (se houver, ex: colaborador, observações, etc.)
   const manualFieldsForExpandable = useMemo(() => {

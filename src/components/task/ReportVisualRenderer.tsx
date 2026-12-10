@@ -672,6 +672,9 @@ export const ReportVisualRenderer: React.FC<ReportVisualRendererProps> = ({
     const emailBenhub = fieldValues.email_benhub || '';
     const senhaBenhub = fieldValues.senha_benhub || '';
 
+    const loginBencot = fieldValues.login_bencot || '';
+    const senhaBencot = fieldValues.senha_bencot || '';
+
     if (visualMode === 'terminal') {
       return (
         <div className="report-terminal-view">
@@ -775,6 +778,32 @@ export const ReportVisualRenderer: React.FC<ReportVisualRendererProps> = ({
                   onClick={() => handleCopySnippet(senhaBenhub, 'benhub-pass')}
                 >
                   {copiedField === 'benhub-pass' ? <Check size={11} /> : <Copy size={11} />}
+                </button>
+              </div>
+            </div>
+
+            <div className="term-section">
+              <span className="term-tag tag-cyan">&gt;&gt;&gt; SISTEMA BENCOT</span>
+              <div className="term-item-line">
+                <span className="term-prompt">LOGIN:</span>
+                <span className="term-cpf">{loginBencot || '[NÃO DEFINIDO]'}</span>
+                <button
+                  type="button"
+                  className="term-mini-btn"
+                  onClick={() => handleCopySnippet(loginBencot, 'bencot-login')}
+                >
+                  {copiedField === 'bencot-login' ? <Check size={11} /> : <Copy size={11} />}
+                </button>
+              </div>
+              <div className="term-item-line">
+                <span className="term-prompt">SENHA:</span>
+                <span className="term-cpf">{senhaBencot || '[NÃO DEFINIDO]'}</span>
+                <button
+                  type="button"
+                  className="term-mini-btn"
+                  onClick={() => handleCopySnippet(senhaBencot, 'bencot-pass')}
+                >
+                  {copiedField === 'bencot-pass' ? <Check size={11} /> : <Copy size={11} />}
                 </button>
               </div>
             </div>
@@ -937,6 +966,44 @@ export const ReportVisualRenderer: React.FC<ReportVisualRendererProps> = ({
                 </div>
               </div>
             </div>
+
+            {/* Bencot */}
+            <div className="system-card card-bencot">
+              <div className="system-card-header">
+                <div className="system-title-box">
+                  <Briefcase size={16} className="system-icon-bencot" />
+                  <strong>Sistema Bencot</strong>
+                </div>
+              </div>
+              <div className="system-fields-body">
+                <div className="cred-field-row">
+                  <span className="cred-field-label">Login:</span>
+                  <code className="cred-code">{loginBencot || '—'}</code>
+                  {loginBencot && (
+                    <button
+                      type="button"
+                      className="cred-copy-btn"
+                      onClick={() => handleCopySnippet(loginBencot, 'card-bencot-user')}
+                    >
+                      {copiedField === 'card-bencot-user' ? <Check size={12} /> : <Copy size={12} />}
+                    </button>
+                  )}
+                </div>
+                <div className="cred-field-row">
+                  <span className="cred-field-label">Senha:</span>
+                  <code className="cred-code">{senhaBencot || '—'}</code>
+                  {senhaBencot && (
+                    <button
+                      type="button"
+                      className="cred-copy-btn"
+                      onClick={() => handleCopySnippet(senhaBencot, 'card-bencot-pass')}
+                    >
+                      {copiedField === 'card-bencot-pass' ? <Check size={12} /> : <Copy size={12} />}
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       );
@@ -1002,6 +1069,12 @@ export const ReportVisualRenderer: React.FC<ReportVisualRendererProps> = ({
                 <td><code>{emailBenhub || '—'}</code></td>
                 <td><code>{senhaBenhub || '—'}</code></td>
                 <td>Nuvem</td>
+              </tr>
+              <tr>
+                <td><strong>Bencot</strong></td>
+                <td><code>{loginBencot || '—'}</code></td>
+                <td><code>{senhaBencot || '—'}</code></td>
+                <td>Web</td>
               </tr>
             </tbody>
           </table>
