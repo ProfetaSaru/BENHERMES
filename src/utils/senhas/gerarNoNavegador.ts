@@ -24,3 +24,10 @@ export const gerarSenhaParaCampo = (nomeCompleto: string, outrasSenhas: string[]
   }
   return diferenteDe(outrasSenhas.filter(Boolean), () => gerarSenhaCom(nomeCompleto, sortearNoNavegador));
 };
+
+/** Campos de senha que não ganham o botão Gerar (a senha da Argus segue outro padrão) */
+export const CAMPOS_SEM_GERAR = ['senha_argus'];
+
+/** O campo ganha o botão Gerar: é de senha e não está na lista de exceções */
+export const campoGeraSenha = (campo: { id: string; type: string }): boolean =>
+  campo.type === 'password' && !CAMPOS_SEM_GERAR.includes(campo.id);

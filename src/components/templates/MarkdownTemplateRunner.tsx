@@ -24,7 +24,7 @@ import { SaveReportModal } from '../common/SaveReportModal';
 import { renderTemplate } from '../../utils/markdownTemplateParser';
 import { generateBenhubEmail, formatToTitleCase } from '../../utils/templateHelpers';
 import { ReportVisualRenderer, ReportVisualMode } from '../task/ReportVisualRenderer';
-import { gerarSenhaParaCampo } from '../../utils/senhas/gerarNoNavegador';
+import { campoGeraSenha, gerarSenhaParaCampo } from '../../utils/senhas/gerarNoNavegador';
 import { apiRequest } from '../../utils/apiClient';
 
 interface Props {
@@ -300,7 +300,7 @@ export const MarkdownTemplateRunner: React.FC<Props> = ({
                           {visiblePasswords[field.id] ? <EyeOff size={16} /> : <Eye size={16} />}
                         </button>
                         </div>
-                        {podeGerarSenha && (
+                        {podeGerarSenha && campoGeraSenha(field) && (
                           <button
                             type="button"
                             className="btn btn-secondary senha-gerar-btn"

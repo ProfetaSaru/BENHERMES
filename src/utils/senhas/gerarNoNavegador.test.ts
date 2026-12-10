@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { gerarSenhaParaCampo, sortearNoNavegador } from './gerarNoNavegador';
+import { campoGeraSenha, gerarSenhaParaCampo, sortearNoNavegador } from './gerarNoNavegador';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -39,5 +39,13 @@ describe('senha gerada no navegador (modelo Novo Colaborador)', () => {
 
   it('nome sem letras é recusado com mensagem', () => {
     expect(() => gerarSenhaParaCampo('   ', [])).toThrow('Preencha o Nome Completo');
+  });
+});
+
+describe('quais campos ganham o botão Gerar', () => {
+  it('as senhas do Vanguard, BenHub e BenCot; a da Argus não', () => {
+    expect(['senha_vanguard', 'senha_benhub', 'senha_bencot'].every((id) => campoGeraSenha({ id, type: 'password' }))).toBe(true);
+    expect(campoGeraSenha({ id: 'senha_argus', type: 'password' })).toBe(false);
+    expect(campoGeraSenha({ id: 'login_vanguard', type: 'text' })).toBe(false);
   });
 });
