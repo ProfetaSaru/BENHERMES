@@ -1,0 +1,242 @@
+/* Gerador de senhas dos sistemas (Usuários → Senhas dos sistemas e Relatórios → Senhas alteradas) */
+.senhas-abas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.senhas-aba {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--ink);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.senhas-aba.ativa {
+  border-color: var(--blue);
+  background: var(--blue);
+  color: #fff;
+}
+
+.senhas-aba:focus-visible {
+  outline: 3px solid var(--yellow);
+  outline-offset: 2px;
+}
+
+.senhas-form,
+.senhas-filtros {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 14px;
+  align-items: end;
+}
+
+.senhas-filtros {
+  margin-bottom: 16px;
+}
+
+.senhas-campo {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.senhas-campo-largo {
+  grid-column: span 2;
+}
+
+.senhas-login,
+.senhas-valor {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.senhas-link {
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--blue);
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.senhas-lista {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.senhas-ficha {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--paper-surface);
+  padding: 14px;
+}
+
+.senhas-ficha-topo,
+.senhas-grupo-topo {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.senhas-ficha-nome {
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.senhas-ficha-login {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.senhas-ficha-acoes,
+.senhas-botoes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.senhas-linhas {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.senhas-linha {
+  display: grid;
+  grid-template-columns: 90px minmax(140px, 1fr) minmax(140px, 1.2fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  border-left: 4px solid var(--amber);
+  background: var(--paper);
+}
+
+.senhas-linha.alterada {
+  border-left-color: var(--green);
+}
+
+.senhas-sistema {
+  font-weight: 700;
+}
+
+.senhas-valor {
+  font-size: 0.95rem;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.senhas-status {
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.senhas-linha.alterada .senhas-status {
+  color: var(--green);
+}
+
+.senhas-botao {
+  padding: 6px 10px;
+  font-size: 0.8rem;
+}
+
+.senhas-etiqueta {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--amber-soft);
+  color: var(--ink);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.senhas-etiqueta.ok {
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.senhas-equipes-resumo {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.senhas-equipes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.senhas-equipe-linha {
+  display: grid;
+  grid-template-columns: 120px 1fr auto;
+  gap: 8px;
+}
+
+.senhas-grupo {
+  margin-top: 18px;
+}
+
+.senhas-grupo-topo h3 {
+  margin: 0;
+  font-size: 1.05rem;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.senhas-progresso {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px;
+}
+
+.senhas-progresso-rotulo {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.88rem;
+  margin-bottom: 6px;
+}
+
+.senhas-barra {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.senhas-barra > div {
+  height: 100%;
+  background: var(--green);
+}
+
+.senhas-confirmar {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+
+@media (max-width: 760px) {
+  .senhas-campo-largo {
+    grid-column: auto;
+  }
+  .senhas-linha {
+    grid-template-columns: 1fr;
+  }
+}
