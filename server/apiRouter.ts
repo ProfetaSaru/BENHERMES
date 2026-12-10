@@ -20,6 +20,8 @@ import { criarIntegracaoBenCalls } from './integracaoBenCalls.ts';
 import { validarConfig } from './ranking/config.ts';
 import { chavesDoAmbiente, gerarComentarios, limparEntrada, provedoresDoAmbiente, type Provedor } from './ranking/ia.ts';
 import type { ConfigRanking } from './ranking/tipos.ts';
+import { criarCofre, type Cofre } from './senhas/cripto.ts';
+import { ErroSenhas, SenhasServico } from './senhas/servico.ts';
 
 const MAX_BODY_BYTES = 5 * 1024 * 1024; // 5 MB (para mapas/relatórios grandes)
 // O mapa do WhatsApp guarda 12 meses de histórico: com ~50 eventos por dia passa de 5 MB
@@ -168,11 +170,15 @@ export function createApiHandler(
     integracao?: ReturnType<typeof criarIntegracaoBenCalls>;
     /** Testes trocam as IAs reais por provedores falsos */
     rankingIa?: { provedores?: (ia: ConfigRanking['ia']) => Provedor[] };
+    /** Testes passam um cofre com chave própria; null = gerador de senhas desligado */
+    senhasCofre?: Cofre | null;
   }
 ) {
   const shouldEnforceIp = options?.enforceIp ?? true;
   // Integração com o BenCalls (server/integracaoBenCalls.ts): desligada sem BENCALLS_SEGREDO
   const integracao = options?.integracao ?? criarIntegracaoBenCalls(appDb);
+  // Gerador de senhas (server/senhas): desligado sem SENHAS_CHAVE
+  const senhas = new SenhasServico(appDb.db, options?.senhasCofre !== undefined ? options.senhasCofre : criarCofre());
   const provedoresDoRanking = options?.rankingIa?.provedores ?? ((ia: ConfigRanking['ia']) => provedoresDoAmbiente(ia));
 
   return async (req: IncomingMessage, res: ServerResponse): Promise<boolean> => {
@@ -576,6 +582,80 @@ export function createApiHandler(
         const body = await readJsonBody(req);
         appDb.setAppState('escala_bases', body.dados ?? null);
         sendJson(res, 200, { dados: body.dados ?? null });
+        return true;
+      }
+
+      // 11a. Gerador de senhas dos sistemas (/api/senhas/*): só o Admin. Nenhuma resposta de erro leva senha.
+      if (pathname.startsWith('/api/senhas/')) {
+        if (currentUser.role !== 'admin') {
+          sendJson(res, 403, { erro: 'Apenas o Admin tem acesso ao gerador de senhas.' });
+          return true;
+        }
+        const quem = { id: currentUser.id, displayName: currentUser.displayName };
+        try {
+          if (pathname === '/api/senhas/estado' && method === 'GET') {
+            sendJson(res, 200, { ligado: senhas.ligado });
+            return true;
+          }
+          if (pathname === '/api/senhas/equipes' && method === 'GET') {
+            sendJson(res, 200, { equipes: senhas.equipes() });
+            return true;
+          }
+          if (pathname === '/api/senhas/equipes' && method === 'PUT') {
+            const body = await readJsonBody(req);
+            sendJson(res, 200, { equipes: senhas.salvarEquipes(body?.equipes, quem) });
+            return true;
+          }
+          if (pathname === '/api/senhas/funcionarios' && method === 'GET') {
+            const q = urlObj.searchParams;
+            const status = q.get('status');
+            const filtros = {
+              equipe: q.get('equipe') || undefined,
+              status: status === 'pendente' || status === 'alterada' ? status : undefined,
+              de: /^\d{4}-\d{2}-\d{2}$/.test(q.get('de') ?? '') ? q.get('de')! : undefined,
+              ate: /^\d{4}-\d{2}-\d{2}$/.test(q.get('ate') ?? '') ? q.get('ate')! : undefined,
+            } as const;
+            sendJson(res, 200, { fichas: senhas.listar(filtros, quem), progresso: senhas.progresso() });
+            return true;
+          }
+          if (pathname === '/api/senhas/progresso' && method === 'GET') {
+            sendJson(res, 200, { progresso: senhas.progresso() });
+            return true;
+          }
+          if (pathname === '/api/senhas/funcionarios' && method === 'POST') {
+            const body = await readJsonBody(req);
+            sendJson(res, 201, { ficha: senhas.cadastrar(body ?? {}, quem) });
+            return true;
+          }
+          const acao = pathname.match(/^\/api\/senhas\/funcionarios\/([^/]+)\/([^/]+)\/(gerar|status)$/);
+          if (acao && method === 'POST') {
+            const [, id, sistema, tipo] = acao;
+            if (tipo === 'gerar') {
+              sendJson(res, 200, { ficha: senhas.gerarOutra(id, sistema, quem) });
+            } else {
+              const body = await readJsonBody(req);
+              sendJson(res, 200, { ficha: senhas.marcar(id, sistema, body?.status, quem) });
+            }
+            return true;
+          }
+          if (pathname === '/api/senhas/copias' && method === 'POST') {
+            senhas.registrarCopia((await readJsonBody(req)) ?? {}, quem);
+            sendJson(res, 200, { ok: true });
+            return true;
+          }
+          if (pathname === '/api/senhas/encerrar-lote' && method === 'POST') {
+            sendJson(res, 200, senhas.encerrarLote(quem));
+            return true;
+          }
+          if (pathname === '/api/senhas/auditoria' && method === 'GET') {
+            sendJson(res, 200, { registros: senhas.auditoria() });
+            return true;
+          }
+          sendJson(res, 404, { erro: 'Rota do gerador de senhas não encontrada.' });
+        } catch (e) {
+          if (e instanceof ErroSenhas) sendJson(res, e.status, { erro: e.message });
+          else sendJson(res, 500, { erro: 'Erro interno no gerador de senhas.' });
+        }
         return true;
       }
 
