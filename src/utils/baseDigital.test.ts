@@ -29,7 +29,7 @@ function encodeUtf8WithBom(text: string): Uint8Array {
 describe('Motor BASE-DIGITAL (baseDigital.ts)', () => {
   it('gera cabeçalho padrão exato de 70 bytes sem BOM, com CRLF e 5 pontos-e-vírgula finais por linha', () => {
     const csvInput = encodeUtf8(
-      'CPF;BENEFICIO;NOME\r\n16392065822;1497351542;ELZA MONTE PORFIRIO\r\n'
+      'CPF;BENEFICIO;NOME\r\n52998224725;1000000001;PESSOA FICTICIA UM\r\n'
     );
     const source = parseSourceCsvBytes(csvInput, 'lote1.csv');
     const result = buildBaseDigitalCsv([source], { dateStamp: '20261126' });
@@ -52,7 +52,7 @@ describe('Motor BASE-DIGITAL (baseDigital.ts)', () => {
     const fullText = new TextDecoder().decode(result.bytes);
     expect(fullText).toBe(
       'CPF;BENEFICIO;NOME;TELEFONE1;TELEFONE2;TELEFONE3;TELEFONE4;TELEFONE5\r\n' +
-        '16392065822;1497351542;ELZA MONTE PORFIRIO;;;;;\r\n'
+        '52998224725;1000000001;PESSOA FICTICIA UM;;;;;\r\n'
     );
   });
 
@@ -122,13 +122,13 @@ describe('Motor BASE-DIGITAL (baseDigital.ts)', () => {
   it('formata CPF, BENEFICIO e NOME preservando zeros à esquerda e impedindo deslocamento de colunas', () => {
     expect(formatCpf('123456789')).toBe('00123456789');
     expect(formatCpf('123456789.0')).toBe('00123456789');
-    expect(formatCpf('00016392065822')).toBe('16392065822');
-    expect(formatCpf('163.920.658-22')).toBe('16392065822');
+    expect(formatCpf('00052998224725')).toBe('52998224725');
+    expect(formatCpf('529.982.247-25')).toBe('52998224725');
 
     expect(formatBeneficio('0045123890.0')).toBe('0045123890');
     expect(formatBeneficio('000123')).toBe('000123');
 
-    expect(formatNome('  ELZA;  MONTE\n\tPORFIRIO ;  ')).toBe('ELZA MONTE PORFIRIO');
+    expect(formatNome('  PESSOA;  FICTICIA\n\tUM ;  ')).toBe('PESSOA FICTICIA UM');
 
     const dirtyCsv = encodeUtf8(
       'CPF;BENEFICIO;NOME\n' +
@@ -146,11 +146,11 @@ describe('Motor BASE-DIGITAL (baseDigital.ts)', () => {
   it('preserva linhas duplicadas e descarta apenas linhas vazias e cabeçalhos repetidos', () => {
     const csv = encodeUtf8(
       'CPF;BENEFICIO;NOME\n' +
-        '85541630100;1631319717;LINDALVA MORAIS DE CASTRO\n' +
-        '85541630100;1631319717;LINDALVA MORAIS DE CASTRO\n' +
+        '12345678909;1000000003;PESSOA FICTICIA TRES\n' +
+        '12345678909;1000000003;PESSOA FICTICIA TRES\n' +
         ';;\n' +
         'CPF;BENEFICIO;NOME\n' +
-        '16392065822;1497351542;ELZA MONTE PORFIRIO\n'
+        '52998224725;1000000001;PESSOA FICTICIA UM\n'
     );
     const parsed = parseSourceCsvBytes(csv, 'dups.csv');
     const result = buildBaseDigitalCsv([parsed], { dateStamp: '20261126' });
@@ -159,24 +159,24 @@ describe('Motor BASE-DIGITAL (baseDigital.ts)', () => {
     const lines = new TextDecoder().decode(result.bytes).split('\r\n').filter(Boolean);
     expect(lines).toEqual([
       'CPF;BENEFICIO;NOME;TELEFONE1;TELEFONE2;TELEFONE3;TELEFONE4;TELEFONE5',
-      '85541630100;1631319717;LINDALVA MORAIS DE CASTRO;;;;;',
-      '85541630100;1631319717;LINDALVA MORAIS DE CASTRO;;;;;',
-      '16392065822;1497351542;ELZA MONTE PORFIRIO;;;;;',
+      '12345678909;1000000003;PESSOA FICTICIA TRES;;;;;',
+      '12345678909;1000000003;PESSOA FICTICIA TRES;;;;;',
+      '52998224725;1000000001;PESSOA FICTICIA UM;;;;;',
     ]);
   });
 
   it('ignora falsos positivos de cabeçalho (NOME MAE, NOME OPERADOR, etc.) e aplica heurística de conteúdo sem cabeçalho', () => {
     const csvWithFalsePositives = encodeUtf8(
       'NOME MAE;NOME OPERADOR;NOME BANCO;CPF;BENEFICIO;NOME\n' +
-        'MARIA MAE;OPERADOR 1;BANCO X;16392065822;1497351542;ELZA MONTE PORFIRIO\n'
+        'MARIA MAE;OPERADOR 1;BANCO X;52998224725;1000000001;PESSOA FICTICIA UM\n'
     );
     const parsedA = parseSourceCsvBytes(csvWithFalsePositives, 'falsos.csv');
     expect(parsedA.mapping).toEqual({ cpf: 3, beneficio: 4, nome: 5 });
 
     // CSV sem cabeçalho: heurística deve detectar CPF (11 dígitos válidos), Benefício (10 dígitos) e Nome
     const csvNoHeader = encodeUtf8(
-      '52998224725;1497351542;CARLOS JOSE DO NASCIMENTO\n' +
-        '16392065822;1539448565;ELZA MONTE PORFIRIO\n'
+      '52998224725;1000000001;PESSOA FICTICIA DOIS\n' +
+        '52998224725;1000000002;PESSOA FICTICIA UM\n'
     );
     const parsedB = parseSourceCsvBytes(csvNoHeader, 'sem_header.csv');
     expect(parsedB.hasHeader).toBe(false);
@@ -199,7 +199,7 @@ describe('Motor BASE-DIGITAL (baseDigital.ts)', () => {
     expect(tpl.beneficioIndex).toBe(2);
 
     const source = parseSourceCsvBytes(
-      encodeUtf8('CPF;BENEFICIO;NOME\n16392065822;1497351542;ELZA MONTE\n'),
+      encodeUtf8('CPF;BENEFICIO;NOME\n52998224725;1000000001;PESSOA FICTICIA\n'),
       'origem.csv'
     );
     const result = buildBaseDigitalCsv([source], { dateStamp: '20261127', template: tpl });
@@ -210,16 +210,16 @@ describe('Motor BASE-DIGITAL (baseDigital.ts)', () => {
     expect(result.bytes[2]).toBe(0xbf);
 
     const text = new TextDecoder().decode(result.bytes.slice(3));
-    expect(text).toBe('NOME,CPF,BENEFICIO,OBS1,OBS2\nELZA MONTE,16392065822,1497351542,,\n');
+    expect(text).toBe('NOME,CPF,BENEFICIO,OBS1,OBS2\nPESSOA FICTICIA,52998224725,1000000001,,\n');
   });
 
   it('parser RFC 4180 lida corretamente com aspas escapadas e delimitadores internos', () => {
-    const text = 'CPF;BENEFICIO;NOME\r\n"16392065822";"1497351542";"MARIA ""CLARA""; SILVA"\r\n';
+    const text = 'CPF;BENEFICIO;NOME\r\n"52998224725";"1000000001";"MARIA ""CLARA""; SILVA"\r\n';
     expect(detectCsvDelimiter(text)).toBe(';');
     const rows = parseCsvRfc4180(text, ';');
     expect(rows).toEqual([
       ['CPF', 'BENEFICIO', 'NOME'],
-      ['16392065822', '1497351542', 'MARIA "CLARA"; SILVA'],
+      ['52998224725', '1000000001', 'MARIA "CLARA"; SILVA'],
     ]);
   });
 });

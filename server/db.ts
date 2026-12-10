@@ -171,6 +171,18 @@ export interface StoredGeneratedBaseRow {
   createdAt: string;
 }
 
+/** Equipes iniciais do gerador de senhas: [código do Vanguard, nome] */
+export const EQUIPES_INICIAIS: [string, string][] = [
+  ['35459', 'Administrativo'],
+  ['37006', 'Equipe Gabriel'],
+  ['36241', 'Equipe Maysa'],
+  ['9512', 'Equipe Ariel'],
+  ['30069', 'Equipe Cahuan'],
+  ['33907', 'Robson - URA'],
+  ['28751', 'T.I'],
+  ['38158', 'Sem supervisor'],
+];
+
 export class AppDatabase {
   public db: DatabaseSync;
   public uploadsDir: string;
@@ -369,7 +381,58 @@ export class AppDatabase {
       );
 
       CREATE INDEX IF NOT EXISTS idx_generated_bases_created_at ON generated_bases(created_at DESC);
+
+      -- Gerador de senhas dos sistemas da Benconsig (server/senhas). Senhas só cifradas (AES-256-GCM).
+      CREATE TABLE IF NOT EXISTS senhas_equipes (
+        codigo TEXT PRIMARY KEY,
+        nome TEXT NOT NULL,
+        ordem INTEGER NOT NULL DEFAULT 0
+      );
+
+      CREATE TABLE IF NOT EXISTS senhas_funcionarios (
+        id TEXT PRIMARY KEY,
+        nome TEXT NOT NULL,
+        login_vanguard TEXT NOT NULL COLLATE NOCASE,
+        equipe_codigo TEXT NOT NULL,
+        criado_por TEXT NOT NULL,
+        criado_em TEXT NOT NULL,
+        encerrado_em TEXT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_senhas_funcionarios_equipe ON senhas_funcionarios(equipe_codigo);
+
+      CREATE TABLE IF NOT EXISTS senhas_sistemas (
+        funcionario_id TEXT NOT NULL,
+        sistema TEXT NOT NULL CHECK (sistema IN ('vanguard', 'bencot', 'benhub')),
+        senha_cifrada TEXT NULL,
+        status TEXT NOT NULL DEFAULT 'pendente' CHECK (status IN ('pendente', 'alterada')),
+        gerada_em TEXT NOT NULL,
+        alterada_em TEXT NULL,
+        alterada_por TEXT NULL,
+        PRIMARY KEY (funcionario_id, sistema),
+        FOREIGN KEY (funcionario_id) REFERENCES senhas_funcionarios(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS senhas_auditoria (
+        id TEXT PRIMARY KEY,
+        quando TEXT NOT NULL,
+        usuario_id TEXT NOT NULL,
+        usuario_nome TEXT NOT NULL,
+        acao TEXT NOT NULL,
+        funcionario_id TEXT NULL,
+        sistema TEXT NULL,
+        detalhe TEXT NOT NULL DEFAULT ''
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_senhas_auditoria_quando ON senhas_auditoria(quando DESC);
     `);
+
+    // Equipes do Vanguard (código depois do @ no login). Só na primeira vez; depois edita-se pela tela.
+    const temEquipes = this.db.prepare(`SELECT 1 FROM senhas_equipes LIMIT 1`).get();
+    if (!temEquipes) {
+      const inserir = this.db.prepare(`INSERT INTO senhas_equipes (codigo, nome, ordem) VALUES (?, ?, ?)`);
+      EQUIPES_INICIAIS.forEach(([codigo, nome], i) => inserir.run(codigo, nome, i));
+    }
 
     try {
       this.db.exec(`ALTER TABLE drafts ADD COLUMN theme TEXT NOT NULL DEFAULT 'light';`);

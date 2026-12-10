@@ -11,6 +11,7 @@ import './styles/formatter.css';
 import './styles/escala.css';
 import './styles/ranking.css';
 import './styles/relatorioUra.css';
+import './styles/senhas.css';
 import './styles/whatsapp.css';
 import './styles/files.css';
 import './styles/tasks.css';

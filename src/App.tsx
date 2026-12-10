@@ -37,6 +37,12 @@ const RelatorioUraHub = lazy(() =>
 const RankingHub = lazy(() =>
   import('./components/ranking/RankingHub').then((m) => ({ default: m.RankingHub }))
 );
+const SenhasCadastro = lazy(() =>
+  import('./components/senhas/SenhasCadastro').then((m) => ({ default: m.SenhasCadastro }))
+);
+const SenhasRelatorio = lazy(() =>
+  import('./components/senhas/SenhasRelatorio').then((m) => ({ default: m.SenhasRelatorio }))
+);
 const ConfiguracoesHub = lazy(() =>
   import('./components/configuracoes/ConfiguracoesHub').then((m) => ({ default: m.ConfiguracoesHub }))
 );
@@ -265,6 +271,9 @@ export const App: React.FC = () => {
   // Navegação e Layout
   const [activeToolId, setActiveToolId] = useState<string>('relatorios');
   const [filesInitialFolderId, setFilesInitialFolderId] = useState<string | null>(null);
+  // Abas do gerador de senhas (só o Admin vê): dentro de Relatórios e de Usuários
+  const [abaRelatorios, setAbaRelatorios] = useState<'relatorios' | 'senhas'>('relatorios');
+  const [abaUsuarios, setAbaUsuarios] = useState<'contas' | 'senhas'>('contas');
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
 
@@ -692,6 +701,21 @@ export const App: React.FC = () => {
         <div className="dashboard-content-area">
           {activeToolId === 'relatorios' || activeToolId === 'modelos' ? (
             <main className="container" style={{ maxWidth: '1480px', padding: '0 16px' }}>
+              {currentUser.role === 'admin' && activeToolId === 'relatorios' && (
+                <div className="senhas-abas" role="tablist" aria-label="Telas da Central de Relatórios">
+                  <button type="button" role="tab" aria-selected={abaRelatorios === 'relatorios'} className={`senhas-aba ${abaRelatorios === 'relatorios' ? 'ativa' : ''}`} onClick={() => setAbaRelatorios('relatorios')}>
+                    Relatórios do dia
+                  </button>
+                  <button type="button" role="tab" aria-selected={abaRelatorios === 'senhas'} className={`senhas-aba ${abaRelatorios === 'senhas' ? 'ativa' : ''}`} onClick={() => setAbaRelatorios('senhas')}>
+                    Senhas alteradas
+                  </button>
+                </div>
+              )}
+              {currentUser.role === 'admin' && activeToolId === 'relatorios' && abaRelatorios === 'senhas' ? (
+                <Suspense fallback={<div style={{ padding: '3rem', textAlign: 'center', color: 'var(--text-secondary)' }}>Carregando módulo...</div>}>
+                  <SenhasRelatorio onNotify={notify} />
+                </Suspense>
+              ) : (
               <ReportsHub
                 tasks={tasks}
                 formData={formData}
@@ -713,6 +737,7 @@ export const App: React.FC = () => {
                 onStartNewReport={handleStartNewReport}
                 currentUser={currentUser}
               />
+              )}
             </main>
           ) : (
             <Suspense
@@ -762,7 +787,21 @@ export const App: React.FC = () => {
                 </main>
               ) : activeToolId === 'usuarios' && currentUser.role === 'admin' ? (
                 <main className="container" style={{ maxWidth: '1480px', padding: '0 16px', boxSizing: 'border-box', width: '100%' }}>
-                  <UsersManagementHub currentUser={currentUser} onNotify={notify} />
+                  <div className="senhas-abas" role="tablist" aria-label="Telas de Usuários">
+                    <button type="button" role="tab" aria-selected={abaUsuarios === 'contas'} className={`senhas-aba ${abaUsuarios === 'contas' ? 'ativa' : ''}`} onClick={() => setAbaUsuarios('contas')}>
+                      Contas do BenHermes
+                    </button>
+                    <button type="button" role="tab" aria-selected={abaUsuarios === 'senhas'} className={`senhas-aba ${abaUsuarios === 'senhas' ? 'ativa' : ''}`} onClick={() => setAbaUsuarios('senhas')}>
+                      Senhas dos sistemas
+                    </button>
+                  </div>
+                  {abaUsuarios === 'senhas' ? (
+                    <div className="formatter-root">
+                      <SenhasCadastro onNotify={notify} />
+                    </div>
+                  ) : (
+                    <UsersManagementHub currentUser={currentUser} onNotify={notify} />
+                  )}
                 </main>
               ) : activeToolId === 'configuracoes' ? (
                 <main className="container" style={{ maxWidth: '1100px', padding: '0 16px' }}>

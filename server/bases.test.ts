@@ -193,7 +193,7 @@ describe('API /api/bases: RBAC estrito (Admin-only), Persistência, Múltiplas G
   it('suporta upload binário via stream e payload JSON, preserva bytes exatos no download e permite múltiplas bases no mesmo dia', async () => {
     const csvContent1 =
       'CPF;BENEFICIO;NOME;TELEFONE1;TELEFONE2;TELEFONE3;TELEFONE4;TELEFONE5\r\n' +
-      '16392065822;1497351542;ELZA MONTE PORFIRIO;;;;;\r\n';
+      '52998224725;1000000001;PESSOA FICTICIA UM;;;;;\r\n';
     const csvBuffer1 = Buffer.from(csvContent1, 'utf8');
 
     // 1. Upload binário via stream (como faz o frontend)
@@ -229,8 +229,8 @@ describe('API /api/bases: RBAC estrito (Admin-only), Persistência, Múltiplas G
     // 2. Segunda geração no MESMO dia via JSON (não sobrescreve a primeira)
     const csvContent2 =
       'CPF;BENEFICIO;NOME;TELEFONE1;TELEFONE2;TELEFONE3;TELEFONE4;TELEFONE5\r\n' +
-      '39698874453;1539448565;CARLOS JOSE DO NASCIMENTO;;;;;\r\n' +
-      '85541630100;1631319717;LINDALVA MORAIS DE CASTRO;;;;;\r\n';
+      '11144477735;1000000002;PESSOA FICTICIA DOIS;;;;;\r\n' +
+      '12345678909;1000000003;PESSOA FICTICIA TRES;;;;;\r\n';
 
     const resJson = await callApi(handler, {
       method: 'POST',
@@ -278,7 +278,7 @@ describe('API /api/bases: RBAC estrito (Admin-only), Persistência, Múltiplas G
   it('exclui registro no SQLite e arquivo físico no disco via DELETE /api/bases/:id', async () => {
     const csvContent =
       'CPF;BENEFICIO;NOME;TELEFONE1;TELEFONE2;TELEFONE3;TELEFONE4;TELEFONE5\r\n' +
-      '16392065822;1497351542;ELZA MONTE PORFIRIO;;;;;\r\n';
+      '52998224725;1000000001;PESSOA FICTICIA UM;;;;;\r\n';
 
     const resCreate = await callApi(handler, {
       method: 'POST',
