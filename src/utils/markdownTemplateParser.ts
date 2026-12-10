@@ -418,11 +418,135 @@ export function getSystemAutoValues(tasks: Task[]): Record<string, string> {
   };
 }
 
+function hasFilledValue(value?: string): boolean {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function resolveNovoColaboradorField(
+  fieldValues: Record<string, string>,
+  fieldId: string,
+  options?: { uppercase?: boolean; defaultValue?: string }
+): string {
+  const raw = fieldValues[fieldId];
+  if (raw !== undefined && raw !== '') {
+    return options?.uppercase ? raw.toUpperCase() : raw;
+  }
+  if (options?.defaultValue !== undefined) {
+    return options.defaultValue;
+  }
+  return `[${fieldId.toUpperCase()}]`;
+}
+
+function isNovoColaboradorTemplateBody(templateBody: string): boolean {
+  return (
+    templateBody.includes('{{login_vanguard}}') &&
+    templateBody.includes('{{login_argus}}') &&
+    templateBody.includes('{{email_benhub}}') &&
+    templateBody.includes('{{login_bencot}}')
+  );
+}
+
+export function renderNovoColaboradorReport(fieldValues: Record<string, string>): string {
+  const nomeCompleto = resolveNovoColaboradorField(fieldValues, 'nome_completo', {
+    uppercase: true,
+  });
+  const setor = resolveNovoColaboradorField(fieldValues, 'setor');
+  const periodo = resolveNovoColaboradorField(fieldValues, 'periodo', {
+    defaultValue: '08:00 - 17:00',
+  });
+  const equipe = resolveNovoColaboradorField(fieldValues, 'equipe');
+
+  const hasVanguard =
+    hasFilledValue(fieldValues.login_vanguard) || hasFilledValue(fieldValues.senha_vanguard);
+  const hasArgus =
+    hasFilledValue(fieldValues.login_argus) || hasFilledValue(fieldValues.senha_argus);
+  const hasBenhub =
+    hasFilledValue(fieldValues.nome_benhub) ||
+    hasFilledValue(fieldValues.email_benhub) ||
+    hasFilledValue(fieldValues.senha_benhub);
+  const hasBencot =
+    hasFilledValue(fieldValues.login_bencot) || hasFilledValue(fieldValues.senha_bencot);
+
+  const sections: string[] = [
+    [
+      `💙NOVO COLABORADOR(A): ${nomeCompleto} 💙`,
+      `SETOR - ${setor}`,
+      '',
+      `Período: ${periodo}`,
+    ].join('\n'),
+  ];
+
+  const otherAccountSections: string[] = [];
+
+  if (hasArgus) {
+    otherAccountSections.push(
+      [
+        'LOGIN ARGUS',
+        '',
+        `Login: ${resolveNovoColaboradorField(fieldValues, 'login_argus')}`,
+        `Senha: ${resolveNovoColaboradorField(fieldValues, 'senha_argus')}`,
+      ].join('\n')
+    );
+  }
+
+  if (hasBenhub) {
+    otherAccountSections.push(
+      [
+        'LOGIN BENHUB',
+        '',
+        resolveNovoColaboradorField(fieldValues, 'nome_benhub'),
+        `| ${resolveNovoColaboradorField(fieldValues, 'email_benhub')}`,
+        `| ${resolveNovoColaboradorField(fieldValues, 'senha_benhub')}`,
+      ].join('\n')
+    );
+  }
+
+  if (hasBencot) {
+    otherAccountSections.push(
+      [
+        'LOGIN BENCOT',
+        '',
+        `Login: ${resolveNovoColaboradorField(fieldValues, 'login_bencot')}`,
+        `Senha: ${resolveNovoColaboradorField(fieldValues, 'senha_bencot')}`,
+      ].join('\n')
+    );
+  }
+
+  if (hasVanguard) {
+    sections.push(
+      [
+        'LOGIN VANGUARD',
+        '',
+        `Login: ${resolveNovoColaboradorField(fieldValues, 'login_vanguard')}`,
+        `Senha: ${resolveNovoColaboradorField(fieldValues, 'senha_vanguard')}`,
+        '',
+        `Link:${resolveNovoColaboradorField(fieldValues, 'link_vanguard', {
+          defaultValue: 'https://gestao.sistemacorban.com.br/index.php/',
+        })}`,
+      ].join('\n')
+    );
+
+    if (otherAccountSections.length > 0) {
+      sections.push('===============================');
+    }
+  }
+
+  sections.push(...otherAccountSections);
+  sections.push(`EQUIPE: ${equipe}.`);
+
+  return sections.join('\n\n');
+}
+
 export function renderTemplate(
   templateBody: string,
   fieldValues: Record<string, string>,
-  tasks: Task[]
+  tasks: Task[],
+  templateId?: string
 ): string {
+  if (templateId === 'novo-colaborador' || isNovoColaboradorTemplateBody(templateBody)) {
+    return renderNovoColaboradorReport(fieldValues);
+  }
+
   const systemValues = getSystemAutoValues(tasks);
 
   return templateBody.replace(

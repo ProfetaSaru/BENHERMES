@@ -12,6 +12,7 @@ import {
   Terminal,
   FileSpreadsheet,
   FilePlus2,
+  KeyRound,
 } from 'lucide-react';
 import { Task, SaveReportParams } from '../../types/task';
 import { ParsedMarkdownTemplate } from '../../types/markdownTemplate';
@@ -23,6 +24,8 @@ import { SaveReportModal } from '../common/SaveReportModal';
 import { renderTemplate } from '../../utils/markdownTemplateParser';
 import { generateBenhubEmail, formatToTitleCase } from '../../utils/templateHelpers';
 import { ReportVisualRenderer, ReportVisualMode } from '../task/ReportVisualRenderer';
+import { campoGeraSenha, gerarSenhaParaCampo } from '../../utils/senhas/gerarNoNavegador';
+import { apiRequest } from '../../utils/apiClient';
 
 interface Props {
   template: ParsedMarkdownTemplate;
@@ -72,6 +75,21 @@ export const MarkdownTemplateRunner: React.FC<Props> = ({
     }));
   };
 
+  // Gerador de senhas (só o Admin): no modelo que tem "Nome Completo", cada campo de senha ganha o botão Gerar
+  const podeGerarSenha = userRole === 'admin' && template.fields.some((f) => f.id === 'nome_completo');
+  const gerarSenha = (fieldId: string) => {
+    const outras = template.fields.filter((f) => f.type === 'password' && f.id !== fieldId).map((f) => fieldValues[f.id] || '');
+    try {
+      const senha = gerarSenhaParaCampo(fieldValues.nome_completo || '', outras);
+      onFieldChange(fieldId, senha);
+      setVisiblePasswords((prev) => ({ ...prev, [fieldId]: true }));
+      // Auditoria: só quem gerou e para qual campo, nunca a senha
+      apiRequest('/api/senhas/modelo/gerou', { method: 'POST', body: { campo: fieldId } }).catch(() => undefined);
+    } catch (e: any) {
+      onNotify(e?.message || 'Não foi possível gerar a senha.', 'error');
+    }
+  };
+
   const handleSmartFieldChange = (fieldId: string, rawValue: string) => {
     const isNameField = fieldId === 'nome_completo' || fieldId === 'nome_colaborador';
     const value = isNameField ? rawValue.toUpperCase() : rawValue;
@@ -110,8 +128,8 @@ export const MarkdownTemplateRunner: React.FC<Props> = ({
 
   // Gera o texto substituindo as variáveis para cópia fiel no chat
   const renderedText = useMemo(() => {
-    return renderTemplate(template.templateBody, fieldValues, tasks);
-  }, [template.templateBody, fieldValues, tasks]);
+    return renderTemplate(template.templateBody, fieldValues, tasks, template.meta.id);
+  }, [template.templateBody, template.meta.id, fieldValues, tasks]);
 
   const handleCopy = async () => {
     try {
@@ -251,7 +269,8 @@ export const MarkdownTemplateRunner: React.FC<Props> = ({
                         placeholder={field.placeholder || `Digite ${field.label.toLowerCase()}...`}
                       />
                     ) : field.type === 'password' ? (
-                      <div className="password-input-wrapper" style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                      <div className="password-input-wrapper" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <div style={{ position: 'relative', display: 'flex', alignItems: 'center', flex: 1, minWidth: 0 }}>
                         <input
                           id={`field-${field.id}`}
                           type={visiblePasswords[field.id] ? 'text' : 'password'}
@@ -280,6 +299,18 @@ export const MarkdownTemplateRunner: React.FC<Props> = ({
                         >
                           {visiblePasswords[field.id] ? <EyeOff size={16} /> : <Eye size={16} />}
                         </button>
+                        </div>
+                        {podeGerarSenha && campoGeraSenha(field) && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary senha-gerar-btn"
+                            onClick={() => gerarSenha(field.id)}
+                            title="Gerar uma senha nova e aleatória pela regra (a partir do Nome Completo)"
+                          >
+                            <KeyRound size={14} />
+                            Gerar
+                          </button>
+                        )}
                       </div>
                     ) : (
                       <input

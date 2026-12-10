@@ -25,14 +25,21 @@ import {
   AlertTriangle,
   HardDrive,
   Loader2,
+  Info,
+  StickyNote,
+  Lock,
 } from 'lucide-react';
 import { SharedFolder, SharedFile, SharedBreadcrumb, FolderStats } from '../../types/navigation';
 import { AuthUser, ROLE_LABELS } from '../../types/auth';
 import { apiRequest, getStoredAuthToken } from '../../utils/apiClient';
-interface FilesHubProps {
+export interface FilesHubProps {
   currentUser: AuthUser;
   onNotify: (message: string, type: 'success' | 'error' | '') => void;
+  initialFolderId?: string | null;
+  onInitialFolderConsumed?: () => void;
 }
+const isProtectedFolder = (folder: SharedFolder | null | undefined): boolean =>
+  Boolean(folder?.isSystem || folder?.systemKey === 'crachas');
 function formatBytes(bytes: number): string {
   if (bytes === 0) return '0 B';
   const k = 1024;
@@ -153,9 +160,15 @@ function getFileMeta(fileName: string, mimeType: string) {
     previewable: false,
   };
 }
-export const FilesHub: React.FC<FilesHubProps> = ({ currentUser: _currentUser, onNotify }) => {
-  const [currentFolderId, setCurrentFolderId] = useState<string | null>(null);
+export const FilesHub: React.FC<FilesHubProps> = ({
+  currentUser: _currentUser,
+  onNotify,
+  initialFolderId,
+  onInitialFolderConsumed,
+}) => {
+  const [currentFolderId, setCurrentFolderId] = useState<string | null>(initialFolderId ?? null);
   const [currentFolder, setCurrentFolder] = useState<SharedFolder | null>(null);
+  const isInsideProtectedFolder = isProtectedFolder(currentFolder);
   const [breadcrumbs, setBreadcrumbs] = useState<SharedBreadcrumb[]>([{ id: null, name: 'Início' }]);
   const [folders, setFolders] = useState<SharedFolder[]>([]);
   const [files, setFiles] = useState<SharedFile[]>([]);
@@ -172,6 +185,24 @@ export const FilesHub: React.FC<FilesHubProps> = ({ currentUser: _currentUser, o
   // Modals state
   const [isNewFolderModalOpen, setIsNewFolderModalOpen] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
+  const [newFolderNote, setNewFolderNote] = useState('');
+  const [editingNoteItem, setEditingNoteItem] = useState<{
+    id: string;
+    type: 'folder' | 'file';
+    name: string;
+    note: string;
+  } | null>(null);
+  const [noteInputValue, setNoteInputValue] = useState('');
+  const [savingNote, setSavingNote] = useState(false);
+  const [activeNoteTooltip, setActiveNoteTooltip] = useState<{
+    id: string;
+    name: string;
+    note: string;
+    placement: 'grid' | 'list';
+    top: number;
+    left: number;
+    openAbove: boolean;
+  } | null>(null);
   const [renamingItem, setRenamingItem] = useState<{
     id: string;
     type: 'folder' | 'file';
@@ -211,11 +242,103 @@ export const FilesHub: React.FC<FilesHubProps> = ({ currentUser: _currentUser, o
     [onNotify]
   );
   useEffect(() => {
+    if (initialFolderId) {
+      setCurrentFolderId(initialFolderId);
+      setSearchQuery('');
+      onInitialFolderConsumed?.();
+    }
+  }, [initialFolderId, onInitialFolderConsumed]);
+  useEffect(() => {
+    if (isInsideProtectedFolder) {
+      dragCounterRef.current = 0;
+      setIsDragging(false);
+    }
+  }, [isInsideProtectedFolder]);
+  useEffect(() => {
     const timer = setTimeout(() => {
       void loadItems(currentFolderId, searchQuery);
     }, searchQuery ? 300 : 0);
     return () => clearTimeout(timer);
   }, [currentFolderId, searchQuery, loadItems]);
+  useEffect(() => {
+    if (!activeNoteTooltip) return;
+    const dismiss = () => setActiveNoteTooltip(null);
+    window.addEventListener('scroll', dismiss, true);
+    window.addEventListener('resize', dismiss);
+    return () => {
+      window.removeEventListener('scroll', dismiss, true);
+      window.removeEventListener('resize', dismiss);
+    };
+  }, [activeNoteTooltip]);
+  const handleShowNoteTooltip = (
+    e: React.MouseEvent<HTMLElement> | React.FocusEvent<HTMLElement>,
+    item: { id: string; name: string; note?: string | null },
+    placement: 'grid' | 'list'
+  ) => {
+    const trimmedNote = item.note?.trim();
+    if (!trimmedNote) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const tooltipWidth = 280;
+    const margin = 12;
+    const maxLeft = Math.max(margin, window.innerWidth - tooltipWidth - margin);
+    const rawLeft = placement === 'grid' ? rect.right - tooltipWidth : rect.left;
+    const left = Math.min(Math.max(margin, rawLeft), maxLeft);
+    const openAbove = rect.bottom + 180 > window.innerHeight && rect.top > 180;
+    const top = openAbove ? rect.top - 8 : rect.bottom + 8;
+    setActiveNoteTooltip({
+      id: item.id,
+      name: item.name,
+      note: trimmedNote,
+      placement,
+      top,
+      left,
+      openAbove,
+    });
+  };
+  const handleHideNoteTooltip = () => {
+    setActiveNoteTooltip(null);
+  };
+  const handleStartEditNote = (item: {
+    id: string;
+    type: 'folder' | 'file';
+    name: string;
+    note?: string | null;
+  }) => {
+    setActiveNoteTooltip(null);
+    setEditingNoteItem({
+      id: item.id,
+      type: item.type,
+      name: item.name,
+      note: item.note || '',
+    });
+    setNoteInputValue(item.note || '');
+  };
+  const handleSaveNote = async (rawValue: string) => {
+    if (!editingNoteItem || savingNote) return;
+    const trimmed = rawValue.trim();
+    setSavingNote(true);
+    try {
+      const endpoint =
+        editingNoteItem.type === 'folder'
+          ? `/api/files/folders/${editingNoteItem.id}/note`
+          : `/api/files/${editingNoteItem.id}/note`;
+      await apiRequest(endpoint, {
+        method: 'PUT',
+        body: { note: trimmed || null },
+      });
+      onNotify(
+        trimmed ? 'Nota salva com sucesso!' : 'Nota removida com sucesso!',
+        'success'
+      );
+      setEditingNoteItem(null);
+      setActiveNoteTooltip(null);
+      void loadItems(currentFolderId, searchQuery);
+    } catch (err: any) {
+      onNotify(err.message || 'Erro ao salvar nota.', 'error');
+    } finally {
+      setSavingNote(false);
+    }
+  };
   // Manipulação de Upload
   const handleUploadFiles = async (fileList: FileList | File[]) => {
     if (!fileList || fileList.length === 0) return;
@@ -272,6 +395,7 @@ export const FilesHub: React.FC<FilesHubProps> = ({ currentUser: _currentUser, o
   const handleDragEnter = (e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    if (isInsideProtectedFolder) return;
     dragCounterRef.current++;
     if (e.dataTransfer.items && e.dataTransfer.items.length > 0) {
       setIsDragging(true);
@@ -280,6 +404,7 @@ export const FilesHub: React.FC<FilesHubProps> = ({ currentUser: _currentUser, o
   const handleDragLeave = (e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    if (isInsideProtectedFolder) return;
     dragCounterRef.current--;
     if (dragCounterRef.current === 0) {
       setIsDragging(false);
@@ -288,12 +413,14 @@ export const FilesHub: React.FC<FilesHubProps> = ({ currentUser: _currentUser, o
   const handleDragOver = (e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    if (isInsideProtectedFolder) return;
   };
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
     setIsDragging(false);
     dragCounterRef.current = 0;
+    if (isInsideProtectedFolder) return;
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
       void handleUploadFiles(e.dataTransfer.files);
     }
@@ -303,13 +430,15 @@ export const FilesHub: React.FC<FilesHubProps> = ({ currentUser: _currentUser, o
     e.preventDefault();
     const name = newFolderName.trim();
     if (!name) return;
+    const note = newFolderNote.trim();
     try {
       await apiRequest('/api/files/folders', {
         method: 'POST',
-        body: { name, parentId: currentFolderId },
+        body: { name, parentId: currentFolderId, note: note || null },
       });
       onNotify(`Pasta "${name}" criada com sucesso!`, 'success');
       setNewFolderName('');
+      setNewFolderNote('');
       setIsNewFolderModalOpen(false);
       void loadItems(currentFolderId, searchQuery);
     } catch (err: any) {
@@ -425,7 +554,7 @@ export const FilesHub: React.FC<FilesHubProps> = ({ currentUser: _currentUser, o
             <Search size={16} className="files-search-icon" />
             <input
               type="text"
-              placeholder="Buscar arquivos ou pastas..."
+              placeholder="Buscar arquivos, pastas ou notas..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="files-search-input"
@@ -459,25 +588,30 @@ export const FilesHub: React.FC<FilesHubProps> = ({ currentUser: _currentUser, o
               <List size={16} />
             </button>
           </div>
-          <button
-            type="button"
-            className="btn-file-action btn-file-secondary"
-            onClick={() => {
-              setNewFolderName('');
-              setIsNewFolderModalOpen(true);
-            }}
-          >
-            <FolderPlus size={16} />
-            Nova Pasta
-          </button>
-          <button
-            type="button"
-            className="btn-file-action btn-file-primary"
-            onClick={() => fileInputRef.current?.click()}
-          >
-            <UploadCloud size={16} />
-            Enviar Arquivos
-          </button>
+          {!isInsideProtectedFolder && (
+            <>
+              <button
+                type="button"
+                className="btn-file-action btn-file-secondary"
+                onClick={() => {
+                  setNewFolderName('');
+                  setNewFolderNote('');
+                  setIsNewFolderModalOpen(true);
+                }}
+              >
+                <FolderPlus size={16} />
+                Nova Pasta
+              </button>
+              <button
+                type="button"
+                className="btn-file-action btn-file-primary"
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <UploadCloud size={16} />
+                Enviar Arquivos
+              </button>
+            </>
+          )}
         </div>
       </header>
       {/* Breadcrumbs de Navegação */}
@@ -514,6 +648,15 @@ export const FilesHub: React.FC<FilesHubProps> = ({ currentUser: _currentUser, o
           );
         })}
       </nav>
+      {/* Banner de Pasta Exclusiva */}
+      {isInsideProtectedFolder && (
+        <div className="files-exclusive-folder-banner" role="note">
+          <Lock size={17} className="files-exclusive-folder-banner-icon" />
+          <span>
+            Pasta exclusiva de Crachás: Novos crachás em PNG são gerados e salvos exclusivamente pela aba Crachás (restrita ao Admin). A visualização e o download estão liberados.
+          </span>
+        </div>
+      )}
       {/* Banner de Upload em Andamento */}
       {uploading && (
         <div className="files-upload-banner">
@@ -526,8 +669,8 @@ export const FilesHub: React.FC<FilesHubProps> = ({ currentUser: _currentUser, o
         </div>
       )}
       {/* Área Principal com Dropzone */}
-      <div className={`files-dropzone ${isDragging ? 'is-dragging' : ''}`}>
-        {isDragging && (
+      <div className={`files-dropzone ${isDragging && !isInsideProtectedFolder ? 'is-dragging' : ''}`}>
+        {isDragging && !isInsideProtectedFolder && (
           <div className="files-drag-overlay">
             <UploadCloud size={48} />
             <span>Solte os arquivos aqui para enviar para esta pasta</span>
@@ -545,9 +688,11 @@ export const FilesHub: React.FC<FilesHubProps> = ({ currentUser: _currentUser, o
             <p>
               {searchQuery
                 ? `Nenhum arquivo ou pasta corresponde ao termo "${searchQuery}".`
-                : 'Crie uma nova pasta ou arraste e solte arquivos aqui para começar.'}
+                : isInsideProtectedFolder
+                  ? 'Nenhum crachá foi salvo ainda. Novos crachás em PNG são gerados pela aba Crachás.'
+                  : 'Crie uma nova pasta ou arraste e solte arquivos aqui para começar.'}
             </p>
-            {!searchQuery && (
+            {!searchQuery && !isInsideProtectedFolder && (
               <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
                 <button
                   type="button"
@@ -570,13 +715,41 @@ export const FilesHub: React.FC<FilesHubProps> = ({ currentUser: _currentUser, o
                   <Folder size={14} /> Pastas ({folders.length})
                 </span>
                 <div className="files-grid">
-                  {folders.map((folder) => (
+                  {folders.map((folder) => {
+                    const hasNote = Boolean(folder.note?.trim());
+                    const protectedFolder = isProtectedFolder(folder);
+                    const canModifyFolder = Boolean(folder.canEdit && !protectedFolder);
+                    return (
                     <div
                       key={folder.id}
-                      className="folder-card"
+                      className={`folder-card ${hasNote ? 'has-note' : ''} ${protectedFolder ? 'is-protected' : ''}`}
                       onClick={() => setCurrentFolderId(folder.id)}
                       title={`Abrir pasta ${folder.name}`}
                     >
+                      {hasNote && (
+                        <button
+                          type="button"
+                          className={`item-note-badge item-note-badge--corner ${canModifyFolder ? 'is-editable' : ''}`}
+                          aria-label={`Ver nota da pasta ${folder.name}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (canModifyFolder) {
+                              handleStartEditNote({
+                                id: folder.id,
+                                type: 'folder',
+                                name: folder.name,
+                                note: folder.note,
+                              });
+                            }
+                          }}
+                          onMouseEnter={(e) => handleShowNoteTooltip(e, folder, 'grid')}
+                          onMouseLeave={handleHideNoteTooltip}
+                          onFocus={(e) => handleShowNoteTooltip(e, folder, 'grid')}
+                          onBlur={handleHideNoteTooltip}
+                        >
+                          <Info size={14} />
+                        </button>
+                      )}
                       <div className="folder-card-main">
                         <Folder className="folder-card-icon" size={26} />
                         <div className="folder-card-info">
@@ -584,14 +757,35 @@ export const FilesHub: React.FC<FilesHubProps> = ({ currentUser: _currentUser, o
                           <span className="folder-card-sub">
                             {folder.authorName} ({ROLE_LABELS[folder.authorRole] || folder.authorRole})
                           </span>
+                          {protectedFolder && (
+                            <span className="folder-exclusive-badge">
+                              <Lock size={11} />
+                              Pasta exclusiva
+                            </span>
+                          )}
                         </div>
                       </div>
                       <div
                         className="folder-card-actions"
                         onClick={(e) => e.stopPropagation()}
                       >
-                        {folder.canEdit && (
+                        {canModifyFolder && (
                           <>
+                            <button
+                              type="button"
+                              className={`btn-icon-subtle ${hasNote ? 'has-note' : ''}`}
+                              title={hasNote ? 'Editar Nota' : 'Adicionar Nota'}
+                              onClick={() =>
+                                handleStartEditNote({
+                                  id: folder.id,
+                                  type: 'folder',
+                                  name: folder.name,
+                                  note: folder.note,
+                                })
+                              }
+                            >
+                              <StickyNote size={14} />
+                            </button>
                             <button
                               type="button"
                               className="btn-icon-subtle"
@@ -618,7 +812,8 @@ export const FilesHub: React.FC<FilesHubProps> = ({ currentUser: _currentUser, o
                         )}
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </section>
             )}
@@ -631,8 +826,33 @@ export const FilesHub: React.FC<FilesHubProps> = ({ currentUser: _currentUser, o
                 <div className="files-grid">
                   {files.map((file) => {
                     const meta = getFileMeta(file.name, file.mimeType);
+                    const hasNote = Boolean(file.note?.trim());
                     return (
-                      <div key={file.id} className="file-card">
+                      <div key={file.id} className={`file-card ${hasNote ? 'has-note' : ''}`}>
+                        {hasNote && (
+                          <button
+                            type="button"
+                            className={`item-note-badge item-note-badge--corner ${file.canEdit ? 'is-editable' : ''}`}
+                            aria-label={`Ver nota do arquivo ${file.name}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (file.canEdit) {
+                                handleStartEditNote({
+                                  id: file.id,
+                                  type: 'file',
+                                  name: file.name,
+                                  note: file.note,
+                                });
+                              }
+                            }}
+                            onMouseEnter={(e) => handleShowNoteTooltip(e, file, 'grid')}
+                            onMouseLeave={handleHideNoteTooltip}
+                            onFocus={(e) => handleShowNoteTooltip(e, file, 'grid')}
+                            onBlur={handleHideNoteTooltip}
+                          >
+                            <Info size={14} />
+                          </button>
+                        )}
                         <div className="file-card-header">
                           <div
                             className="file-card-type-badge"
@@ -677,6 +897,21 @@ export const FilesHub: React.FC<FilesHubProps> = ({ currentUser: _currentUser, o
                             </button>
                             {file.canEdit && (
                               <>
+                                <button
+                                  type="button"
+                                  className={`btn-icon-subtle ${file.note?.trim() ? 'has-note' : ''}`}
+                                  title={file.note?.trim() ? 'Editar Nota' : 'Adicionar Nota'}
+                                  onClick={() =>
+                                    handleStartEditNote({
+                                      id: file.id,
+                                      type: 'file',
+                                      name: file.name,
+                                      note: file.note,
+                                    })
+                                  }
+                                >
+                                  <StickyNote size={15} />
+                                </button>
                                 <button
                                   type="button"
                                   className="btn-icon-subtle"
@@ -725,7 +960,11 @@ export const FilesHub: React.FC<FilesHubProps> = ({ currentUser: _currentUser, o
                 </tr>
               </thead>
               <tbody>
-                {folders.map((folder) => (
+                {folders.map((folder) => {
+                  const hasNote = Boolean(folder.note?.trim());
+                  const protectedFolder = isProtectedFolder(folder);
+                  const canModifyFolder = Boolean(folder.canEdit && !protectedFolder);
+                  return (
                   <tr
                     key={folder.id}
                     className="clickable-row"
@@ -733,8 +972,38 @@ export const FilesHub: React.FC<FilesHubProps> = ({ currentUser: _currentUser, o
                   >
                     <td>
                       <div className="table-item-name">
+                        {hasNote && (
+                          <button
+                            type="button"
+                            className={`item-note-badge item-note-badge--list ${canModifyFolder ? 'is-editable' : ''}`}
+                            aria-label={`Ver nota da pasta ${folder.name}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (canModifyFolder) {
+                                handleStartEditNote({
+                                  id: folder.id,
+                                  type: 'folder',
+                                  name: folder.name,
+                                  note: folder.note,
+                                });
+                              }
+                            }}
+                            onMouseEnter={(e) => handleShowNoteTooltip(e, folder, 'list')}
+                            onMouseLeave={handleHideNoteTooltip}
+                            onFocus={(e) => handleShowNoteTooltip(e, folder, 'list')}
+                            onBlur={handleHideNoteTooltip}
+                          >
+                            <Info size={14} />
+                          </button>
+                        )}
                         <Folder size={18} style={{ color: '#f59e0b' }} />
                         <span>{folder.name}</span>
+                        {protectedFolder && (
+                          <span className="folder-exclusive-badge">
+                            <Lock size={11} />
+                            Pasta exclusiva
+                          </span>
+                        )}
                       </div>
                     </td>
                     <td>Pasta</td>
@@ -742,8 +1011,23 @@ export const FilesHub: React.FC<FilesHubProps> = ({ currentUser: _currentUser, o
                     <td>{folder.authorName}</td>
                     <td>{formatDateTime(folder.createdAt)}</td>
                     <td style={{ textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
-                      {folder.canEdit && (
+                      {canModifyFolder && (
                         <div style={{ display: 'inline-flex', gap: '0.2rem' }}>
+                          <button
+                            type="button"
+                            className={`btn-icon-subtle ${hasNote ? 'has-note' : ''}`}
+                            title={hasNote ? 'Editar Nota' : 'Adicionar Nota'}
+                            onClick={() =>
+                              handleStartEditNote({
+                                id: folder.id,
+                                type: 'folder',
+                                name: folder.name,
+                                note: folder.note,
+                              })
+                            }
+                          >
+                            <StickyNote size={14} />
+                          </button>
                           <button
                             type="button"
                             className="btn-icon-subtle"
@@ -770,13 +1054,39 @@ export const FilesHub: React.FC<FilesHubProps> = ({ currentUser: _currentUser, o
                       )}
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
                 {files.map((file) => {
                   const meta = getFileMeta(file.name, file.mimeType);
+                  const hasNote = Boolean(file.note?.trim());
                   return (
                     <tr key={file.id}>
                       <td>
                         <div className="table-item-name">
+                          {hasNote && (
+                            <button
+                              type="button"
+                              className={`item-note-badge item-note-badge--list ${file.canEdit ? 'is-editable' : ''}`}
+                              aria-label={`Ver nota do arquivo ${file.name}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (file.canEdit) {
+                                  handleStartEditNote({
+                                    id: file.id,
+                                    type: 'file',
+                                    name: file.name,
+                                    note: file.note,
+                                  });
+                                }
+                              }}
+                              onMouseEnter={(e) => handleShowNoteTooltip(e, file, 'list')}
+                              onMouseLeave={handleHideNoteTooltip}
+                              onFocus={(e) => handleShowNoteTooltip(e, file, 'list')}
+                              onBlur={handleHideNoteTooltip}
+                            >
+                              <Info size={14} />
+                            </button>
+                          )}
                           <span style={{ color: meta.color }}>{meta.icon}</span>
                           <span title={file.name}>{file.name}</span>
                         </div>
@@ -807,6 +1117,21 @@ export const FilesHub: React.FC<FilesHubProps> = ({ currentUser: _currentUser, o
                           </button>
                           {file.canEdit && (
                             <>
+                              <button
+                                type="button"
+                                className={`btn-icon-subtle ${hasNote ? 'has-note' : ''}`}
+                                title={hasNote ? 'Editar Nota' : 'Adicionar Nota'}
+                                onClick={() =>
+                                  handleStartEditNote({
+                                    id: file.id,
+                                    type: 'file',
+                                    name: file.name,
+                                    note: file.note,
+                                  })
+                                }
+                              >
+                                <StickyNote size={15} />
+                              </button>
                               <button
                                 type="button"
                                 className="btn-icon-subtle"
@@ -888,9 +1213,31 @@ export const FilesHub: React.FC<FilesHubProps> = ({ currentUser: _currentUser, o
                   fontSize: '0.9rem',
                   boxSizing: 'border-box',
                   outline: 'none',
-                  marginBottom: '1.25rem',
+                  marginBottom: '1rem',
                 }}
               />
+              <label
+                style={{
+                  display: 'block',
+                  fontSize: '0.85rem',
+                  fontWeight: 600,
+                  marginBottom: '0.5rem',
+                  color: 'var(--ink, #0f172a)',
+                }}
+              >
+                Nota / Observação (opcional)
+              </label>
+              <textarea
+                className="files-textarea"
+                rows={3}
+                maxLength={500}
+                placeholder="Adicione uma observação ou contexto sobre esta pasta..."
+                value={newFolderNote}
+                onChange={(e) => setNewFolderNote(e.target.value)}
+              />
+              <div className="files-char-counter" style={{ marginBottom: '1rem' }}>
+                {newFolderNote.length}/500
+              </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
                 <button
                   type="button"
@@ -1148,6 +1495,135 @@ export const FilesHub: React.FC<FilesHubProps> = ({ currentUser: _currentUser, o
               )}
             </div>
           </div>
+        </div>
+      )}
+      {/* MODAL: ADICIONAR / EDITAR NOTA */}
+      {editingNoteItem && (
+        <div
+          className="preview-modal-backdrop"
+          onClick={() => {
+            if (!savingNote) setEditingNoteItem(null);
+          }}
+        >
+          <div
+            className="preview-modal-container"
+            style={{ maxWidth: 480 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="preview-modal-header">
+              <span className="preview-modal-title">
+                <StickyNote size={18} style={{ color: 'var(--blue, #2563eb)' }} />
+                {editingNoteItem.note.trim() ? 'Editar Nota' : 'Adicionar Nota'}
+              </span>
+              <button
+                type="button"
+                className="btn-icon-subtle"
+                disabled={savingNote}
+                onClick={() => setEditingNoteItem(null)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleSaveNote(noteInputValue);
+              }}
+              style={{ padding: '1.25rem' }}
+            >
+              <p
+                style={{
+                  fontSize: '0.84rem',
+                  color: 'var(--muted, #64748b)',
+                  margin: '0 0 0.75rem 0',
+                }}
+              >
+                {editingNoteItem.type === 'folder' ? 'Pasta' : 'Arquivo'}:{' '}
+                <strong style={{ color: 'var(--ink, #0f172a)' }}>{editingNoteItem.name}</strong>
+              </p>
+              <label
+                style={{
+                  display: 'block',
+                  fontSize: '0.85rem',
+                  fontWeight: 600,
+                  marginBottom: '0.5rem',
+                  color: 'var(--ink, #0f172a)',
+                }}
+              >
+                Nota / Observação
+              </label>
+              <textarea
+                className="files-textarea"
+                autoFocus
+                rows={4}
+                maxLength={500}
+                placeholder="Digite uma nota para este item..."
+                value={noteInputValue}
+                onChange={(e) => setNoteInputValue(e.target.value)}
+                disabled={savingNote}
+              />
+              <div className="files-char-counter" style={{ marginBottom: '1.25rem' }}>
+                {noteInputValue.length}/500
+              </div>
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: '0.5rem',
+                  flexWrap: 'wrap',
+                }}
+              >
+                <div>
+                  {Boolean(editingNoteItem.note.trim()) && (
+                    <button
+                      type="button"
+                      className="btn-file-action btn-file-secondary"
+                      style={{ color: 'var(--red, #ef4444)', borderColor: 'var(--red, #ef4444)' }}
+                      disabled={savingNote}
+                      onClick={() => void handleSaveNote('')}
+                    >
+                      Remover Nota
+                    </button>
+                  )}
+                </div>
+                <div style={{ display: 'flex', gap: '0.5rem' }}>
+                  <button
+                    type="button"
+                    className="btn-file-action btn-file-secondary"
+                    disabled={savingNote}
+                    onClick={() => setEditingNoteItem(null)}
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingNote}
+                    className="btn-file-action btn-file-primary"
+                  >
+                    {savingNote ? 'Salvando...' : 'Salvar Nota'}
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {/* TOOLTIP FLUTUANTE DE NOTA */}
+      {activeNoteTooltip && (
+        <div
+          role="tooltip"
+          className={`files-note-tooltip ${activeNoteTooltip.openAbove ? 'is-above' : ''}`}
+          style={{
+            top: activeNoteTooltip.top,
+            left: activeNoteTooltip.left,
+          }}
+        >
+          <div className="files-note-tooltip-header">
+            <Info size={13} />
+            <span>Nota: {activeNoteTooltip.name}</span>
+          </div>
+          <div className="files-note-tooltip-text">{activeNoteTooltip.note}</div>
         </div>
       )}
     </div>

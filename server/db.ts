@@ -4,6 +4,49 @@ import crypto from 'node:crypto';
 import os from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { hashPassword, verifyPassword, type UserRole } from './auth.ts';
+import {
+  canAssignTask,
+  canCreateAssignedTasks,
+  canEditOrDeleteAssignedTask,
+  canTransitionTaskStatus,
+  canViewAssignedTask,
+  TASK_STATUS_LABELS,
+  validateAssignedTaskPayload,
+  type AssignedTask,
+  type CreateAssignedTaskInput,
+  type TaskStatus,
+  type UpdateAssignedTaskInput,
+} from '../src/types/assignedTask.ts';
+
+export class TaskError extends Error {
+  public readonly statusCode: number;
+
+  constructor(statusCode: number, message: string) {
+    super(message);
+    this.name = 'TaskError';
+    this.statusCode = statusCode;
+  }
+}
+
+export const MAX_SHARED_ITEM_NOTE_LENGTH = 500;
+
+/** Normalizes and validates an optional note for shared folders/files. */
+export function normalizeSharedItemNote(rawNote: unknown): string | null {
+  if (rawNote === null || rawNote === undefined) {
+    return null;
+  }
+  if (typeof rawNote !== 'string') {
+    throw new TaskError(400, 'Formato de nota inválido.');
+  }
+  const trimmed = rawNote.trim();
+  if (trimmed.length === 0) {
+    return null;
+  }
+  if (trimmed.length > MAX_SHARED_ITEM_NOTE_LENGTH) {
+    throw new TaskError(400, 'A nota deve ter no máximo 500 caracteres.');
+  }
+  return trimmed;
+}
 
 export interface PublicUser {
   id: string;
@@ -25,7 +68,10 @@ export interface StoredSharedFolderRow {
   authorRole: UserRole;
   createdAt: string;
   updatedAt: string;
+  note: string | null;
   canEdit?: boolean;
+  isSystem?: boolean;
+  systemKey?: string | null;
 }
 
 export interface StoredSharedFileRow {
@@ -41,6 +87,7 @@ export interface StoredSharedFileRow {
   authorRole: UserRole;
   createdAt: string;
   updatedAt: string;
+  note: string | null;
   canEdit?: boolean;
 }
 
@@ -111,6 +158,31 @@ export interface UserDraftState {
   theme?: 'light' | 'dark';
 }
 
+export interface StoredGeneratedBaseRow {
+  id: string;
+  name: string;
+  dateStamp: string;
+  storagePath: string;
+  sizeBytes: number;
+  rowCount: number;
+  sourceFiles: string[];
+  userId: string;
+  authorName: string;
+  createdAt: string;
+}
+
+/** Equipes iniciais do gerador de senhas: [código do Vanguard, nome] */
+export const EQUIPES_INICIAIS: [string, string][] = [
+  ['35459', 'Administrativo'],
+  ['37006', 'Equipe Gabriel'],
+  ['36241', 'Equipe Maysa'],
+  ['9512', 'Equipe Ariel'],
+  ['30069', 'Equipe Cahuan'],
+  ['33907', 'Robson - URA'],
+  ['28751', 'T.I'],
+  ['38158', 'Sem supervisor'],
+];
+
 export class AppDatabase {
   public db: DatabaseSync;
   public uploadsDir: string;
@@ -137,6 +209,7 @@ export class AppDatabase {
     this.db = new DatabaseSync(resolvedPath);
     this.initSchema();
     this.seedInitialAdmin();
+    this.ensureCrachasSystemFolder();
   }
 
   private initSchema(): void {
@@ -238,6 +311,9 @@ export class AppDatabase {
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
         parent_id TEXT NULL,
+        note TEXT NULL,
+        is_system INTEGER NOT NULL DEFAULT 0,
+        system_key TEXT NULL,
         user_id TEXT NOT NULL,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
@@ -256,6 +332,7 @@ export class AppDatabase {
         storage_path TEXT NOT NULL,
         mime_type TEXT NOT NULL,
         size_bytes INTEGER NOT NULL,
+        note TEXT NULL,
         user_id TEXT NOT NULL,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
@@ -265,10 +342,124 @@ export class AppDatabase {
 
       CREATE INDEX IF NOT EXISTS idx_shared_files_folder_id ON shared_files(folder_id);
       CREATE INDEX IF NOT EXISTS idx_shared_files_user_id ON shared_files(user_id);
+
+      CREATE TABLE IF NOT EXISTS assigned_tasks (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        duration_minutes INTEGER NOT NULL CHECK (duration_minutes > 0 AND duration_minutes <= 1440),
+        status TEXT NOT NULL DEFAULT 'pendente' CHECK (status IN ('pendente', 'em_execucao', 'completo')),
+        created_by_id TEXT NOT NULL,
+        created_by_name TEXT NOT NULL,
+        created_by_role TEXT NOT NULL,
+        assignee_id TEXT NOT NULL,
+        assignee_name TEXT NOT NULL,
+        assignee_role TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        completed_at TEXT NULL,
+        FOREIGN KEY (created_by_id) REFERENCES users(id) ON DELETE CASCADE,
+        FOREIGN KEY (assignee_id) REFERENCES users(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_assigned_tasks_assignee ON assigned_tasks(assignee_id);
+      CREATE INDEX IF NOT EXISTS idx_assigned_tasks_creator ON assigned_tasks(created_by_id);
+      CREATE INDEX IF NOT EXISTS idx_assigned_tasks_status ON assigned_tasks(status);
+      CREATE INDEX IF NOT EXISTS idx_assigned_tasks_updated_at ON assigned_tasks(updated_at DESC);
+
+      CREATE TABLE IF NOT EXISTS generated_bases (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        date_stamp TEXT NOT NULL,
+        storage_path TEXT NOT NULL,
+        size_bytes INTEGER NOT NULL,
+        row_count INTEGER NOT NULL DEFAULT 0,
+        source_files_json TEXT NOT NULL DEFAULT '[]',
+        user_id TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_generated_bases_created_at ON generated_bases(created_at DESC);
+
+      -- Gerador de senhas dos sistemas da Benconsig (server/senhas). Senhas só cifradas (AES-256-GCM).
+      CREATE TABLE IF NOT EXISTS senhas_equipes (
+        codigo TEXT PRIMARY KEY,
+        nome TEXT NOT NULL,
+        ordem INTEGER NOT NULL DEFAULT 0
+      );
+
+      CREATE TABLE IF NOT EXISTS senhas_funcionarios (
+        id TEXT PRIMARY KEY,
+        nome TEXT NOT NULL,
+        login_vanguard TEXT NOT NULL COLLATE NOCASE,
+        equipe_codigo TEXT NOT NULL,
+        criado_por TEXT NOT NULL,
+        criado_em TEXT NOT NULL,
+        encerrado_em TEXT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_senhas_funcionarios_equipe ON senhas_funcionarios(equipe_codigo);
+
+      CREATE TABLE IF NOT EXISTS senhas_sistemas (
+        funcionario_id TEXT NOT NULL,
+        sistema TEXT NOT NULL CHECK (sistema IN ('vanguard', 'bencot', 'benhub')),
+        senha_cifrada TEXT NULL,
+        status TEXT NOT NULL DEFAULT 'pendente' CHECK (status IN ('pendente', 'alterada')),
+        gerada_em TEXT NOT NULL,
+        alterada_em TEXT NULL,
+        alterada_por TEXT NULL,
+        PRIMARY KEY (funcionario_id, sistema),
+        FOREIGN KEY (funcionario_id) REFERENCES senhas_funcionarios(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS senhas_auditoria (
+        id TEXT PRIMARY KEY,
+        quando TEXT NOT NULL,
+        usuario_id TEXT NOT NULL,
+        usuario_nome TEXT NOT NULL,
+        acao TEXT NOT NULL,
+        funcionario_id TEXT NULL,
+        sistema TEXT NULL,
+        detalhe TEXT NOT NULL DEFAULT ''
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_senhas_auditoria_quando ON senhas_auditoria(quando DESC);
     `);
+
+    // Equipes do Vanguard (código depois do @ no login). Só na primeira vez; depois edita-se pela tela.
+    const temEquipes = this.db.prepare(`SELECT 1 FROM senhas_equipes LIMIT 1`).get();
+    if (!temEquipes) {
+      const inserir = this.db.prepare(`INSERT INTO senhas_equipes (codigo, nome, ordem) VALUES (?, ?, ?)`);
+      EQUIPES_INICIAIS.forEach(([codigo, nome], i) => inserir.run(codigo, nome, i));
+    }
 
     try {
       this.db.exec(`ALTER TABLE drafts ADD COLUMN theme TEXT NOT NULL DEFAULT 'light';`);
+    } catch {
+      // Já existe
+    }
+
+    try {
+      this.db.exec(`ALTER TABLE shared_folders ADD COLUMN note TEXT NULL;`);
+    } catch {
+      // Já existe
+    }
+
+    try {
+      this.db.exec(`ALTER TABLE shared_files ADD COLUMN note TEXT NULL;`);
+    } catch {
+      // Já existe
+    }
+
+    try {
+      this.db.exec(`ALTER TABLE shared_folders ADD COLUMN is_system INTEGER NOT NULL DEFAULT 0;`);
+    } catch {
+      // Já existe
+    }
+
+    try {
+      this.db.exec(`ALTER TABLE shared_folders ADD COLUMN system_key TEXT NULL;`);
     } catch {
       // Já existe
     }
@@ -1123,6 +1314,7 @@ export class AppDatabase {
   // ==========================================
 
   private mapFolderRow(row: any, currentUser: PublicUser): StoredSharedFolderRow {
+    const isSystem = Boolean(row.is_system) || row.system_key === 'crachas';
     return {
       id: row.id,
       name: row.name,
@@ -1132,8 +1324,78 @@ export class AppDatabase {
       authorRole: row.author_role || 'supervisor',
       createdAt: row.created_at,
       updatedAt: row.updated_at,
-      canEdit: currentUser.role === 'admin' || currentUser.id === row.user_id,
+      note: typeof row.note === 'string' && row.note.trim() ? row.note.trim() : null,
+      isSystem,
+      systemKey: row.system_key ?? null,
+      canEdit: !isSystem && (currentUser.role === 'admin' || currentUser.id === row.user_id),
     };
+  }
+
+  public isProtectedSystemFolder(folderId: string | null | undefined): boolean {
+    if (!folderId) return false;
+    const row = this.db
+      .prepare(`SELECT is_system, system_key FROM shared_folders WHERE id = ? LIMIT 1`)
+      .get(folderId) as { is_system?: number | null; system_key?: string | null } | undefined;
+    if (!row) return false;
+    return Boolean(row.is_system) || row.system_key === 'crachas';
+  }
+
+  public ensureCrachasSystemFolder(): StoredSharedFolderRow | null {
+    const existing = this.db
+      .prepare(`SELECT * FROM shared_folders WHERE system_key = 'crachas' LIMIT 1`)
+      .get() as any;
+    if (existing) {
+      const withAuthor = this.fetchSharedFolderWithAuthor(existing.id) || existing;
+      return this.mapFolderRow(withAuthor, { id: '', role: 'admin' } as PublicUser);
+    }
+
+    const legacyRoot = this.db
+      .prepare(
+        `SELECT * FROM shared_folders
+         WHERE parent_id IS NULL AND LOWER(name) IN ('crachás', 'crachas')
+         LIMIT 1`
+      )
+      .get() as any;
+
+    if (legacyRoot) {
+      this.db
+        .prepare(
+          `UPDATE shared_folders
+           SET is_system = 1, system_key = 'crachas', name = 'Crachás'
+           WHERE id = ?`
+        )
+        .run(legacyRoot.id);
+      const promoted = this.fetchSharedFolderWithAuthor(legacyRoot.id) || {
+        ...legacyRoot,
+        is_system: 1,
+        system_key: 'crachas',
+        name: 'Crachás',
+      };
+      return this.mapFolderRow(promoted, { id: '', role: 'admin' } as PublicUser);
+    }
+
+    const owner =
+      (this.db
+        .prepare(`SELECT id FROM users WHERE role = 'admin' ORDER BY created_at ASC LIMIT 1`)
+        .get() as { id: string } | undefined) ||
+      (this.db.prepare(`SELECT id FROM users ORDER BY created_at ASC LIMIT 1`).get() as { id: string } | undefined);
+
+    if (!owner) {
+      return null;
+    }
+
+    const id = crypto.randomUUID();
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO shared_folders (id, name, parent_id, note, is_system, system_key, user_id, created_at, updated_at)
+         VALUES (?, 'Crachás', NULL, NULL, 1, 'crachas', ?, ?, ?)`
+      )
+      .run(id, owner.id, now, now);
+
+    const created = this.fetchSharedFolderWithAuthor(id);
+    if (!created) return null;
+    return this.mapFolderRow(created, { id: '', role: 'admin' } as PublicUser);
   }
 
   private mapFileRow(row: any, currentUser: PublicUser): StoredSharedFileRow {
@@ -1150,8 +1412,31 @@ export class AppDatabase {
       authorRole: row.author_role || 'supervisor',
       createdAt: row.created_at,
       updatedAt: row.updated_at,
+      note: typeof row.note === 'string' && row.note.trim() ? row.note.trim() : null,
       canEdit: currentUser.role === 'admin' || currentUser.id === row.user_id,
     };
+  }
+
+  private fetchSharedFolderWithAuthor(folderId: string): any {
+    return this.db
+      .prepare(
+        `SELECT f.*, u.display_name AS author_name, u.role AS author_role
+         FROM shared_folders f
+         JOIN users u ON f.user_id = u.id
+         WHERE f.id = ?`
+      )
+      .get(folderId);
+  }
+
+  private fetchSharedFileWithAuthor(fileId: string): any {
+    return this.db
+      .prepare(
+        `SELECT f.*, u.display_name AS author_name, u.role AS author_role
+         FROM shared_files f
+         JOIN users u ON f.user_id = u.id
+         WHERE f.id = ?`
+      )
+      .get(fileId);
   }
 
   public getFolderBreadcrumbs(folderId: string | null): Array<{ id: string | null; name: string }> {
@@ -1183,29 +1468,32 @@ export class AppDatabase {
     folders: StoredSharedFolderRow[];
     files: StoredSharedFileRow[];
   } {
+    this.ensureCrachasSystemFolder();
+
     const term = (search || '').trim().toLowerCase();
 
     // Se houver busca textual, pesquisa em todo o drive
     if (term) {
+      const likeTerm = `%${term}%`;
       const folderRows = this.db
         .prepare(
           `SELECT f.*, u.display_name AS author_name, u.role AS author_role
            FROM shared_folders f
            JOIN users u ON f.user_id = u.id
-           WHERE LOWER(f.name) LIKE ?
-           ORDER BY f.name COLLATE NOCASE ASC`
+           WHERE LOWER(f.name) LIKE ? OR LOWER(COALESCE(f.note, '')) LIKE ?
+           ORDER BY COALESCE(f.is_system, 0) DESC, f.name COLLATE NOCASE ASC`
         )
-        .all(`%${term}%`) as any[];
+        .all(likeTerm, likeTerm) as any[];
 
       const fileRows = this.db
         .prepare(
           `SELECT f.*, u.display_name AS author_name, u.role AS author_role
            FROM shared_files f
            JOIN users u ON f.user_id = u.id
-           WHERE LOWER(f.name) LIKE ? OR LOWER(f.original_name) LIKE ?
+           WHERE LOWER(f.name) LIKE ? OR LOWER(f.original_name) LIKE ? OR LOWER(COALESCE(f.note, '')) LIKE ?
            ORDER BY f.name COLLATE NOCASE ASC`
         )
-        .all(`%${term}%`, `%${term}%`) as any[];
+        .all(likeTerm, likeTerm, likeTerm) as any[];
 
       return {
         currentFolder: null,
@@ -1242,7 +1530,7 @@ export class AppDatabase {
              FROM shared_folders f
              JOIN users u ON f.user_id = u.id
              WHERE f.parent_id = ?
-             ORDER BY f.name COLLATE NOCASE ASC`
+             ORDER BY COALESCE(f.is_system, 0) DESC, f.name COLLATE NOCASE ASC`
           )
           .all(targetFolderId) as any[])
       : (this.db
@@ -1251,7 +1539,7 @@ export class AppDatabase {
              FROM shared_folders f
              JOIN users u ON f.user_id = u.id
              WHERE f.parent_id IS NULL
-             ORDER BY f.name COLLATE NOCASE ASC`
+             ORDER BY COALESCE(f.is_system, 0) DESC, f.name COLLATE NOCASE ASC`
           )
           .all() as any[]);
 
@@ -1285,15 +1573,22 @@ export class AppDatabase {
 
   public createSharedFolder(
     currentUser: PublicUser,
-    data: { name: string; parentId?: string | null }
+    data: { name: string; parentId?: string | null; note?: string | null }
   ): StoredSharedFolderRow {
     const name = (data.name || '').trim();
-    if (!name) throw new Error('O nome da pasta é obrigatório.');
+    if (!name) throw new TaskError(400, 'O nome da pasta é obrigatório.');
+
+    const note = normalizeSharedItemNote(data.note);
 
     const parentId = data.parentId || null;
     if (parentId) {
       const parent = this.db.prepare(`SELECT id FROM shared_folders WHERE id = ?`).get(parentId);
-      if (!parent) throw new Error('Pasta pai não encontrada.');
+      if (!parent) throw new TaskError(400, 'Pasta pai não encontrada.');
+      if (this.isProtectedSystemFolder(parentId)) {
+        throw new TaskError(403, 'A pasta "Crachás" é exclusiva para crachás gerados e não permite criar subpastas.');
+      }
+    } else if (['crachás', 'crachas'].includes(name.toLowerCase())) {
+      throw new TaskError(400, 'A pasta exclusiva "Crachás" já existe na raiz.');
     }
 
     const id = crypto.randomUUID();
@@ -1301,21 +1596,39 @@ export class AppDatabase {
 
     this.db
       .prepare(
-        `INSERT INTO shared_folders (id, name, parent_id, user_id, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?)`
+        `INSERT INTO shared_folders (id, name, parent_id, note, user_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
       )
-      .run(id, name, parentId, currentUser.id, now, now);
+      .run(id, name, parentId, note, currentUser.id, now, now);
 
-    const created = this.db
-      .prepare(
-        `SELECT f.*, u.display_name AS author_name, u.role AS author_role
-         FROM shared_folders f
-         JOIN users u ON f.user_id = u.id
-         WHERE f.id = ?`
-      )
-      .get(id);
-
+    const created = this.fetchSharedFolderWithAuthor(id);
     return this.mapFolderRow(created, currentUser);
+  }
+
+  public updateSharedFolderNote(
+    currentUser: PublicUser,
+    folderId: string,
+    rawNote: unknown
+  ): StoredSharedFolderRow {
+    const folder = this.db.prepare(`SELECT * FROM shared_folders WHERE id = ?`).get(folderId) as any;
+    if (!folder) throw new TaskError(404, 'Pasta não encontrada.');
+
+    if (Boolean(folder.is_system) || folder.system_key === 'crachas') {
+      throw new TaskError(403, 'A pasta exclusiva "Crachás" é protegida pelo sistema e não permite editar nota.');
+    }
+
+    if (currentUser.role !== 'admin' && folder.user_id !== currentUser.id) {
+      throw new TaskError(403, 'Você não tem permissão para editar a nota desta pasta.');
+    }
+
+    const note = normalizeSharedItemNote(rawNote);
+    const now = new Date().toISOString();
+    this.db
+      .prepare(`UPDATE shared_folders SET note = ?, updated_at = ? WHERE id = ?`)
+      .run(note, now, folderId);
+
+    const updated = this.fetchSharedFolderWithAuthor(folderId);
+    return this.mapFolderRow(updated, currentUser);
   }
 
   public renameSharedFolder(
@@ -1324,13 +1637,17 @@ export class AppDatabase {
     newName: string
   ): StoredSharedFolderRow {
     const name = (newName || '').trim();
-    if (!name) throw new Error('O novo nome da pasta é obrigatório.');
+    if (!name) throw new TaskError(400, 'O novo nome da pasta é obrigatório.');
 
     const folder = this.db.prepare(`SELECT * FROM shared_folders WHERE id = ?`).get(folderId) as any;
-    if (!folder) throw new Error('Pasta não encontrada.');
+    if (!folder) throw new TaskError(404, 'Pasta não encontrada.');
+
+    if (Boolean(folder.is_system) || folder.system_key === 'crachas') {
+      throw new TaskError(403, 'A pasta exclusiva "Crachás" é protegida pelo sistema e não pode ser renomeada.');
+    }
 
     if (currentUser.role !== 'admin' && folder.user_id !== currentUser.id) {
-      throw new Error('Você não tem permissão para renomear esta pasta.');
+      throw new TaskError(403, 'Você não tem permissão para renomear esta pasta.');
     }
 
     const now = new Date().toISOString();
@@ -1387,10 +1704,14 @@ export class AppDatabase {
 
   public deleteSharedFolder(currentUser: PublicUser, folderId: string): { ok: boolean } {
     const folder = this.db.prepare(`SELECT * FROM shared_folders WHERE id = ?`).get(folderId) as any;
-    if (!folder) throw new Error('Pasta não encontrada.');
+    if (!folder) throw new TaskError(404, 'Pasta não encontrada.');
+
+    if (Boolean(folder.is_system) || folder.system_key === 'crachas') {
+      throw new TaskError(403, 'A pasta exclusiva "Crachás" é protegida pelo sistema e não pode ser excluída.');
+    }
 
     if (currentUser.role !== 'admin' && folder.user_id !== currentUser.id) {
-      throw new Error('Você não tem permissão para excluir esta pasta.');
+      throw new TaskError(403, 'Você não tem permissão para excluir esta pasta.');
     }
 
     const subfolderRows = this.db
@@ -1439,21 +1760,26 @@ export class AppDatabase {
       storagePath: string;
       mimeType: string;
       sizeBytes: number;
+      note?: string | null;
     }
   ): StoredSharedFileRow {
+    const note = normalizeSharedItemNote(params.note);
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
     const folderId = params.folderId || null;
 
     if (folderId) {
       const parent = this.db.prepare(`SELECT id FROM shared_folders WHERE id = ?`).get(folderId);
-      if (!parent) throw new Error('Pasta de destino não encontrada.');
+      if (!parent) throw new TaskError(400, 'Pasta de destino não encontrada.');
+      if (this.isProtectedSystemFolder(folderId)) {
+        throw new TaskError(403, 'A pasta "Crachás" é exclusiva. Gere e salve novos crachás através da aba Crachás.');
+      }
     }
 
     this.db
       .prepare(
-        `INSERT INTO shared_files (id, folder_id, name, original_name, storage_path, mime_type, size_bytes, user_id, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO shared_files (id, folder_id, name, original_name, storage_path, mime_type, size_bytes, note, user_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         id,
@@ -1463,21 +1789,34 @@ export class AppDatabase {
         params.storagePath,
         params.mimeType || 'application/octet-stream',
         params.sizeBytes,
+        note,
         currentUser.id,
         now,
         now
       );
 
-    const created = this.db
-      .prepare(
-        `SELECT f.*, u.display_name AS author_name, u.role AS author_role
-         FROM shared_files f
-         JOIN users u ON f.user_id = u.id
-         WHERE f.id = ?`
-      )
-      .get(id);
-
+    const created = this.fetchSharedFileWithAuthor(id);
     return this.mapFileRow(created, currentUser);
+  }
+
+  public updateSharedFileNote(
+    currentUser: PublicUser,
+    fileId: string,
+    rawNote: unknown
+  ): StoredSharedFileRow {
+    const file = this.db.prepare(`SELECT * FROM shared_files WHERE id = ?`).get(fileId) as any;
+    if (!file) throw new TaskError(404, 'Arquivo não encontrado.');
+
+    if (currentUser.role !== 'admin' && file.user_id !== currentUser.id) {
+      throw new TaskError(403, 'Você não tem permissão para editar a nota deste arquivo.');
+    }
+
+    const note = normalizeSharedItemNote(rawNote);
+    const now = new Date().toISOString();
+    this.db.prepare(`UPDATE shared_files SET note = ?, updated_at = ? WHERE id = ?`).run(note, now, fileId);
+
+    const updated = this.fetchSharedFileWithAuthor(fileId);
+    return this.mapFileRow(updated, currentUser);
   }
 
   public renameSharedFile(currentUser: PublicUser, fileId: string, newName: string): StoredSharedFileRow {
@@ -1541,6 +1880,514 @@ export class AppDatabase {
 
     if (!row) return null;
     return this.mapFileRow(row, currentUser || ({ id: '', role: 'operador' } as any));
+  }
+
+  public saveCrachaBadgeFile(
+    currentUser: PublicUser,
+    params: {
+      name: string;
+      roleLabel?: string;
+      gender?: string;
+      pngBuffer: Buffer;
+      note?: string | null;
+    }
+  ): { file: StoredSharedFileRow; folder: StoredSharedFolderRow } {
+    if (currentUser.role !== 'admin') {
+      throw new TaskError(403, 'Apenas o Admin pode gerar e salvar crachás.');
+    }
+
+    const baseName = String(params.name || '')
+      .replace(/[<>:"/\\|?*\x00-\x1F]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toUpperCase();
+
+    if (!baseName) {
+      throw new TaskError(400, 'O nome do colaborador é obrigatório para salvar o crachá.');
+    }
+
+    const pngMagic = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+    const buf = params.pngBuffer;
+    const isPng =
+      Buffer.isBuffer(buf) &&
+      buf.length >= 8 &&
+      pngMagic.every((byte, idx) => buf[idx] === byte);
+
+    if (!isPng) {
+      throw new TaskError(400, 'Formato de imagem inválido. O crachá deve ser um arquivo PNG válido.');
+    }
+
+    const folder = this.ensureCrachasSystemFolder();
+    if (!folder) {
+      throw new TaskError(500, 'Não foi possível localizar ou criar a pasta exclusiva "Crachás".');
+    }
+
+    const note = normalizeSharedItemNote(params.note);
+
+    const existingRows = this.db
+      .prepare(`SELECT name FROM shared_files WHERE folder_id = ?`)
+      .all(folder.id) as Array<{ name: string }>;
+    const existingNames = new Set(
+      existingRows.map((r) => String(r.name || '').trim().toLowerCase())
+    );
+
+    let uniqueFileName = `${baseName}.png`;
+    if (existingNames.has(uniqueFileName.toLowerCase())) {
+      let counter = 2;
+      while (existingNames.has(`${baseName} (${counter}).png`.toLowerCase())) {
+        counter++;
+      }
+      uniqueFileName = `${baseName} (${counter}).png`;
+    }
+
+    const fileId = crypto.randomUUID();
+    const storageFilename = `${crypto.randomUUID()}.png`;
+    const targetPath = path.join(this.uploadsDir, storageFilename);
+    const now = new Date().toISOString();
+
+    fs.writeFileSync(targetPath, buf);
+    try {
+      this.db
+        .prepare(
+          `INSERT INTO shared_files (id, folder_id, name, original_name, storage_path, mime_type, size_bytes, note, user_id, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 'image/png', ?, ?, ?, ?, ?)`
+        )
+        .run(
+          fileId,
+          folder.id,
+          uniqueFileName,
+          uniqueFileName,
+          storageFilename,
+          buf.length,
+          note,
+          currentUser.id,
+          now,
+          now
+        );
+    } catch (err) {
+      try {
+        if (fs.existsSync(targetPath)) fs.unlinkSync(targetPath);
+      } catch {}
+      throw err;
+    }
+
+    const created = this.fetchSharedFileWithAuthor(fileId);
+    return {
+      file: this.mapFileRow(created, currentUser),
+      folder,
+    };
+  }
+
+  // ==========================================
+  // Tarefas Atribuíveis (/api/tasks)
+  // ==========================================
+
+  private getAssignedTaskSelectSql(): string {
+    return `
+      SELECT
+        t.id,
+        t.title,
+        t.description,
+        t.duration_minutes,
+        t.status,
+        t.created_by_id,
+        COALESCE(creator.display_name, t.created_by_name) AS created_by_name,
+        COALESCE(creator.role, t.created_by_role) AS created_by_role,
+        t.assignee_id,
+        COALESCE(assignee.display_name, t.assignee_name) AS assignee_name,
+        COALESCE(assignee.role, t.assignee_role) AS assignee_role,
+        assignee.supervisor_id AS assignee_supervisor_id,
+        t.created_at,
+        t.updated_at,
+        t.completed_at
+      FROM assigned_tasks t
+      LEFT JOIN users creator ON t.created_by_id = creator.id
+      LEFT JOIN users assignee ON t.assignee_id = assignee.id
+    `;
+  }
+
+  private mapAssignedTaskRow(row: any): AssignedTask {
+    return {
+      id: row.id,
+      title: row.title,
+      description: row.description ?? '',
+      durationMinutes: Number(row.duration_minutes),
+      status: row.status as TaskStatus,
+      createdById: row.created_by_id,
+      createdByName: row.created_by_name || 'Usuário',
+      createdByRole: (row.created_by_role || 'operador') as UserRole,
+      assigneeId: row.assignee_id,
+      assigneeName: row.assignee_name || 'Usuário',
+      assigneeRole: (row.assignee_role || 'operador') as UserRole,
+      assigneeSupervisorId: row.assignee_supervisor_id ?? null,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      completedAt: row.completed_at ?? null,
+    };
+  }
+
+  public getAssignedTasksForUser(
+    user: PublicUser,
+    filters?: {
+      status?: TaskStatus;
+      assigneeId?: string;
+      scope?: 'mine' | 'created' | 'all';
+    }
+  ): AssignedTask[] {
+    const rows = this.db
+      .prepare(
+        `${this.getAssignedTaskSelectSql()}
+         ORDER BY
+           CASE t.status
+             WHEN 'em_execucao' THEN 1
+             WHEN 'pendente' THEN 2
+             ELSE 3
+           END,
+           t.updated_at DESC,
+           t.created_at DESC`
+      )
+      .all() as any[];
+
+    return rows
+      .map((r) => this.mapAssignedTaskRow(r))
+      .filter((task) => {
+        if (!canViewAssignedTask(user, task)) return false;
+        if (filters?.status && task.status !== filters.status) return false;
+        if (filters?.assigneeId && task.assigneeId !== filters.assigneeId) return false;
+        if (filters?.scope === 'mine' && task.assigneeId !== user.id) return false;
+        if (filters?.scope === 'created' && task.createdById !== user.id) return false;
+        return true;
+      });
+  }
+
+  public getPendingAssignedTasksCountForUser(user: PublicUser): number {
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS total
+         FROM assigned_tasks
+         WHERE assignee_id = ?
+           AND status IN ('pendente', 'em_execucao')`
+      )
+      .get(user.id) as { total: number } | undefined;
+
+    return Number(row?.total || 0);
+  }
+
+  public getAssignedTaskById(id: string, user?: PublicUser): AssignedTask | null {
+    const row = this.db
+      .prepare(`${this.getAssignedTaskSelectSql()} WHERE t.id = ?`)
+      .get(id) as any;
+
+    if (!row) return null;
+    const task = this.mapAssignedTaskRow(row);
+    if (user && !canViewAssignedTask(user, task)) {
+      return null;
+    }
+    return task;
+  }
+
+  public createAssignedTask(creator: PublicUser, input: CreateAssignedTaskInput): AssignedTask {
+    if (!creator.active) {
+      throw new TaskError(403, 'Usuário desativado não pode criar tarefas.');
+    }
+    if (!canCreateAssignedTasks(creator.role)) {
+      throw new TaskError(403, 'Seu perfil não tem permissão para criar ou atribuir tarefas.');
+    }
+
+    const validation = validateAssignedTaskPayload(
+      input as unknown as Record<string, unknown>,
+      'create'
+    );
+    if (!validation.valid) {
+      throw new TaskError(400, validation.error);
+    }
+
+    const assigneeId = validation.sanitized.assigneeId!;
+    const assignee = this.getUserById(assigneeId);
+    if (!assignee) {
+      throw new TaskError(404, 'Responsável selecionado não encontrado.');
+    }
+    if (!assignee.active) {
+      throw new TaskError(400, 'Não é possível atribuir tarefas para um usuário desativado.');
+    }
+    if (!canAssignTask(creator, assignee)) {
+      throw new TaskError(403, 'Você não tem permissão para atribuir tarefas a este usuário.');
+    }
+
+    const id = crypto.randomUUID();
+    const now = new Date().toISOString();
+
+    this.db
+      .prepare(
+        `INSERT INTO assigned_tasks (
+           id, title, description, duration_minutes, status,
+           created_by_id, created_by_name, created_by_role,
+           assignee_id, assignee_name, assignee_role,
+           created_at, updated_at, completed_at
+         ) VALUES (?, ?, ?, ?, 'pendente', ?, ?, ?, ?, ?, ?, ?, ?, NULL)`
+      )
+      .run(
+        id,
+        validation.sanitized.title!,
+        validation.sanitized.description ?? '',
+        validation.sanitized.durationMinutes!,
+        creator.id,
+        creator.displayName,
+        creator.role,
+        assignee.id,
+        assignee.displayName,
+        assignee.role,
+        now,
+        now
+      );
+
+    return this.getAssignedTaskById(id)!;
+  }
+
+  public updateAssignedTask(
+    id: string,
+    actor: PublicUser,
+    input: UpdateAssignedTaskInput
+  ): AssignedTask {
+    const existing = this.getAssignedTaskById(id, actor);
+    if (!existing) {
+      throw new TaskError(404, 'Tarefa não encontrada.');
+    }
+
+    const validation = validateAssignedTaskPayload(
+      input as unknown as Record<string, unknown>,
+      'update'
+    );
+    if (!validation.valid) {
+      throw new TaskError(400, validation.error);
+    }
+
+    const sanitized = validation.sanitized;
+    const hasFieldEdits =
+      sanitized.title !== undefined ||
+      sanitized.description !== undefined ||
+      sanitized.durationMinutes !== undefined ||
+      sanitized.assigneeId !== undefined;
+    const hasStatusEdit = sanitized.status !== undefined;
+
+    if (!hasFieldEdits && !hasStatusEdit) {
+      throw new TaskError(400, 'Informe ao menos um campo para atualizar a tarefa.');
+    }
+
+    let nextAssigneeId = existing.assigneeId;
+    let nextAssigneeName = existing.assigneeName;
+    let nextAssigneeRole = existing.assigneeRole;
+
+    if (hasFieldEdits) {
+      if (!canEditOrDeleteAssignedTask(actor, existing)) {
+        throw new TaskError(
+          403,
+          'Apenas o criador da tarefa ou um Admin pode editar os dados desta tarefa.'
+        );
+      }
+
+      if (sanitized.assigneeId !== undefined && sanitized.assigneeId !== existing.assigneeId) {
+        const newAssignee = this.getUserById(sanitized.assigneeId);
+        if (!newAssignee) {
+          throw new TaskError(404, 'Responsável selecionado não encontrado.');
+        }
+        if (!newAssignee.active) {
+          throw new TaskError(400, 'Não é possível atribuir tarefas para um usuário desativado.');
+        }
+        if (!canAssignTask(actor, newAssignee)) {
+          throw new TaskError(403, 'Você não tem permissão para atribuir tarefas a este usuário.');
+        }
+        nextAssigneeId = newAssignee.id;
+        nextAssigneeName = newAssignee.displayName;
+        nextAssigneeRole = newAssignee.role;
+      }
+    }
+
+    const nextStatus: TaskStatus = sanitized.status ?? existing.status;
+
+    if (hasStatusEdit) {
+      if (!canTransitionTaskStatus(actor, existing, nextStatus)) {
+        if (actor.id === existing.assigneeId) {
+          throw new TaskError(
+            400,
+            `Transição de estado inválida de "${TASK_STATUS_LABELS[existing.status]}" para "${TASK_STATUS_LABELS[nextStatus]}".`
+          );
+        }
+        throw new TaskError(403, 'Você não tem permissão para alterar o estado desta tarefa.');
+      }
+    }
+
+    const now = new Date().toISOString();
+    const nextTitle = sanitized.title ?? existing.title;
+    const nextDescription = sanitized.description ?? existing.description;
+    const nextDuration = sanitized.durationMinutes ?? existing.durationMinutes;
+
+    let nextCompletedAt: string | null = existing.completedAt;
+    if (hasStatusEdit) {
+      if (nextStatus === 'completo') {
+        nextCompletedAt = existing.status === 'completo' ? existing.completedAt || now : now;
+      } else {
+        nextCompletedAt = null;
+      }
+    }
+
+    this.db
+      .prepare(
+        `UPDATE assigned_tasks
+         SET title = ?,
+             description = ?,
+             duration_minutes = ?,
+             status = ?,
+             assignee_id = ?,
+             assignee_name = ?,
+             assignee_role = ?,
+             updated_at = ?,
+             completed_at = ?
+         WHERE id = ?`
+      )
+      .run(
+        nextTitle,
+        nextDescription,
+        nextDuration,
+        nextStatus,
+        nextAssigneeId,
+        nextAssigneeName,
+        nextAssigneeRole,
+        now,
+        nextCompletedAt,
+        id
+      );
+
+    return this.getAssignedTaskById(id)!;
+  }
+
+  public deleteAssignedTask(id: string, actor: PublicUser): boolean {
+    const existing = this.getAssignedTaskById(id, actor);
+    if (!existing) {
+      throw new TaskError(404, 'Tarefa não encontrada.');
+    }
+
+    if (!canEditOrDeleteAssignedTask(actor, existing)) {
+      throw new TaskError(
+        403,
+        'Apenas o criador da tarefa ou um Admin pode excluir esta tarefa.'
+      );
+    }
+
+    this.db.prepare(`DELETE FROM assigned_tasks WHERE id = ?`).run(id);
+    return true;
+  }
+
+  // ==========================================
+  // Bases Digitais Geradas (/api/bases)
+  // ==========================================
+
+  private mapGeneratedBaseRow(row: any): StoredGeneratedBaseRow {
+    let sourceFiles: string[] = [];
+    try {
+      const parsed = JSON.parse(row.source_files_json || '[]');
+      if (Array.isArray(parsed)) {
+        sourceFiles = parsed.map((item) => String(item));
+      }
+    } catch {
+      sourceFiles = [];
+    }
+
+    return {
+      id: row.id,
+      name: row.name,
+      dateStamp: row.date_stamp,
+      storagePath: row.storage_path,
+      sizeBytes: Number(row.size_bytes || 0),
+      rowCount: Number(row.row_count || 0),
+      sourceFiles,
+      userId: row.user_id,
+      authorName: row.author_name || 'Admin',
+      createdAt: row.created_at,
+    };
+  }
+
+  public listGeneratedBases(): StoredGeneratedBaseRow[] {
+    const rows = this.db
+      .prepare(
+        `SELECT b.*, COALESCE(u.display_name, u.username, 'Admin') AS author_name
+         FROM generated_bases b
+         LEFT JOIN users u ON b.user_id = u.id
+         ORDER BY b.created_at DESC, b.rowid DESC`
+      )
+      .all() as any[];
+
+    return rows.map((r) => this.mapGeneratedBaseRow(r));
+  }
+
+  public getGeneratedBaseById(id: string): StoredGeneratedBaseRow | null {
+    const row = this.db
+      .prepare(
+        `SELECT b.*, COALESCE(u.display_name, u.username, 'Admin') AS author_name
+         FROM generated_bases b
+         LEFT JOIN users u ON b.user_id = u.id
+         WHERE b.id = ?`
+      )
+      .get(id) as any;
+
+    if (!row) return null;
+    return this.mapGeneratedBaseRow(row);
+  }
+
+  public createGeneratedBase(
+    user: PublicUser,
+    params: {
+      id?: string;
+      name: string;
+      dateStamp: string;
+      storagePath: string;
+      sizeBytes: number;
+      rowCount: number;
+      sourceFiles: string[];
+    }
+  ): StoredGeneratedBaseRow {
+    const id = params.id || crypto.randomUUID();
+    const now = new Date().toISOString();
+
+    this.db
+      .prepare(
+        `INSERT INTO generated_bases (
+           id, name, date_stamp, storage_path, size_bytes, row_count, source_files_json, user_id, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        id,
+        params.name,
+        params.dateStamp,
+        params.storagePath,
+        params.sizeBytes,
+        params.rowCount,
+        JSON.stringify(params.sourceFiles || []),
+        user.id,
+        now
+      );
+
+    return this.getGeneratedBaseById(id)!;
+  }
+
+  public deleteGeneratedBase(id: string): boolean {
+    const existing = this.getGeneratedBaseById(id);
+    if (!existing) return false;
+
+    const safeFileName = path.basename(existing.storagePath);
+    if (safeFileName) {
+      const filePath = path.join(this.uploadsDir, safeFileName);
+      try {
+        if (fs.existsSync(filePath)) {
+          fs.unlinkSync(filePath);
+        }
+      } catch {
+        // Ignora erro ao remover arquivo físico do disco
+      }
+    }
+
+    this.db.prepare(`DELETE FROM generated_bases WHERE id = ?`).run(id);
+    return true;
   }
 }
 

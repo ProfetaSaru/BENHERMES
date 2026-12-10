@@ -11,7 +11,7 @@ export function setStoredAuthToken(token: string | null): void {
 export async function apiRequest<T = any>(
   path: string,
   options: {
-    method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
+    method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
     body?: unknown;
   } = {}
 ): Promise<T> {

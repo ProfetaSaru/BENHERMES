@@ -10,6 +10,9 @@ import {
   StickyNote,
   FolderOpen,
   Trophy,
+  CheckSquare,
+  Database,
+  IdCard,
 } from 'lucide-react';
 import { NavigationItem } from '../types/navigation';
 import { canSeeTool, UserRole } from '../types/auth';
@@ -18,7 +21,8 @@ export const getNavigationItems = (
   taskCount: number,
   savedReportsCount = 0,
   role: UserRole = 'admin',
-  unreadNotesCount = 0
+  unreadNotesCount = 0,
+  pendingAssignedTasksCount = 0
 ): NavigationItem[] => {
   const allItems: NavigationItem[] = [
     {
@@ -82,6 +86,30 @@ export const getNavigationItems = (
       icon: <MessageCircle size={20} />,
     },
     {
+      id: 'bases',
+      name: 'Bases',
+      fullName: 'Consolidador de Bases Digitais',
+      shortName: 'Bases',
+      description: 'Consolidação de múltiplos CSVs para o formato exato BASE-DIGITAL_yyyymmdd.csv.',
+      category: 'automacoes',
+      badge: 'Admin',
+      badgeVariant: 'primary',
+      isReady: true,
+      icon: <Database size={20} />,
+    },
+    {
+      id: 'crachas',
+      name: 'Crachás',
+      fullName: 'Gerador de Crachás',
+      shortName: 'Crachás',
+      description: 'Emissão de crachás padronizados BenConsig em PNG com salvamento automático na pasta exclusiva Crachás.',
+      category: 'automacoes',
+      badge: 'Admin',
+      badgeVariant: 'primary',
+      isReady: true,
+      icon: <IdCard size={20} />,
+    },
+    {
       id: 'metricas',
       name: 'Métricas',
       fullName: 'Métricas & Produtividade',
@@ -92,6 +120,18 @@ export const getNavigationItems = (
       badgeVariant: 'muted',
       isReady: false,
       icon: <BarChart3 size={20} />,
+    },
+    {
+      id: 'tarefas',
+      name: 'Tarefas',
+      fullName: 'Gestão de Tarefas',
+      shortName: 'Tarefas',
+      description: 'Atribuição e acompanhamento de tarefas da equipe com controle de execução.',
+      category: 'sistema',
+      badge: pendingAssignedTasksCount > 0 ? `${pendingAssignedTasksCount} ativas` : 'Ativo',
+      badgeVariant: pendingAssignedTasksCount > 0 ? 'warning' : 'success',
+      isReady: true,
+      icon: <CheckSquare size={20} />,
     },
     {
       id: 'anotacoes',

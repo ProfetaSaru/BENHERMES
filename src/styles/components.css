@@ -1640,6 +1640,7 @@ pre {
 .tag-green { color: #34d399; }
 .tag-blue  { color: #60a5fa; }
 .tag-amber { color: #fbbf24; }
+.tag-cyan  { color: #22d3ee; }
 .tag-red   { color: #f87171; }
 .tag-muted { color: #94a3b8; }
 
@@ -2029,6 +2030,7 @@ pre {
 .card-vanguard { border-top: 3px solid var(--blue); }
 .card-argus    { border-top: 3px solid var(--green); }
 .card-benhub   { border-top: 3px solid var(--amber); }
+.card-bencot   { border-top: 3px solid #06b6d4; }
 
 .system-card-header {
   display: flex;
@@ -2050,6 +2052,7 @@ pre {
 .system-icon-vanguard { color: var(--blue); }
 .system-icon-argus    { color: var(--green); }
 .system-icon-benhub   { color: var(--amber); }
+.system-icon-bencot   { color: #06b6d4; }
 
 .system-link-pill {
   display: inline-flex;

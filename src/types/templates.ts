@@ -10,6 +10,8 @@ export interface NewCollaboratorFormData {
   benhubName: string;
   benhubEmail: string;
   benhubPassword: string;
+  bencotLogin?: string;
+  bencotPassword?: string;
   team: string;
 }
 
