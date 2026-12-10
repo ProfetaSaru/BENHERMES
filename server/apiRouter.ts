@@ -645,6 +645,11 @@ export function createApiHandler(
             }
             return true;
           }
+          if (pathname === '/api/senhas/modelo/gerou' && method === 'POST') {
+            senhas.registrarGeracaoNoModelo((await readJsonBody(req)) ?? {}, quem);
+            sendJson(res, 200, { ok: true });
+            return true;
+          }
           if (pathname === '/api/senhas/copias' && method === 'POST') {
             senhas.registrarCopia((await readJsonBody(req)) ?? {}, quem);
             sendJson(res, 200, { ok: true });

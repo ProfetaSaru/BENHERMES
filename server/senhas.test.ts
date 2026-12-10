@@ -119,9 +119,12 @@ describe('rotas do gerador de senhas', () => {
     expect(linhaA.every((l) => l.senha_cifrada === null && l.status === 'alterada' && l.alterada_em)).toBe(true);
     expect((await admin('POST', `/api/senhas/funcionarios/${a.id}/vanguard/gerar`)).status).toBe(409);
 
+    expect((await admin('POST', '/api/senhas/modelo/gerou', { campo: 'aRIelOio@33857' })).status).toBe(400);
+    expect((await admin('POST', '/api/senhas/modelo/gerou', { campo: 'senha_argus' })).status).toBe(200);
+    expect((await chamar(handler, { method: 'POST', url: '/api/senhas/modelo/gerou', token: tokens.operador, body: { campo: 'senha_argus' } })).status).toBe(403);
     await admin('POST', '/api/senhas/copias', { tipo: 'tudo' });
     const acoes = (await admin('GET', '/api/senhas/auditoria')).data.registros.map((r: any) => r.acao);
-    expect(acoes).toEqual(expect.arrayContaining(['viu', 'marcou_alterada', 'encerrou_lote', 'copiou_tudo']));
+    expect(acoes).toEqual(expect.arrayContaining(['viu', 'marcou_alterada', 'encerrou_lote', 'copiou_tudo', 'gerou_no_modelo']));
   });
 
   it('sem SENHAS_CHAVE o gerador fica desligado', async () => {

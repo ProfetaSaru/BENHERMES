@@ -245,6 +245,13 @@ export class SenhasServico {
     });
   }
 
+  /** Senha gerada no modelo "Novo Colaborador" (gerada no navegador): registra só quem e qual campo */
+  registrarGeracaoNoModelo(entrada: { campo?: unknown }, quem: Quem): void {
+    const campo = String(entrada.campo ?? '');
+    if (!/^senha_[a-z]{2,20}$/.test(campo)) throw new ErroSenhas(400, 'Campo inválido.');
+    this.auditar(quem, 'gerou_no_modelo', { detalhe: campo });
+  }
+
   /** Apaga as senhas de quem está com os três sistemas alterados; fica só o registro de quem trocou e quando */
   encerrarLote(quem: Quem): { encerrados: number } {
     const ids = (

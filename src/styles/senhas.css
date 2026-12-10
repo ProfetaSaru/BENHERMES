@@ -240,3 +240,11 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* Botão "Gerar" ao lado dos campos de senha do modelo Novo Colaborador */
+.senha-gerar-btn {
+  flex-shrink: 0;
+  padding: 8px 12px;
+  font-size: 0.82rem;
+  white-space: nowrap;
+}

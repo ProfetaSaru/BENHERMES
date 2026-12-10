@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FichaSenha } from '../../types/senhas';
-import { loginSugerido as loginDoServidor } from '../../../server/senhas/regra';
+import { loginSugerido as loginDoServidor } from '../../../server/senhas/nucleo';
 import { agruparPorEquipe, loginSugerido, textoDaEquipe, textoDaFicha, textoDeTudo } from './texto';
 
 const EQUIPES = [
