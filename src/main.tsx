@@ -10,6 +10,7 @@ import './styles/history.css';
 import './styles/formatter.css';
 import './styles/escala.css';
 import './styles/ranking.css';
+import './styles/bases.css';
 import './styles/relatorioUra.css';
 import './styles/whatsapp.css';
 import './styles/files.css';

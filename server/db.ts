@@ -4,6 +4,16 @@ import crypto from 'node:crypto';
 import os from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { hashPassword, verifyPassword, type UserRole } from './auth.ts';
+import {
+  MAX_RECENT_BASE_NAMES,
+  buildBaseCsvFilename,
+  pushRecentBaseName,
+  resolveBaseTimestampFlags,
+  sanitizeBaseName,
+  type CreateGeneratedBaseMetadata,
+  type RenameGeneratedBaseInput,
+  type StoredGeneratedBase,
+} from '../src/types/bases.ts';
 
 export interface PublicUser {
   id: string;
@@ -265,12 +275,222 @@ export class AppDatabase {
 
       CREATE INDEX IF NOT EXISTS idx_shared_files_folder_id ON shared_files(folder_id);
       CREATE INDEX IF NOT EXISTS idx_shared_files_user_id ON shared_files(user_id);
+
+      CREATE TABLE IF NOT EXISTS generated_bases (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        base_name TEXT NOT NULL,
+        include_date INTEGER NOT NULL DEFAULT 0,
+        include_time INTEGER NOT NULL DEFAULT 0,
+        include_timestamp INTEGER NOT NULL DEFAULT 0,
+        timestamp_suffix TEXT NULL,
+        storage_path TEXT NOT NULL,
+        size_bytes INTEGER NOT NULL,
+        row_count INTEGER NOT NULL DEFAULT 0,
+        source_files_count INTEGER NOT NULL DEFAULT 1,
+        source_file_names_json TEXT NOT NULL DEFAULT '[]',
+        user_id TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_generated_bases_created_at ON generated_bases(created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS user_base_preferences (
+        user_id TEXT PRIMARY KEY,
+        recent_base_names_json TEXT NOT NULL DEFAULT '[]',
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      );
     `);
 
     try {
       this.db.exec(`ALTER TABLE drafts ADD COLUMN theme TEXT NOT NULL DEFAULT 'light';`);
     } catch {
       // Já existe
+    }
+
+    this.migrateGeneratedBasesSchema();
+  }
+
+  private migrateGeneratedBasesSchema(): void {
+    const cols = this.db
+      .prepare(`PRAGMA table_info(generated_bases)`)
+      .all() as Array<{ name: string }>;
+    if (cols.length === 0) return;
+
+    const colNames = new Set(cols.map((c) => c.name));
+    const requiredCols = [
+      'base_name',
+      'include_date',
+      'include_time',
+      'include_timestamp',
+      'timestamp_suffix',
+      'source_files_count',
+      'source_file_names_json',
+      'updated_at',
+    ];
+    const hasAllRequired = requiredCols.every((name) => colNames.has(name));
+    const hasLegacyCols = colNames.has('date_stamp') || colNames.has('source_files_json');
+
+    if (hasAllRequired && !hasLegacyCols) {
+      return;
+    }
+
+    const legacyRows = this.db
+      .prepare(`SELECT * FROM generated_bases`)
+      .all() as Array<Record<string, unknown>>;
+
+    this.db.exec('PRAGMA foreign_keys = OFF;');
+    try {
+      this.db.exec('BEGIN IMMEDIATE;');
+      try {
+        this.db.exec(`
+          DROP TABLE IF EXISTS generated_bases_new;
+
+          CREATE TABLE generated_bases_new (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            base_name TEXT NOT NULL,
+            include_date INTEGER NOT NULL DEFAULT 0,
+            include_time INTEGER NOT NULL DEFAULT 0,
+            include_timestamp INTEGER NOT NULL DEFAULT 0,
+            timestamp_suffix TEXT NULL,
+            storage_path TEXT NOT NULL,
+            size_bytes INTEGER NOT NULL,
+            row_count INTEGER NOT NULL DEFAULT 0,
+            source_files_count INTEGER NOT NULL DEFAULT 1,
+            source_file_names_json TEXT NOT NULL DEFAULT '[]',
+            user_id TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+          );
+        `);
+
+        const insertStmt = this.db.prepare(`
+          INSERT INTO generated_bases_new (
+            id, name, base_name, include_date, include_time, include_timestamp, timestamp_suffix,
+            storage_path, size_bytes, row_count, source_files_count, source_file_names_json,
+            user_id, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `);
+
+        const hasBaseNameCol = colNames.has('base_name');
+        const hasIncludeDateCol = colNames.has('include_date');
+        const hasIncludeTimeCol = colNames.has('include_time');
+        const hasIncludeTimestampCol = colNames.has('include_timestamp');
+        const hasTimestampSuffixCol = colNames.has('timestamp_suffix');
+        const hasDateStampCol = colNames.has('date_stamp');
+        const hasSourceFilesCountCol = colNames.has('source_files_count');
+
+        for (const row of legacyRows) {
+          const rawName = String(row.name || 'BASE-DIGITAL.csv');
+          const createdAt = String(row.created_at || new Date().toISOString());
+          const updatedAt =
+            typeof row.updated_at === 'string' && row.updated_at.trim()
+              ? row.updated_at
+              : createdAt;
+
+          let timestampSuffix: string | null = null;
+          if (
+            hasTimestampSuffixCol &&
+            typeof row.timestamp_suffix === 'string' &&
+            row.timestamp_suffix.trim()
+          ) {
+            timestampSuffix = row.timestamp_suffix.trim();
+          } else if (
+            hasDateStampCol &&
+            typeof row.date_stamp === 'string' &&
+            /^\d{8}$/.test(row.date_stamp.trim())
+          ) {
+            timestampSuffix = `_${row.date_stamp.trim()}`;
+          } else {
+            const match = rawName.match(
+              /(_\d{8}-\d{2}[:-]\d{2}|_\d{8}|_\d{2}[:-]\d{2})(?:\.csv)?$/i
+            );
+            if (match) {
+              timestampSuffix = match[1].replace(':', '-');
+            }
+          }
+
+          const hasDateInSuffix = Boolean(
+            timestampSuffix && /^_\d{8}(?:-\d{2}-\d{2})?$/.test(timestampSuffix)
+          );
+          const hasTimeInSuffix = Boolean(
+            timestampSuffix && /(?:-\d{2}-\d{2}|^_\d{2}-\d{2})$/.test(timestampSuffix)
+          );
+
+          let includeDate: number;
+          let includeTime: number;
+          if (hasBaseNameCol) {
+            const legacyTs = hasIncludeTimestampCol && row.include_timestamp ? 1 : 0;
+            includeDate = hasIncludeDateCol ? (row.include_date ? 1 : 0) : legacyTs;
+            includeTime = hasIncludeTimeCol ? (row.include_time ? 1 : 0) : legacyTs;
+          } else {
+            includeDate = (hasIncludeDateCol && row.include_date ? 1 : 0) || (hasDateInSuffix ? 1 : 0);
+            includeTime = (hasIncludeTimeCol && row.include_time ? 1 : 0) || (hasTimeInSuffix ? 1 : 0);
+          }
+          const includeTimestamp = includeDate || includeTime ? 1 : 0;
+
+          const baseName =
+            hasBaseNameCol && typeof row.base_name === 'string' && row.base_name.trim()
+              ? row.base_name.trim()
+              : sanitizeBaseName(rawName);
+
+          const rawSourceJson =
+            typeof row.source_file_names_json === 'string'
+              ? row.source_file_names_json
+              : typeof row.source_files_json === 'string'
+                ? row.source_files_json
+                : '[]';
+          let parsedFiles: string[] = [];
+          try {
+            const parsed = JSON.parse(rawSourceJson);
+            if (Array.isArray(parsed)) {
+              parsedFiles = parsed.map((item) => String(item));
+            }
+          } catch {
+            parsedFiles = [];
+          }
+          const sourceFileNamesJson = JSON.stringify(parsedFiles);
+          const sourceFilesCount =
+            hasSourceFilesCountCol && Number.isFinite(Number(row.source_files_count))
+              ? Number(row.source_files_count)
+              : parsedFiles.length;
+
+          insertStmt.run(
+            String(row.id),
+            rawName,
+            baseName,
+            includeDate,
+            includeTime,
+            includeTimestamp,
+            includeTimestamp ? timestampSuffix : null,
+            String(row.storage_path || ''),
+            Number(row.size_bytes || 0),
+            Number(row.row_count || 0),
+            sourceFilesCount,
+            sourceFileNamesJson,
+            String(row.user_id || ''),
+            createdAt,
+            updatedAt
+          );
+        }
+
+        this.db.exec(`
+          DROP TABLE generated_bases;
+          ALTER TABLE generated_bases_new RENAME TO generated_bases;
+          CREATE INDEX IF NOT EXISTS idx_generated_bases_created_at ON generated_bases(created_at DESC);
+        `);
+
+        this.db.exec('COMMIT;');
+      } catch (err) {
+        this.db.exec('ROLLBACK;');
+        throw err;
+      }
+    } finally {
+      this.db.exec('PRAGMA foreign_keys = ON;');
     }
   }
 
@@ -1541,6 +1761,241 @@ export class AppDatabase {
 
     if (!row) return null;
     return this.mapFileRow(row, currentUser || ({ id: '', role: 'operador' } as any));
+  }
+
+  // ==========================================
+  // Bases Geradas (/api/bases)
+  // ==========================================
+
+  private mapGeneratedBaseRow(row: any): StoredGeneratedBase {
+    let sourceFileNames: string[] = [];
+    try {
+      const parsed = JSON.parse(row.source_file_names_json || '[]');
+      if (Array.isArray(parsed)) {
+        sourceFileNames = parsed.map((item) => String(item));
+      }
+    } catch {
+      sourceFileNames = [];
+    }
+
+    const includeDate =
+      row.include_date !== undefined && row.include_date !== null
+        ? Boolean(row.include_date)
+        : Boolean(row.include_timestamp);
+    const includeTime =
+      row.include_time !== undefined && row.include_time !== null
+        ? Boolean(row.include_time)
+        : Boolean(row.include_timestamp);
+
+    return {
+      id: row.id,
+      name: row.name,
+      baseName: row.base_name,
+      includeDate,
+      includeTime,
+      includeTimestamp: includeDate || includeTime,
+      timestampSuffix: row.timestamp_suffix || null,
+      storagePath: row.storage_path,
+      sizeBytes: Number(row.size_bytes || 0),
+      rowCount: Number(row.row_count || 0),
+      sourceFilesCount: Number(row.source_files_count || 0),
+      sourceFileNames,
+      userId: row.user_id,
+      authorName: row.author_name || 'Admin',
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  public listGeneratedBases(): StoredGeneratedBase[] {
+    const rows = this.db
+      .prepare(
+        `SELECT b.*,
+                COALESCE(NULLIF(TRIM(u.display_name), ''), NULLIF(TRIM(u.username), ''), 'Admin') AS author_name
+         FROM generated_bases b
+         LEFT JOIN users u ON b.user_id = u.id
+         ORDER BY b.created_at DESC, b.rowid DESC`
+      )
+      .all() as any[];
+
+    return rows.map((row) => this.mapGeneratedBaseRow(row));
+  }
+
+  public getGeneratedBaseById(id: string): StoredGeneratedBase | null {
+    const row = this.db
+      .prepare(
+        `SELECT b.*,
+                COALESCE(NULLIF(TRIM(u.display_name), ''), NULLIF(TRIM(u.username), ''), 'Admin') AS author_name
+         FROM generated_bases b
+         LEFT JOIN users u ON b.user_id = u.id
+         WHERE b.id = ?`
+      )
+      .get(id) as any;
+
+    return row ? this.mapGeneratedBaseRow(row) : null;
+  }
+
+  public getUserRecentBaseNames(userId: string): string[] {
+    const row = this.db
+      .prepare(`SELECT recent_base_names_json FROM user_base_preferences WHERE user_id = ?`)
+      .get(userId) as { recent_base_names_json?: string } | undefined;
+
+    if (!row?.recent_base_names_json) return [];
+    try {
+      const parsed = JSON.parse(row.recent_base_names_json);
+      if (!Array.isArray(parsed)) return [];
+      return parsed
+        .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+        .slice(0, MAX_RECENT_BASE_NAMES);
+    } catch {
+      return [];
+    }
+  }
+
+  public recordUserRecentBaseName(userId: string, chosenName: string): string[] {
+    const current = this.getUserRecentBaseNames(userId);
+    const updated = pushRecentBaseName(current, chosenName, MAX_RECENT_BASE_NAMES);
+    const now = new Date().toISOString();
+
+    this.db
+      .prepare(
+        `INSERT INTO user_base_preferences (user_id, recent_base_names_json, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(user_id) DO UPDATE SET
+           recent_base_names_json = excluded.recent_base_names_json,
+           updated_at = excluded.updated_at`
+      )
+      .run(userId, JSON.stringify(updated), now);
+
+    return updated;
+  }
+
+  public createGeneratedBase(
+    user: PublicUser,
+    input: CreateGeneratedBaseMetadata & {
+      id?: string;
+      storagePath: string;
+      sizeBytes: number;
+    }
+  ): { base: StoredGeneratedBase; recentBaseNames: string[] } {
+    const id = input.id || crypto.randomUUID();
+    const now = new Date().toISOString();
+    const flags = resolveBaseTimestampFlags(input);
+    const resolved = buildBaseCsvFilename({
+      baseName: input.baseName,
+      includeDate: flags.includeDate,
+      includeTime: flags.includeTime,
+      includeTimestamp: flags.includeTimestamp,
+      timestampSuffix: input.timestampSuffix,
+    });
+    const sourceFileNames = Array.isArray(input.sourceFileNames)
+      ? input.sourceFileNames.map((item) => String(item).trim()).filter(Boolean)
+      : [];
+    const sourceFilesCount = sourceFileNames.length > 0 ? sourceFileNames.length : 1;
+    const rowCount = Math.max(0, Math.floor(Number(input.rowCount) || 0));
+    const sizeBytes = Math.max(0, Math.floor(Number(input.sizeBytes) || 0));
+    const safeStoragePath = path.basename(input.storagePath);
+
+    this.db
+      .prepare(
+        `INSERT INTO generated_bases (
+           id, name, base_name, include_date, include_time, include_timestamp, timestamp_suffix, storage_path,
+           size_bytes, row_count, source_files_count, source_file_names_json,
+           user_id, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        id,
+        resolved.fileName,
+        resolved.baseName,
+        resolved.includeDate ? 1 : 0,
+        resolved.includeTime ? 1 : 0,
+        resolved.includeTimestamp ? 1 : 0,
+        resolved.timestampSuffix,
+        safeStoragePath,
+        sizeBytes,
+        rowCount,
+        sourceFilesCount,
+        JSON.stringify(sourceFileNames),
+        user.id,
+        now,
+        now
+      );
+
+    const recentBaseNames = this.recordUserRecentBaseName(user.id, resolved.baseName);
+    const base = this.getGeneratedBaseById(id)!;
+    return { base, recentBaseNames };
+  }
+
+  public renameGeneratedBase(
+    user: PublicUser,
+    id: string,
+    input: RenameGeneratedBaseInput
+  ): { base: StoredGeneratedBase; recentBaseNames: string[] } | null {
+    const existing = this.getGeneratedBaseById(id);
+    if (!existing) return null;
+
+    const flags = resolveBaseTimestampFlags(input);
+    const resolved = buildBaseCsvFilename({
+      baseName: input.baseName,
+      includeDate: flags.includeDate,
+      includeTime: flags.includeTime,
+      includeTimestamp: flags.includeTimestamp,
+      timestampSuffix: flags.includeTimestamp
+        ? input.timestampSuffix || existing.timestampSuffix
+        : null,
+    });
+    const now = new Date().toISOString();
+
+    this.db
+      .prepare(
+        `UPDATE generated_bases
+         SET name = ?,
+             base_name = ?,
+             include_date = ?,
+             include_time = ?,
+             include_timestamp = ?,
+             timestamp_suffix = ?,
+             updated_at = ?
+         WHERE id = ?`
+      )
+      .run(
+        resolved.fileName,
+        resolved.baseName,
+        resolved.includeDate ? 1 : 0,
+        resolved.includeTime ? 1 : 0,
+        resolved.includeTimestamp ? 1 : 0,
+        resolved.timestampSuffix,
+        now,
+        id
+      );
+
+    const recentBaseNames = this.recordUserRecentBaseName(user.id, resolved.baseName);
+    const base = this.getGeneratedBaseById(id)!;
+    return { base, recentBaseNames };
+  }
+
+  public deleteGeneratedBase(id: string): boolean {
+    const row = this.db
+      .prepare(`SELECT storage_path FROM generated_bases WHERE id = ?`)
+      .get(id) as { storage_path?: string } | undefined;
+
+    if (!row) return false;
+
+    this.db.prepare(`DELETE FROM generated_bases WHERE id = ?`).run(id);
+
+    if (row.storage_path) {
+      const filePath = path.join(this.uploadsDir, path.basename(row.storage_path));
+      try {
+        if (fs.existsSync(filePath)) {
+          fs.unlinkSync(filePath);
+        }
+      } catch {
+        // Ignora erro ao excluir arquivo físico
+      }
+    }
+
+    return true;
   }
 }
 

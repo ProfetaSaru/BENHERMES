@@ -10,6 +10,7 @@ import {
   StickyNote,
   FolderOpen,
   Trophy,
+  Database,
 } from 'lucide-react';
 import { NavigationItem } from '../types/navigation';
 import { canSeeTool, UserRole } from '../types/auth';
@@ -68,6 +69,18 @@ export const getNavigationItems = (
       badgeVariant: 'primary',
       isReady: true,
       icon: <Trophy size={20} />,
+    },
+    {
+      id: 'bases',
+      name: 'Bases',
+      fullName: 'Consolidador de Bases',
+      shortName: 'Bases',
+      description: 'Consolida múltiplos CSVs no modelo BASE-DIGITAL preservando os dados originais.',
+      category: 'automacoes',
+      badge: 'Admin',
+      badgeVariant: 'primary',
+      isReady: true,
+      icon: <Database size={20} />,
     },
     {
       id: 'whatsapp',

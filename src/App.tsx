@@ -37,6 +37,9 @@ const RelatorioUraHub = lazy(() =>
 const RankingHub = lazy(() =>
   import('./components/ranking/RankingHub').then((m) => ({ default: m.RankingHub }))
 );
+const BasesHub = lazy(() =>
+  import('./components/bases/BasesHub').then((m) => ({ default: m.BasesHub }))
+);
 const ConfiguracoesHub = lazy(() =>
   import('./components/configuracoes/ConfiguracoesHub').then((m) => ({ default: m.ConfiguracoesHub }))
 );
@@ -757,6 +760,10 @@ export const App: React.FC = () => {
               ) : activeToolId === 'ranking' && currentUser.role === 'admin' ? (
                 <main className="container" style={{ maxWidth: '1480px', padding: '0 16px' }}>
                   <RankingHub onNotify={notify} usuario={currentUser.displayName || currentUser.username} />
+                </main>
+              ) : activeToolId === 'bases' && currentUser.role === 'admin' ? (
+                <main className="container" style={{ maxWidth: '1480px', padding: '0 16px' }}>
+                  <BasesHub onNotify={notify} />
                 </main>
               ) : activeItem ? (
                 <ToolPlaceholder

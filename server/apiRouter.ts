@@ -14,6 +14,10 @@ import {
   OPERATOR_ALLOWED_TEMPLATE_IDS,
   formatOperatorReportTitle,
 } from './auth.ts';
+import type {
+  CreateGeneratedBaseMetadata,
+  RenameGeneratedBaseInput,
+} from '../src/types/bases.ts';
 import { atenderArgus } from './argusProxy.ts';
 import { enforceIpWhitelist } from './ipFilter.ts';
 import { criarIntegracaoBenCalls } from './integracaoBenCalls.ts';
@@ -24,6 +28,7 @@ import type { ConfigRanking } from './ranking/tipos.ts';
 const MAX_BODY_BYTES = 5 * 1024 * 1024; // 5 MB (para mapas/relatórios grandes)
 // O mapa do WhatsApp guarda 12 meses de histórico: com ~50 eventos por dia passa de 5 MB
 const MAX_WHATSAPP_BODY_BYTES = 30 * 1024 * 1024;
+const MAX_BASE_UPLOAD_BYTES = 100 * 1024 * 1024;
 
 const BLOCKED_FILE_EXTENSIONS = new Set([
   '.exe',
@@ -993,6 +998,232 @@ export function createApiHandler(
             sendJson(res, 403, { erro: err.message || 'Erro ao excluir arquivo.' });
           }
           return true;
+        }
+      }
+
+      // 14b. Bases Consolidadas (/api/bases) — Somente Admin
+      if (pathname === '/api/bases' || pathname.startsWith('/api/bases/')) {
+        if (currentUser.role !== 'admin') {
+          sendJson(res, 403, { erro: 'Acesso restrito ao Administrador.' });
+          return true;
+        }
+
+        if (pathname === '/api/bases' && method === 'GET') {
+          sendJson(res, 200, {
+            bases: appDb.listGeneratedBases(),
+            recentBaseNames: appDb.getUserRecentBaseNames(currentUser.id),
+          });
+          return true;
+        }
+
+        if (pathname === '/api/bases/recent-names' && method === 'PUT') {
+          const body = await readJsonBody(req);
+          const recentBaseNames = appDb.recordUserRecentBaseName(
+            currentUser.id,
+            String(body?.baseName || '')
+          );
+          sendJson(res, 200, { recentBaseNames });
+          return true;
+        }
+
+        if (pathname === '/api/bases' && method === 'POST') {
+          req.setTimeout(0);
+          const contentType = String(req.headers['content-type'] || '').toLowerCase();
+          const isJsonRequest =
+            contentType.includes('application/json') ||
+            (req as IncomingMessage & { body?: unknown }).body !== undefined;
+
+          const fileUuid = crypto.randomUUID();
+          const storageFilename = `base_${fileUuid}.csv`;
+          const targetFilePath = path.join(appDb.uploadsDir, storageFilename);
+
+          if (isJsonRequest) {
+            try {
+              const body = await readJsonBody(req, MAX_BASE_UPLOAD_BYTES);
+              const csvContent = typeof body?.csvContent === 'string' ? body.csvContent : '';
+              const buffer = Buffer.from(csvContent, 'utf-8');
+              if (buffer.length === 0) {
+                sendJson(res, 400, { erro: 'O arquivo CSV enviado está vazio.' });
+                return true;
+              }
+
+              fs.writeFileSync(targetFilePath, buffer);
+              const created = appDb.createGeneratedBase(currentUser, {
+                id: fileUuid,
+                storagePath: storageFilename,
+                sizeBytes: buffer.length,
+                baseName: String(body?.baseName || ''),
+                ...(typeof body?.includeDate === 'boolean'
+                  ? { includeDate: body.includeDate }
+                  : {}),
+                ...(typeof body?.includeTime === 'boolean'
+                  ? { includeTime: body.includeTime }
+                  : {}),
+                ...(body?.includeTimestamp !== undefined
+                  ? { includeTimestamp: Boolean(body.includeTimestamp) }
+                  : {}),
+                timestampSuffix: body?.timestampSuffix ?? null,
+                rowCount: Number(body?.rowCount || 0),
+                sourceFileNames: Array.isArray(body?.sourceFileNames)
+                  ? body.sourceFileNames.map((item: unknown) => String(item))
+                  : [],
+              });
+              sendJson(res, 201, created);
+            } catch (err: any) {
+              try {
+                if (fs.existsSync(targetFilePath)) fs.unlinkSync(targetFilePath);
+              } catch {}
+              sendJson(res, 400, { erro: err.message || 'Erro ao salvar a base CSV.' });
+            }
+            return true;
+          }
+
+          const rawMetaHeader = req.headers['x-base-meta'];
+          const rawMeta = Array.isArray(rawMetaHeader) ? rawMetaHeader[0] : rawMetaHeader;
+          let meta: Partial<CreateGeneratedBaseMetadata> = {};
+          if (typeof rawMeta === 'string' && rawMeta.trim()) {
+            try {
+              let decoded = rawMeta.trim();
+              try {
+                decoded = decodeURIComponent(decoded);
+              } catch {
+                // mantém string original caso não esteja URI-encoded
+              }
+              const parsed = JSON.parse(decoded);
+              if (parsed && typeof parsed === 'object') {
+                meta = parsed;
+              }
+            } catch {
+              sendJson(res, 400, { erro: 'Cabeçalho x-base-meta inválido.' });
+              return true;
+            }
+          }
+
+          try {
+            const { size } = await streamUploadToFile(req, targetFilePath, MAX_BASE_UPLOAD_BYTES);
+            if (size === 0) {
+              try {
+                if (fs.existsSync(targetFilePath)) fs.unlinkSync(targetFilePath);
+              } catch {}
+              sendJson(res, 400, { erro: 'O arquivo CSV enviado está vazio.' });
+              return true;
+            }
+
+            const created = appDb.createGeneratedBase(currentUser, {
+              id: fileUuid,
+              storagePath: storageFilename,
+              sizeBytes: size,
+              baseName: String(meta.baseName || ''),
+              ...(typeof meta.includeDate === 'boolean' ? { includeDate: meta.includeDate } : {}),
+              ...(typeof meta.includeTime === 'boolean' ? { includeTime: meta.includeTime } : {}),
+              ...(meta.includeTimestamp !== undefined
+                ? { includeTimestamp: Boolean(meta.includeTimestamp) }
+                : {}),
+              timestampSuffix: meta.timestampSuffix ?? null,
+              rowCount: Number(meta.rowCount || 0),
+              sourceFileNames: Array.isArray(meta.sourceFileNames)
+                ? meta.sourceFileNames.map((item) => String(item))
+                : [],
+            });
+            sendJson(res, 201, created);
+          } catch (err: any) {
+            try {
+              if (fs.existsSync(targetFilePath)) fs.unlinkSync(targetFilePath);
+            } catch {}
+            sendJson(res, 400, { erro: err.message || 'Erro durante o envio da base CSV.' });
+          }
+          return true;
+        }
+
+        if (pathname.startsWith('/api/bases/')) {
+          const rest = pathname.slice('/api/bases/'.length);
+
+          if (rest.endsWith('/download') && method === 'GET') {
+            req.setTimeout(0);
+            const baseId = decodeURIComponent(rest.slice(0, -'/download'.length)).trim();
+            if (!baseId) {
+              sendJson(res, 404, { erro: 'Base não encontrada.' });
+              return true;
+            }
+
+            const base = appDb.getGeneratedBaseById(baseId);
+            if (!base) {
+              sendJson(res, 404, { erro: 'Base não encontrada.' });
+              return true;
+            }
+
+            const filePath = path.join(appDb.uploadsDir, path.basename(base.storagePath));
+            if (!fs.existsSync(filePath)) {
+              sendJson(res, 404, { erro: 'Arquivo físico da base não encontrado no servidor.' });
+              return true;
+            }
+
+            const stat = fs.statSync(filePath);
+            const asciiSafe =
+              (base.name || 'base.csv')
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .replace(/[^\x20-\x7E]|["\\;]/g, '_')
+                .trim() || 'base.csv';
+            const encodedName = encodeURIComponent(base.name || 'base.csv');
+
+            res.statusCode = 200;
+            res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+            res.setHeader('Content-Length', String(stat.size));
+            res.setHeader(
+              'Content-Disposition',
+              `attachment; filename="${asciiSafe}"; filename*=UTF-8''${encodedName}`
+            );
+            res.setHeader('Cache-Control', 'no-store');
+
+            const stream = fs.createReadStream(filePath);
+            stream.on('error', () => {
+              if (!res.headersSent) {
+                sendJson(res, 500, { erro: 'Erro ao ler o arquivo da base.' });
+              } else {
+                res.end();
+              }
+            });
+            stream.pipe(res);
+            return true;
+          }
+
+          if (!rest.includes('/')) {
+            const baseId = decodeURIComponent(rest).trim();
+            if (baseId && method === 'PUT') {
+              const body = await readJsonBody(req);
+              const input: RenameGeneratedBaseInput = {
+                baseName: String(body?.baseName ?? ''),
+                ...(typeof body?.includeDate === 'boolean'
+                  ? { includeDate: body.includeDate }
+                  : {}),
+                ...(typeof body?.includeTime === 'boolean'
+                  ? { includeTime: body.includeTime }
+                  : {}),
+                ...(body?.includeTimestamp !== undefined
+                  ? { includeTimestamp: Boolean(body.includeTimestamp) }
+                  : {}),
+                timestampSuffix: body?.timestampSuffix ?? null,
+              };
+              const updated = appDb.renameGeneratedBase(currentUser, baseId, input);
+              if (!updated) {
+                sendJson(res, 404, { erro: 'Base não encontrada.' });
+                return true;
+              }
+              sendJson(res, 200, updated);
+              return true;
+            }
+
+            if (baseId && method === 'DELETE') {
+              const deleted = appDb.deleteGeneratedBase(baseId);
+              if (!deleted) {
+                sendJson(res, 404, { erro: 'Base não encontrada.' });
+                return true;
+              }
+              sendJson(res, 200, { ok: true });
+              return true;
+            }
+          }
         }
       }
 
