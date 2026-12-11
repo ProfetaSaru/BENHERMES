@@ -17,6 +17,34 @@ import {
   type TaskStatus,
   type UpdateAssignedTaskInput,
 } from '../src/types/assignedTask.ts';
+import { generateShareToken, hashShareToken } from './shareGrant.ts';
+import {
+  MAX_RECENT_BASE_NAMES,
+  buildBaseCsvFilename,
+  pushRecentBaseName,
+  resolveBaseTimestampFlags,
+  sanitizeBaseName,
+  type CreateGeneratedBaseMetadata,
+  type RenameGeneratedBaseInput,
+  type StoredGeneratedBase,
+} from '../src/types/bases.ts';
+import {
+  computeShareLinkStatus,
+  getShareFilePreviewInfo,
+  resolveShareExpirationIso,
+  type CreateShareLinkInput,
+  type CreateShareLinkResponse,
+  type ShareErrorCode,
+  type ShareLinkMode,
+  type ShareLinkSummary,
+  type ShareResourceType,
+  type SharedFilePayload,
+  type SharedFolderBreadcrumb,
+  type SharedFolderItem,
+  type SharedFolderMeta,
+  type SharedFolderPayload,
+  type SharedNotePayload,
+} from '../src/types/shareLinks.ts';
 
 export class TaskError extends Error {
   public readonly statusCode: number;
@@ -48,6 +76,42 @@ export function normalizeSharedItemNote(rawNote: unknown): string | null {
   return trimmed;
 }
 
+export interface StoredShareLinkRow {
+  id: string;
+  tokenHash: string;
+  tokenPrefix: string;
+  resourceType: ShareResourceType;
+  resourceId: string;
+  mode: ShareLinkMode;
+  passwordHash: string | null;
+  allowRead: boolean;
+  allowCopy: boolean;
+  allowDownload: boolean;
+  createdByUserId: string | null;
+  createdByName: string;
+  createdAt: string;
+  expiresAt: string | null;
+  usedAt: string | null;
+  usedByUserId: string | null;
+  usedByName: string | null;
+  usedByIp: string | null;
+  accessCount: number;
+  lastAccessedAt: string | null;
+  revokedAt: string | null;
+}
+
+export class ShareOperationError extends Error {
+  public status: number;
+  public code?: ShareErrorCode;
+
+  constructor(status: number, message: string, code?: ShareErrorCode) {
+    super(message);
+    this.name = 'ShareOperationError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
 export interface PublicUser {
   id: string;
   username: string;
@@ -69,9 +133,10 @@ export interface StoredSharedFolderRow {
   createdAt: string;
   updatedAt: string;
   note: string | null;
+  isSystem: boolean;
+  systemKey: string | null;
   canEdit?: boolean;
-  isSystem?: boolean;
-  systemKey?: string | null;
+  canShare: boolean;
 }
 
 export interface StoredSharedFileRow {
@@ -156,19 +221,6 @@ export interface UserDraftState {
   activeReportIds: Record<string, string>;
   customTemplates: any[];
   theme?: 'light' | 'dark';
-}
-
-export interface StoredGeneratedBaseRow {
-  id: string;
-  name: string;
-  dateStamp: string;
-  storagePath: string;
-  sizeBytes: number;
-  rowCount: number;
-  sourceFiles: string[];
-  userId: string;
-  authorName: string;
-  createdAt: string;
 }
 
 /** Equipes iniciais do gerador de senhas: [código do Vanguard, nome] */
@@ -312,9 +364,9 @@ export class AppDatabase {
         name TEXT NOT NULL,
         parent_id TEXT NULL,
         note TEXT NULL,
+        user_id TEXT NOT NULL,
         is_system INTEGER NOT NULL DEFAULT 0,
         system_key TEXT NULL,
-        user_id TEXT NOT NULL,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         FOREIGN KEY (parent_id) REFERENCES shared_folders(id) ON DELETE CASCADE,
@@ -367,20 +419,60 @@ export class AppDatabase {
       CREATE INDEX IF NOT EXISTS idx_assigned_tasks_status ON assigned_tasks(status);
       CREATE INDEX IF NOT EXISTS idx_assigned_tasks_updated_at ON assigned_tasks(updated_at DESC);
 
+      CREATE TABLE IF NOT EXISTS share_links (
+        id TEXT PRIMARY KEY,
+        token_hash TEXT UNIQUE NOT NULL,
+        token_prefix TEXT NOT NULL,
+        resource_type TEXT NOT NULL CHECK (resource_type IN ('note', 'file', 'folder')),
+        resource_id TEXT NOT NULL,
+        mode TEXT NOT NULL CHECK (mode IN ('one_time', 'password')),
+        password_hash TEXT NULL,
+        allow_read INTEGER NOT NULL DEFAULT 1,
+        allow_copy INTEGER NOT NULL DEFAULT 1,
+        allow_download INTEGER NOT NULL DEFAULT 1,
+        created_by_user_id TEXT NULL,
+        created_at TEXT NOT NULL,
+        expires_at TEXT NULL,
+        used_at TEXT NULL,
+        used_by_user_id TEXT NULL,
+        used_by_ip TEXT NULL,
+        access_count INTEGER NOT NULL DEFAULT 0,
+        last_accessed_at TEXT NULL,
+        revoked_at TEXT NULL,
+        FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON DELETE SET NULL,
+        FOREIGN KEY (used_by_user_id) REFERENCES users(id) ON DELETE SET NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_share_links_resource ON share_links(resource_type, resource_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_share_links_expires_at ON share_links(expires_at);
+
       CREATE TABLE IF NOT EXISTS generated_bases (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
-        date_stamp TEXT NOT NULL,
+        base_name TEXT NOT NULL,
+        include_date INTEGER NOT NULL DEFAULT 0,
+        include_time INTEGER NOT NULL DEFAULT 0,
+        include_timestamp INTEGER NOT NULL DEFAULT 0,
+        timestamp_suffix TEXT NULL,
         storage_path TEXT NOT NULL,
         size_bytes INTEGER NOT NULL,
         row_count INTEGER NOT NULL DEFAULT 0,
-        source_files_json TEXT NOT NULL DEFAULT '[]',
+        source_files_count INTEGER NOT NULL DEFAULT 1,
+        source_file_names_json TEXT NOT NULL DEFAULT '[]',
         user_id TEXT NOT NULL,
         created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
         FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
       );
 
       CREATE INDEX IF NOT EXISTS idx_generated_bases_created_at ON generated_bases(created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS user_base_preferences (
+        user_id TEXT PRIMARY KEY,
+        recent_base_names_json TEXT NOT NULL DEFAULT '[]',
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      );
 
       -- Gerador de senhas dos sistemas da Benconsig (server/senhas). Senhas só cifradas (AES-256-GCM).
       CREATE TABLE IF NOT EXISTS senhas_equipes (
@@ -440,28 +532,282 @@ export class AppDatabase {
       // Já existe
     }
 
-    try {
+    const folderCols = this.db
+      .prepare(`PRAGMA table_info(shared_folders)`)
+      .all() as Array<{ name: string }>;
+    const folderColNames = new Set(folderCols.map((c) => c.name));
+    if (!folderColNames.has('note')) {
       this.db.exec(`ALTER TABLE shared_folders ADD COLUMN note TEXT NULL;`);
-    } catch {
-      // Já existe
     }
-
-    try {
-      this.db.exec(`ALTER TABLE shared_files ADD COLUMN note TEXT NULL;`);
-    } catch {
-      // Já existe
-    }
-
-    try {
+    if (!folderColNames.has('is_system')) {
       this.db.exec(`ALTER TABLE shared_folders ADD COLUMN is_system INTEGER NOT NULL DEFAULT 0;`);
-    } catch {
-      // Já existe
+    }
+    if (!folderColNames.has('system_key')) {
+      this.db.exec(`ALTER TABLE shared_folders ADD COLUMN system_key TEXT NULL;`);
     }
 
+    const fileCols = this.db
+      .prepare(`PRAGMA table_info(shared_files)`)
+      .all() as Array<{ name: string }>;
+    const fileColNames = new Set(fileCols.map((c) => c.name));
+    if (!fileColNames.has('note')) {
+      this.db.exec(`ALTER TABLE shared_files ADD COLUMN note TEXT NULL;`);
+    }
+
+    this.migrateGeneratedBasesSchema();
+    this.migrateShareLinksResourceTypeCheck();
+  }
+
+  private migrateGeneratedBasesSchema(): void {
+    const cols = this.db
+      .prepare(`PRAGMA table_info(generated_bases)`)
+      .all() as Array<{ name: string }>;
+    if (cols.length === 0) return;
+
+    const colNames = new Set(cols.map((c) => c.name));
+    const requiredCols = [
+      'base_name',
+      'include_date',
+      'include_time',
+      'include_timestamp',
+      'timestamp_suffix',
+      'source_files_count',
+      'source_file_names_json',
+      'updated_at',
+    ];
+    const hasAllRequired = requiredCols.every((name) => colNames.has(name));
+    const hasLegacyCols = colNames.has('date_stamp') || colNames.has('source_files_json');
+
+    if (hasAllRequired && !hasLegacyCols) {
+      return;
+    }
+
+    const legacyRows = this.db
+      .prepare(`SELECT * FROM generated_bases`)
+      .all() as Array<Record<string, unknown>>;
+
+    this.db.exec('PRAGMA foreign_keys = OFF;');
     try {
-      this.db.exec(`ALTER TABLE shared_folders ADD COLUMN system_key TEXT NULL;`);
-    } catch {
-      // Já existe
+      this.db.exec('BEGIN IMMEDIATE;');
+      try {
+        this.db.exec(`
+          DROP TABLE IF EXISTS generated_bases_new;
+
+          CREATE TABLE generated_bases_new (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            base_name TEXT NOT NULL,
+            include_date INTEGER NOT NULL DEFAULT 0,
+            include_time INTEGER NOT NULL DEFAULT 0,
+            include_timestamp INTEGER NOT NULL DEFAULT 0,
+            timestamp_suffix TEXT NULL,
+            storage_path TEXT NOT NULL,
+            size_bytes INTEGER NOT NULL,
+            row_count INTEGER NOT NULL DEFAULT 0,
+            source_files_count INTEGER NOT NULL DEFAULT 1,
+            source_file_names_json TEXT NOT NULL DEFAULT '[]',
+            user_id TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+          );
+        `);
+
+        const insertStmt = this.db.prepare(`
+          INSERT INTO generated_bases_new (
+            id, name, base_name, include_date, include_time, include_timestamp, timestamp_suffix,
+            storage_path, size_bytes, row_count, source_files_count, source_file_names_json,
+            user_id, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `);
+
+        const hasBaseNameCol = colNames.has('base_name');
+        const hasIncludeDateCol = colNames.has('include_date');
+        const hasIncludeTimeCol = colNames.has('include_time');
+        const hasIncludeTimestampCol = colNames.has('include_timestamp');
+        const hasTimestampSuffixCol = colNames.has('timestamp_suffix');
+        const hasDateStampCol = colNames.has('date_stamp');
+        const hasSourceFilesCountCol = colNames.has('source_files_count');
+
+        for (const row of legacyRows) {
+          const rawName = String(row.name || 'BASE-DIGITAL.csv');
+          const createdAt = String(row.created_at || new Date().toISOString());
+          const updatedAt =
+            typeof row.updated_at === 'string' && row.updated_at.trim()
+              ? row.updated_at
+              : createdAt;
+
+          let timestampSuffix: string | null = null;
+          if (
+            hasTimestampSuffixCol &&
+            typeof row.timestamp_suffix === 'string' &&
+            row.timestamp_suffix.trim()
+          ) {
+            timestampSuffix = row.timestamp_suffix.trim();
+          } else if (
+            hasDateStampCol &&
+            typeof row.date_stamp === 'string' &&
+            /^\d{8}$/.test(row.date_stamp.trim())
+          ) {
+            timestampSuffix = `_${row.date_stamp.trim()}`;
+          } else {
+            const match = rawName.match(
+              /(_\d{8}-\d{2}[:-]\d{2}|_\d{8}|_\d{2}[:-]\d{2})(?:\.csv)?$/i
+            );
+            if (match) {
+              timestampSuffix = match[1].replace(':', '-');
+            }
+          }
+
+          const hasDateInSuffix = Boolean(
+            timestampSuffix && /^_\d{8}(?:-\d{2}-\d{2})?$/.test(timestampSuffix)
+          );
+          const hasTimeInSuffix = Boolean(
+            timestampSuffix && /(?:-\d{2}-\d{2}|^_\d{2}-\d{2})$/.test(timestampSuffix)
+          );
+
+          let includeDate: number;
+          let includeTime: number;
+          if (hasBaseNameCol) {
+            const legacyTs = hasIncludeTimestampCol && row.include_timestamp ? 1 : 0;
+            includeDate = hasIncludeDateCol ? (row.include_date ? 1 : 0) : legacyTs;
+            includeTime = hasIncludeTimeCol ? (row.include_time ? 1 : 0) : legacyTs;
+          } else {
+            includeDate = (hasIncludeDateCol && row.include_date ? 1 : 0) || (hasDateInSuffix ? 1 : 0);
+            includeTime = (hasIncludeTimeCol && row.include_time ? 1 : 0) || (hasTimeInSuffix ? 1 : 0);
+          }
+          const includeTimestamp = includeDate || includeTime ? 1 : 0;
+
+          const baseName =
+            hasBaseNameCol && typeof row.base_name === 'string' && row.base_name.trim()
+              ? row.base_name.trim()
+              : sanitizeBaseName(rawName);
+
+          const rawSourceJson =
+            typeof row.source_file_names_json === 'string'
+              ? row.source_file_names_json
+              : typeof row.source_files_json === 'string'
+                ? row.source_files_json
+                : '[]';
+          let parsedFiles: string[] = [];
+          try {
+            const parsed = JSON.parse(rawSourceJson);
+            if (Array.isArray(parsed)) {
+              parsedFiles = parsed.map((item) => String(item));
+            }
+          } catch {
+            parsedFiles = [];
+          }
+          const sourceFileNamesJson = JSON.stringify(parsedFiles);
+          const sourceFilesCount =
+            hasSourceFilesCountCol && Number.isFinite(Number(row.source_files_count))
+              ? Number(row.source_files_count)
+              : parsedFiles.length;
+
+          insertStmt.run(
+            String(row.id),
+            rawName,
+            baseName,
+            includeDate,
+            includeTime,
+            includeTimestamp,
+            includeTimestamp ? timestampSuffix : null,
+            String(row.storage_path || ''),
+            Number(row.size_bytes || 0),
+            Number(row.row_count || 0),
+            sourceFilesCount,
+            sourceFileNamesJson,
+            String(row.user_id || ''),
+            createdAt,
+            updatedAt
+          );
+        }
+
+        this.db.exec(`
+          DROP TABLE generated_bases;
+          ALTER TABLE generated_bases_new RENAME TO generated_bases;
+          CREATE INDEX IF NOT EXISTS idx_generated_bases_created_at ON generated_bases(created_at DESC);
+        `);
+
+        this.db.exec('COMMIT;');
+      } catch (err) {
+        this.db.exec('ROLLBACK;');
+        throw err;
+      }
+    } finally {
+      this.db.exec('PRAGMA foreign_keys = ON;');
+    }
+  }
+
+  private migrateShareLinksResourceTypeCheck(): void {
+    const tableRow = this.db
+      .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'share_links'`)
+      .get() as { sql?: string } | undefined;
+
+    if (!tableRow?.sql) return;
+    if (/CHECK\s*\(\s*resource_type\s+IN\s*\([^)]*'folder'[^)]*\)\s*\)/i.test(tableRow.sql)) {
+      return;
+    }
+
+    this.db.exec('PRAGMA foreign_keys = OFF;');
+    try {
+      this.db.exec('BEGIN IMMEDIATE;');
+      try {
+        this.db.exec(`
+          DROP TABLE IF EXISTS share_links_new;
+
+          CREATE TABLE share_links_new (
+            id TEXT PRIMARY KEY,
+            token_hash TEXT UNIQUE NOT NULL,
+            token_prefix TEXT NOT NULL,
+            resource_type TEXT NOT NULL CHECK (resource_type IN ('note', 'file', 'folder')),
+            resource_id TEXT NOT NULL,
+            mode TEXT NOT NULL CHECK (mode IN ('one_time', 'password')),
+            password_hash TEXT NULL,
+            allow_read INTEGER NOT NULL DEFAULT 1,
+            allow_copy INTEGER NOT NULL DEFAULT 1,
+            allow_download INTEGER NOT NULL DEFAULT 1,
+            created_by_user_id TEXT NULL,
+            created_at TEXT NOT NULL,
+            expires_at TEXT NULL,
+            used_at TEXT NULL,
+            used_by_user_id TEXT NULL,
+            used_by_ip TEXT NULL,
+            access_count INTEGER NOT NULL DEFAULT 0,
+            last_accessed_at TEXT NULL,
+            revoked_at TEXT NULL,
+            FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON DELETE SET NULL,
+            FOREIGN KEY (used_by_user_id) REFERENCES users(id) ON DELETE SET NULL
+          );
+
+          INSERT INTO share_links_new (
+            id, token_hash, token_prefix, resource_type, resource_id, mode, password_hash,
+            allow_read, allow_copy, allow_download, created_by_user_id, created_at, expires_at,
+            used_at, used_by_user_id, used_by_ip, access_count, last_accessed_at, revoked_at
+          )
+          SELECT
+            id, token_hash, token_prefix, resource_type, resource_id, mode, password_hash,
+            allow_read, allow_copy, allow_download, created_by_user_id, created_at, expires_at,
+            used_at, used_by_user_id, used_by_ip, access_count, last_accessed_at, revoked_at
+          FROM share_links;
+
+          DROP TABLE share_links;
+          ALTER TABLE share_links_new RENAME TO share_links;
+
+          CREATE INDEX IF NOT EXISTS idx_share_links_resource ON share_links(resource_type, resource_id, created_at DESC);
+          CREATE INDEX IF NOT EXISTS idx_share_links_expires_at ON share_links(expires_at);
+        `);
+        this.db.exec('COMMIT;');
+      } catch (err) {
+        try {
+          this.db.exec('ROLLBACK;');
+        } catch {
+          // Ignora erro caso transação já tenha sido revertida
+        }
+        throw err;
+      }
+    } finally {
+      this.db.exec('PRAGMA foreign_keys = ON;');
     }
   }
 
@@ -649,6 +995,33 @@ export class AppDatabase {
   }
 
   public deleteUser(id: string): void {
+    // Limpa links de compartilhamento das notas, arquivos e pastas pertencentes ao usuário (incluindo subárvores de pastas)
+    this.db
+      .prepare(
+        `DELETE FROM share_links
+         WHERE (resource_type = 'note' AND resource_id IN (SELECT id FROM notes WHERE user_id = ?))
+            OR (resource_type = 'file' AND resource_id IN (
+              SELECT id FROM shared_files
+              WHERE user_id = ?
+                 OR folder_id IN (
+                   WITH RECURSIVE user_folders AS (
+                     SELECT id FROM shared_folders WHERE user_id = ?
+                     UNION ALL
+                     SELECT f.id FROM shared_folders f JOIN user_folders uf ON f.parent_id = uf.id
+                   )
+                   SELECT id FROM user_folders
+                 )
+            ))
+            OR (resource_type = 'folder' AND resource_id IN (
+              WITH RECURSIVE user_folders AS (
+                SELECT id FROM shared_folders WHERE user_id = ?
+                UNION ALL
+                SELECT f.id FROM shared_folders f JOIN user_folders uf ON f.parent_id = uf.id
+              )
+              SELECT id FROM user_folders
+            ))`
+      )
+      .run(id, id, id, id);
     // Desvincula operadores caso um supervisor seja removido
     this.db.prepare(`UPDATE users SET supervisor_id = NULL WHERE supervisor_id = ?`).run(id);
     this.db.prepare(`DELETE FROM users WHERE id = ?`).run(id);
@@ -1196,6 +1569,7 @@ export class AppDatabase {
       throw new Error('Apenas o autor ou o Administrador podem excluir esta anotação.');
     }
 
+    this.db.prepare(`DELETE FROM share_links WHERE resource_type = 'note' AND resource_id = ?`).run(id);
     this.db.prepare(`DELETE FROM notes WHERE id = ?`).run(id);
   }
 
@@ -1313,8 +1687,67 @@ export class AppDatabase {
   // Compartilhamento de Arquivos (/api/files)
   // ==========================================
 
-  private mapFolderRow(row: any, currentUser: PublicUser): StoredSharedFolderRow {
-    const isSystem = Boolean(row.is_system) || row.system_key === 'crachas';
+  private isSystemProtectedFolder(folderId: string): boolean {
+    const row = this.db
+      .prepare(
+        `WITH RECURSIVE ancestors(id, parent_id, is_system, system_key, depth) AS (
+           SELECT id, parent_id, is_system, system_key, 0
+           FROM shared_folders
+           WHERE id = ?
+           UNION ALL
+           SELECT f.id, f.parent_id, f.is_system, f.system_key, a.depth + 1
+           FROM shared_folders f
+           JOIN ancestors a ON f.id = a.parent_id
+           WHERE a.depth < 64
+         )
+         SELECT 1 AS protected
+         FROM ancestors
+         WHERE is_system = 1 OR LOWER(COALESCE(system_key, '')) = 'crachas'
+         LIMIT 1`
+      )
+      .get(folderId) as { protected: number } | undefined;
+    return Boolean(row?.protected);
+  }
+
+  private getSystemProtectedFolderIds(): Set<string> {
+    const rows = this.db
+      .prepare(
+        `WITH RECURSIVE sys_tree(id, depth) AS (
+           SELECT id, 0
+           FROM shared_folders
+           WHERE is_system = 1 OR LOWER(COALESCE(system_key, '')) = 'crachas'
+           UNION ALL
+           SELECT f.id, s.depth + 1
+           FROM shared_folders f
+           JOIN sys_tree s ON f.parent_id = s.id
+           WHERE s.depth < 64
+         )
+         SELECT DISTINCT id FROM sys_tree`
+      )
+      .all() as Array<{ id: string }>;
+    return new Set(rows.map((r) => r.id));
+  }
+
+  private mapFolderRow(
+    row: any,
+    currentUser: PublicUser,
+    isSystemProtected?: boolean
+  ): StoredSharedFolderRow {
+    const isSystem =
+      Boolean(row.is_system) ||
+      (typeof row.system_key === 'string' && row.system_key.toLowerCase() === 'crachas');
+    const systemKey = row.system_key ?? null;
+    const protectedFolder =
+      isSystemProtected !== undefined
+        ? isSystemProtected
+        : isSystem || this.isSystemProtectedFolder(row.id);
+    const canShare =
+      currentUser.role === 'operador'
+        ? false
+        : protectedFolder
+        ? currentUser.role === 'admin'
+        : currentUser.role === 'admin' || currentUser.id === row.user_id;
+
     return {
       id: row.id,
       name: row.name,
@@ -1326,59 +1759,70 @@ export class AppDatabase {
       updatedAt: row.updated_at,
       note: typeof row.note === 'string' && row.note.trim() ? row.note.trim() : null,
       isSystem,
-      systemKey: row.system_key ?? null,
-      canEdit: !isSystem && (currentUser.role === 'admin' || currentUser.id === row.user_id),
+      systemKey,
+      canEdit: !protectedFolder && (currentUser.role === 'admin' || currentUser.id === row.user_id),
+      canShare,
     };
   }
 
   public isProtectedSystemFolder(folderId: string | null | undefined): boolean {
     if (!folderId) return false;
-    const row = this.db
-      .prepare(`SELECT is_system, system_key FROM shared_folders WHERE id = ? LIMIT 1`)
-      .get(folderId) as { is_system?: number | null; system_key?: string | null } | undefined;
-    if (!row) return false;
-    return Boolean(row.is_system) || row.system_key === 'crachas';
+    return this.isSystemProtectedFolder(folderId);
   }
 
   public ensureCrachasSystemFolder(): StoredSharedFolderRow | null {
     const existing = this.db
-      .prepare(`SELECT * FROM shared_folders WHERE system_key = 'crachas' LIMIT 1`)
+      .prepare(
+        `SELECT f.*, u.display_name AS author_name, u.role AS author_role
+         FROM shared_folders f
+         JOIN users u ON f.user_id = u.id
+         WHERE LOWER(COALESCE(f.system_key, '')) = 'crachas'
+         LIMIT 1`
+      )
       .get() as any;
     if (existing) {
-      const withAuthor = this.fetchSharedFolderWithAuthor(existing.id) || existing;
-      return this.mapFolderRow(withAuthor, { id: '', role: 'admin' } as PublicUser);
+      return this.mapFolderRow(existing, { id: '', role: 'admin' } as PublicUser, true);
     }
 
     const legacyRoot = this.db
       .prepare(
-        `SELECT * FROM shared_folders
-         WHERE parent_id IS NULL AND LOWER(name) IN ('crachás', 'crachas')
+        `SELECT f.*
+         FROM shared_folders f
+         WHERE f.parent_id IS NULL AND LOWER(f.name) IN ('crachás', 'crachas')
          LIMIT 1`
       )
       .get() as any;
 
     if (legacyRoot) {
+      const now = new Date().toISOString();
       this.db
         .prepare(
           `UPDATE shared_folders
-           SET is_system = 1, system_key = 'crachas', name = 'Crachás'
+           SET is_system = 1, system_key = 'crachas', name = 'Crachás', updated_at = ?
            WHERE id = ?`
         )
-        .run(legacyRoot.id);
-      const promoted = this.fetchSharedFolderWithAuthor(legacyRoot.id) || {
-        ...legacyRoot,
-        is_system: 1,
-        system_key: 'crachas',
-        name: 'Crachás',
-      };
-      return this.mapFolderRow(promoted, { id: '', role: 'admin' } as PublicUser);
+        .run(now, legacyRoot.id);
+      const promoted = this.fetchSharedFolderWithAuthor(legacyRoot.id);
+      return this.mapFolderRow(
+        promoted || {
+          ...legacyRoot,
+          is_system: 1,
+          system_key: 'crachas',
+          name: 'Crachás',
+          updated_at: now,
+        },
+        { id: '', role: 'admin' } as PublicUser,
+        true
+      );
     }
 
     const owner =
       (this.db
         .prepare(`SELECT id FROM users WHERE role = 'admin' ORDER BY created_at ASC LIMIT 1`)
         .get() as { id: string } | undefined) ||
-      (this.db.prepare(`SELECT id FROM users ORDER BY created_at ASC LIMIT 1`).get() as { id: string } | undefined);
+      (this.db.prepare(`SELECT id FROM users ORDER BY created_at ASC LIMIT 1`).get() as
+        | { id: string }
+        | undefined);
 
     if (!owner) {
       return null;
@@ -1388,14 +1832,14 @@ export class AppDatabase {
     const now = new Date().toISOString();
     this.db
       .prepare(
-        `INSERT INTO shared_folders (id, name, parent_id, note, is_system, system_key, user_id, created_at, updated_at)
-         VALUES (?, 'Crachás', NULL, NULL, 1, 'crachas', ?, ?, ?)`
+        `INSERT INTO shared_folders (id, name, parent_id, note, user_id, is_system, system_key, created_at, updated_at)
+         VALUES (?, 'Crachás', NULL, NULL, ?, 1, 'crachas', ?, ?)`
       )
       .run(id, owner.id, now, now);
 
     const created = this.fetchSharedFolderWithAuthor(id);
     if (!created) return null;
-    return this.mapFolderRow(created, { id: '', role: 'admin' } as PublicUser);
+    return this.mapFolderRow(created, { id: '', role: 'admin' } as PublicUser, true);
   }
 
   private mapFileRow(row: any, currentUser: PublicUser): StoredSharedFileRow {
@@ -1469,8 +1913,8 @@ export class AppDatabase {
     files: StoredSharedFileRow[];
   } {
     this.ensureCrachasSystemFolder();
-
     const term = (search || '').trim().toLowerCase();
+    const systemProtectedIds = this.getSystemProtectedFolderIds();
 
     // Se houver busca textual, pesquisa em todo o drive
     if (term) {
@@ -1498,7 +1942,9 @@ export class AppDatabase {
       return {
         currentFolder: null,
         breadcrumbs: [{ id: null, name: 'Início' }],
-        folders: folderRows.map((r) => this.mapFolderRow(r, currentUser)),
+        folders: folderRows.map((r) =>
+          this.mapFolderRow(r, currentUser, systemProtectedIds.has(r.id))
+        ),
         files: fileRows.map((r) => this.mapFileRow(r, currentUser)),
       };
     }
@@ -1517,7 +1963,7 @@ export class AppDatabase {
         )
         .get(targetFolderId) as any;
       if (row) {
-        currentFolder = this.mapFolderRow(row, currentUser);
+        currentFolder = this.mapFolderRow(row, currentUser, systemProtectedIds.has(row.id));
       }
     }
 
@@ -1566,7 +2012,9 @@ export class AppDatabase {
     return {
       currentFolder,
       breadcrumbs,
-      folders: folderRows.map((r) => this.mapFolderRow(r, currentUser)),
+      folders: folderRows.map((r) =>
+        this.mapFolderRow(r, currentUser, systemProtectedIds.has(r.id))
+      ),
       files: fileRows.map((r) => this.mapFileRow(r, currentUser)),
     };
   }
@@ -1576,19 +2024,22 @@ export class AppDatabase {
     data: { name: string; parentId?: string | null; note?: string | null }
   ): StoredSharedFolderRow {
     const name = (data.name || '').trim();
-    if (!name) throw new TaskError(400, 'O nome da pasta é obrigatório.');
+    if (!name) throw new ShareOperationError(400, 'O nome da pasta é obrigatório.');
 
     const note = normalizeSharedItemNote(data.note);
 
     const parentId = data.parentId || null;
     if (parentId) {
       const parent = this.db.prepare(`SELECT id FROM shared_folders WHERE id = ?`).get(parentId);
-      if (!parent) throw new TaskError(400, 'Pasta pai não encontrada.');
+      if (!parent) throw new ShareOperationError(400, 'Pasta pai não encontrada.');
       if (this.isProtectedSystemFolder(parentId)) {
-        throw new TaskError(403, 'A pasta "Crachás" é exclusiva para crachás gerados e não permite criar subpastas.');
+        throw new ShareOperationError(
+          403,
+          'A pasta "Crachás" é exclusiva para crachás gerados e não permite criar subpastas.'
+        );
       }
     } else if (['crachás', 'crachas'].includes(name.toLowerCase())) {
-      throw new TaskError(400, 'A pasta exclusiva "Crachás" já existe na raiz.');
+      throw new ShareOperationError(400, 'A pasta exclusiva "Crachás" já existe na raiz.');
     }
 
     const id = crypto.randomUUID();
@@ -1613,7 +2064,11 @@ export class AppDatabase {
     const folder = this.db.prepare(`SELECT * FROM shared_folders WHERE id = ?`).get(folderId) as any;
     if (!folder) throw new TaskError(404, 'Pasta não encontrada.');
 
-    if (Boolean(folder.is_system) || folder.system_key === 'crachas') {
+    if (
+      Boolean(folder.is_system) ||
+      folder.system_key === 'crachas' ||
+      this.isSystemProtectedFolder(folderId)
+    ) {
       throw new TaskError(403, 'A pasta exclusiva "Crachás" é protegida pelo sistema e não permite editar nota.');
     }
 
@@ -1637,17 +2092,24 @@ export class AppDatabase {
     newName: string
   ): StoredSharedFolderRow {
     const name = (newName || '').trim();
-    if (!name) throw new TaskError(400, 'O novo nome da pasta é obrigatório.');
+    if (!name) throw new ShareOperationError(400, 'O novo nome da pasta é obrigatório.');
 
     const folder = this.db.prepare(`SELECT * FROM shared_folders WHERE id = ?`).get(folderId) as any;
-    if (!folder) throw new TaskError(404, 'Pasta não encontrada.');
+    if (!folder) throw new ShareOperationError(404, 'Pasta não encontrada.');
 
-    if (Boolean(folder.is_system) || folder.system_key === 'crachas') {
-      throw new TaskError(403, 'A pasta exclusiva "Crachás" é protegida pelo sistema e não pode ser renomeada.');
+    if (
+      Boolean(folder.is_system) ||
+      folder.system_key === 'crachas' ||
+      this.isSystemProtectedFolder(folderId)
+    ) {
+      throw new ShareOperationError(
+        403,
+        'A pasta exclusiva "Crachás" é protegida pelo sistema e não pode ser renomeada.'
+      );
     }
 
     if (currentUser.role !== 'admin' && folder.user_id !== currentUser.id) {
-      throw new TaskError(403, 'Você não tem permissão para renomear esta pasta.');
+      throw new ShareOperationError(403, 'Você não tem permissão para renomear esta pasta.');
     }
 
     const now = new Date().toISOString();
@@ -1704,14 +2166,21 @@ export class AppDatabase {
 
   public deleteSharedFolder(currentUser: PublicUser, folderId: string): { ok: boolean } {
     const folder = this.db.prepare(`SELECT * FROM shared_folders WHERE id = ?`).get(folderId) as any;
-    if (!folder) throw new TaskError(404, 'Pasta não encontrada.');
+    if (!folder) throw new ShareOperationError(404, 'Pasta não encontrada.');
 
-    if (Boolean(folder.is_system) || folder.system_key === 'crachas') {
-      throw new TaskError(403, 'A pasta exclusiva "Crachás" é protegida pelo sistema e não pode ser excluída.');
+    if (
+      Boolean(folder.is_system) ||
+      folder.system_key === 'crachas' ||
+      this.isSystemProtectedFolder(folderId)
+    ) {
+      throw new ShareOperationError(
+        403,
+        'A pasta exclusiva "Crachás" é protegida pelo sistema e não pode ser excluída.'
+      );
     }
 
     if (currentUser.role !== 'admin' && folder.user_id !== currentUser.id) {
-      throw new TaskError(403, 'Você não tem permissão para excluir esta pasta.');
+      throw new ShareOperationError(403, 'Você não tem permissão para excluir esta pasta.');
     }
 
     const subfolderRows = this.db
@@ -1729,12 +2198,14 @@ export class AppDatabase {
     if (folderIds.length > 0) {
       const placeholders = folderIds.map(() => '?').join(',');
       const fileRows = this.db
-        .prepare(`SELECT storage_path FROM shared_files WHERE folder_id IN (${placeholders})`)
-        .all(...folderIds) as { storage_path: string }[];
+        .prepare(`SELECT id, storage_path FROM shared_files WHERE folder_id IN (${placeholders})`)
+        .all(...folderIds) as { id: string; storage_path: string }[];
 
+      const fileIds: string[] = [];
       for (const row of fileRows) {
+        if (row.id) fileIds.push(row.id);
         if (row.storage_path) {
-          const filePath = path.join(this.uploadsDir, row.storage_path);
+          const filePath = path.join(this.uploadsDir, path.basename(row.storage_path));
           try {
             if (fs.existsSync(filePath)) {
               fs.unlinkSync(filePath);
@@ -1744,6 +2215,17 @@ export class AppDatabase {
           }
         }
       }
+
+      if (fileIds.length > 0) {
+        const filePlaceholders = fileIds.map(() => '?').join(',');
+        this.db
+          .prepare(`DELETE FROM share_links WHERE resource_type = 'file' AND resource_id IN (${filePlaceholders})`)
+          .run(...fileIds);
+      }
+
+      this.db
+        .prepare(`DELETE FROM share_links WHERE resource_type = 'folder' AND resource_id IN (${placeholders})`)
+        .run(...folderIds);
     }
 
     this.db.prepare(`DELETE FROM shared_folders WHERE id = ?`).run(folderId);
@@ -1770,9 +2252,12 @@ export class AppDatabase {
 
     if (folderId) {
       const parent = this.db.prepare(`SELECT id FROM shared_folders WHERE id = ?`).get(folderId);
-      if (!parent) throw new TaskError(400, 'Pasta de destino não encontrada.');
+      if (!parent) throw new ShareOperationError(400, 'Pasta de destino não encontrada.');
       if (this.isProtectedSystemFolder(folderId)) {
-        throw new TaskError(403, 'A pasta "Crachás" é exclusiva. Gere e salve novos crachás através da aba Crachás.');
+        throw new ShareOperationError(
+          403,
+          'A pasta "Crachás" é exclusiva. Gere e salve novos crachás através da aba Crachás.'
+        );
       }
     }
 
@@ -1864,6 +2349,7 @@ export class AppDatabase {
       }
     }
 
+    this.db.prepare(`DELETE FROM share_links WHERE resource_type = 'file' AND resource_id = ?`).run(fileId);
     this.db.prepare(`DELETE FROM shared_files WHERE id = ?`).run(fileId);
     return { ok: true };
   }
@@ -1893,7 +2379,7 @@ export class AppDatabase {
     }
   ): { file: StoredSharedFileRow; folder: StoredSharedFolderRow } {
     if (currentUser.role !== 'admin') {
-      throw new TaskError(403, 'Apenas o Admin pode gerar e salvar crachás.');
+      throw new ShareOperationError(403, 'Apenas o Admin pode gerar e salvar crachás.');
     }
 
     const baseName = String(params.name || '')
@@ -1903,7 +2389,7 @@ export class AppDatabase {
       .toUpperCase();
 
     if (!baseName) {
-      throw new TaskError(400, 'O nome do colaborador é obrigatório para salvar o crachá.');
+      throw new ShareOperationError(400, 'O nome do colaborador é obrigatório para salvar o crachá.');
     }
 
     const pngMagic = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
@@ -1914,12 +2400,18 @@ export class AppDatabase {
       pngMagic.every((byte, idx) => buf[idx] === byte);
 
     if (!isPng) {
-      throw new TaskError(400, 'Formato de imagem inválido. O crachá deve ser um arquivo PNG válido.');
+      throw new ShareOperationError(
+        400,
+        'Formato de imagem inválido. O crachá deve ser um arquivo PNG válido.'
+      );
     }
 
     const folder = this.ensureCrachasSystemFolder();
     if (!folder) {
-      throw new TaskError(500, 'Não foi possível localizar ou criar a pasta exclusiva "Crachás".');
+      throw new ShareOperationError(
+        500,
+        'Não foi possível localizar ou criar a pasta exclusiva "Crachás".'
+      );
     }
 
     const note = normalizeSharedItemNote(params.note);
@@ -2279,114 +2771,1002 @@ export class AppDatabase {
   }
 
   // ==========================================
-  // Bases Digitais Geradas (/api/bases)
+  // Links de Compartilhamento (Notas e Arquivos)
   // ==========================================
 
-  private mapGeneratedBaseRow(row: any): StoredGeneratedBaseRow {
-    let sourceFiles: string[] = [];
-    try {
-      const parsed = JSON.parse(row.source_files_json || '[]');
-      if (Array.isArray(parsed)) {
-        sourceFiles = parsed.map((item) => String(item));
+  private mapShareLinkRow(row: any): StoredShareLinkRow {
+    return {
+      id: row.id,
+      tokenHash: row.token_hash,
+      tokenPrefix: row.token_prefix,
+      resourceType: row.resource_type as ShareResourceType,
+      resourceId: row.resource_id,
+      mode: row.mode as ShareLinkMode,
+      passwordHash: row.password_hash || null,
+      allowRead: Boolean(row.allow_read),
+      allowCopy: Boolean(row.allow_copy),
+      allowDownload: Boolean(row.allow_download),
+      createdByUserId: row.created_by_user_id || null,
+      createdByName: row.created_by_name || 'Usuário removido',
+      createdAt: row.created_at,
+      expiresAt: row.expires_at || null,
+      usedAt: row.used_at || null,
+      usedByUserId: row.used_by_user_id || null,
+      usedByName: row.used_by_name || null,
+      usedByIp: row.used_by_ip || null,
+      accessCount: Number(row.access_count || 0),
+      lastAccessedAt: row.last_accessed_at || null,
+      revokedAt: row.revoked_at || null,
+    };
+  }
+
+  private toShareLinkSummary(row: StoredShareLinkRow, viewer: PublicUser): ShareLinkSummary {
+    return {
+      id: row.id,
+      resourceType: row.resourceType,
+      resourceId: row.resourceId,
+      tokenPrefix: row.tokenPrefix,
+      mode: row.mode,
+      permissions: {
+        allowRead: row.allowRead,
+        allowCopy: row.allowCopy,
+        allowDownload: row.allowDownload,
+      },
+      status: computeShareLinkStatus({
+        revokedAt: row.revokedAt,
+        usedAt: row.usedAt,
+        expiresAt: row.expiresAt,
+        mode: row.mode,
+      }),
+      createdByUserId: row.createdByUserId,
+      createdByName: row.createdByName,
+      createdAt: row.createdAt,
+      expiresAt: row.expiresAt,
+      usedAt: row.usedAt,
+      usedByName: row.usedByName,
+      usedByIp: viewer.role === 'admin' ? row.usedByIp : null,
+      accessCount: row.accessCount,
+      lastAccessedAt: row.lastAccessedAt,
+      revokedAt: row.revokedAt,
+    };
+  }
+
+  private getShareLinkSelectSql(whereClause: string): string {
+    return `
+      SELECT
+        sl.*,
+        cu.display_name AS created_by_name,
+        uu.display_name AS used_by_name
+      FROM share_links sl
+      LEFT JOIN users cu ON sl.created_by_user_id = cu.id
+      LEFT JOIN users uu ON sl.used_by_user_id = uu.id
+      ${whereClause}
+    `;
+  }
+
+  private assertCanManageShareResource(
+    user: PublicUser,
+    resourceType: ShareResourceType,
+    resourceId: string
+  ): void {
+    if (resourceType === 'folder') {
+      if (user.role === 'operador') {
+        throw new ShareOperationError(
+          403,
+          'Operadores não têm permissão para gerenciar links de pastas.'
+        );
       }
-    } catch {
-      sourceFiles = [];
+      const folder = this.db
+        .prepare(`SELECT id, user_id FROM shared_folders WHERE id = ?`)
+        .get(resourceId) as { id: string; user_id: string } | undefined;
+      if (!folder) {
+        throw new ShareOperationError(404, 'Pasta não encontrada.');
+      }
+      if (this.isSystemProtectedFolder(folder.id)) {
+        if (user.role !== 'admin') {
+          throw new ShareOperationError(
+            403,
+            'Apenas o Administrador pode gerenciar links de compartilhamento para pastas protegidas do sistema.'
+          );
+        }
+        return;
+      }
+      if (user.role !== 'admin' && folder.user_id !== user.id) {
+        throw new ShareOperationError(
+          403,
+          'Apenas o autor da pasta ou o Administrador podem gerenciar links de compartilhamento.'
+        );
+      }
+      return;
     }
+
+    if (resourceType === 'file') {
+      if (user.role === 'operador') {
+        throw new ShareOperationError(
+          403,
+          'Operadores não têm permissão para gerenciar links de arquivos.'
+        );
+      }
+      const file = this.db
+        .prepare(`SELECT id, user_id FROM shared_files WHERE id = ?`)
+        .get(resourceId) as { id: string; user_id: string } | undefined;
+      if (!file) {
+        throw new ShareOperationError(404, 'Arquivo não encontrado.');
+      }
+      if (user.role !== 'admin' && file.user_id !== user.id) {
+        throw new ShareOperationError(
+          403,
+          'Apenas o autor do arquivo ou o Administrador podem gerenciar links de compartilhamento.'
+        );
+      }
+      return;
+    }
+
+    const note = this.db
+      .prepare(`SELECT id, user_id FROM notes WHERE id = ?`)
+      .get(resourceId) as { id: string; user_id: string } | undefined;
+    if (!note) {
+      throw new ShareOperationError(404, 'Anotação não encontrada.');
+    }
+    if (user.role !== 'admin' && note.user_id !== user.id) {
+      throw new ShareOperationError(
+        403,
+        'Apenas o autor da anotação ou o Administrador podem gerenciar links de compartilhamento.'
+      );
+    }
+  }
+
+  public getSharedNotePayload(noteId: string): SharedNotePayload | null {
+    const row = this.db
+      .prepare(
+        `SELECT
+           n.id,
+           n.title,
+           n.content,
+           n.category,
+           n.color,
+           n.created_at,
+           n.updated_at,
+           u.display_name AS author_name,
+           u.role AS author_role
+         FROM notes n
+         LEFT JOIN users u ON n.user_id = u.id
+         WHERE n.id = ?`
+      )
+      .get(noteId) as any;
+
+    if (!row) return null;
+
+    return {
+      id: row.id,
+      title: row.title,
+      content: row.content,
+      category: row.category || 'Geral',
+      color: row.color || 'default',
+      authorName: row.author_name || 'Desconhecido',
+      authorRole: row.author_role || 'operador',
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  public getSharedFileForShare(
+    fileId: string
+  ): { payload: SharedFilePayload; storagePath: string } | null {
+    const row = this.db
+      .prepare(
+        `SELECT
+           f.id,
+           f.name,
+           f.original_name,
+           f.storage_path,
+           f.mime_type,
+           f.size_bytes,
+           f.note,
+           f.created_at,
+           f.updated_at,
+           u.display_name AS author_name,
+           u.role AS author_role
+         FROM shared_files f
+         LEFT JOIN users u ON f.user_id = u.id
+         WHERE f.id = ?`
+      )
+      .get(fileId) as any;
+
+    if (!row) return null;
+
+    const previewInfo = getShareFilePreviewInfo(row.name || row.original_name, row.mime_type || '');
+    return {
+      storagePath: row.storage_path,
+      payload: {
+        id: row.id,
+        name: row.name,
+        originalName: row.original_name,
+        mimeType: row.mime_type || 'application/octet-stream',
+        sizeBytes: Number(row.size_bytes || 0),
+        authorName: row.author_name || 'Desconhecido',
+        authorRole: row.author_role || 'supervisor',
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+        note: typeof row.note === 'string' && row.note.trim() ? row.note.trim() : null,
+        previewable: previewInfo.previewable,
+        previewType: previewInfo.previewType,
+      },
+    };
+  }
+
+  public resolveSharedFileDiskPath(storagePath: string): string | null {
+    const safeName = path.basename(storagePath || '');
+    if (!safeName || safeName === '.' || safeName === '..') return null;
+    const fullPath = path.join(this.uploadsDir, safeName);
+    try {
+      if (!fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) return null;
+      return fullPath;
+    } catch {
+      return null;
+    }
+  }
+
+  public getSharedFolderMetaForShare(folderId: string): SharedFolderMeta | null {
+    const row = this.db
+      .prepare(
+        `SELECT
+           f.id,
+           f.name,
+           f.created_at,
+           f.updated_at,
+           u.display_name AS author_name,
+           u.role AS author_role
+         FROM shared_folders f
+         LEFT JOIN users u ON f.user_id = u.id
+         WHERE f.id = ?`
+      )
+      .get(folderId) as any;
+
+    if (!row) return null;
 
     return {
       id: row.id,
       name: row.name,
-      dateStamp: row.date_stamp,
-      storagePath: row.storage_path,
-      sizeBytes: Number(row.size_bytes || 0),
-      rowCount: Number(row.row_count || 0),
-      sourceFiles,
-      userId: row.user_id,
-      authorName: row.author_name || 'Admin',
+      authorName: row.author_name || 'Desconhecido',
+      authorRole: row.author_role || 'supervisor',
       createdAt: row.created_at,
+      updatedAt: row.updated_at,
     };
   }
 
-  public listGeneratedBases(): StoredGeneratedBaseRow[] {
+  public isFolderInSubtree(rootFolderId: string, targetFolderId: string): boolean {
+    if (!rootFolderId || !targetFolderId) return false;
+    const row = this.db
+      .prepare(
+        `WITH RECURSIVE subtree(id, depth) AS (
+           SELECT id, 0
+           FROM shared_folders
+           WHERE id = ?
+           UNION ALL
+           SELECT f.id, st.depth + 1
+           FROM shared_folders f
+           JOIN subtree st ON f.parent_id = st.id
+           WHERE st.depth < 64
+         )
+         SELECT 1 AS found
+         FROM subtree
+         WHERE id = ?
+         LIMIT 1`
+      )
+      .get(rootFolderId, targetFolderId) as { found: number } | undefined;
+    return Boolean(row?.found);
+  }
+
+  public getRelativeBreadcrumbsForShare(
+    rootFolderId: string,
+    currentFolderId: string
+  ): SharedFolderBreadcrumb[] | null {
+    if (!rootFolderId || !currentFolderId) return null;
+    const crumbs: SharedFolderBreadcrumb[] = [];
+    const visited = new Set<string>();
+    let cursorId: string | null = currentFolderId;
+    let depth = 0;
+
+    while (cursorId && depth <= 64) {
+      if (visited.has(cursorId)) return null;
+      visited.add(cursorId);
+
+      const row = this.db
+        .prepare(`SELECT id, name, parent_id FROM shared_folders WHERE id = ?`)
+        .get(cursorId) as { id: string; name: string; parent_id: string | null } | undefined;
+      if (!row) return null;
+
+      crumbs.unshift({ id: row.id, name: row.name });
+
+      if (row.id === rootFolderId) {
+        return crumbs;
+      }
+
+      cursorId = row.parent_id;
+      depth += 1;
+    }
+
+    return null;
+  }
+
+  public getSharedFolderListingForShare(
+    rootFolderId: string,
+    targetFolderId?: string | null
+  ): SharedFolderPayload {
+    const rootFolder = this.getSharedFolderMetaForShare(rootFolderId);
+    if (!rootFolder) {
+      throw new ShareOperationError(
+        410,
+        'A pasta compartilhada não está mais disponível.',
+        'resource_deleted'
+      );
+    }
+
+    const effectiveId =
+      targetFolderId && targetFolderId.trim() ? targetFolderId.trim() : rootFolderId;
+
+    if (!this.isFolderInSubtree(rootFolderId, effectiveId)) {
+      throw new ShareOperationError(
+        404,
+        'Pasta não encontrada neste compartilhamento.',
+        'not_found'
+      );
+    }
+
+    const currentFolder =
+      effectiveId === rootFolderId ? rootFolder : this.getSharedFolderMetaForShare(effectiveId);
+    const breadcrumbs = this.getRelativeBreadcrumbsForShare(rootFolderId, effectiveId);
+
+    if (!currentFolder || !breadcrumbs) {
+      throw new ShareOperationError(
+        404,
+        'Pasta não encontrada neste compartilhamento.',
+        'not_found'
+      );
+    }
+
+    const folderRows = this.db
+      .prepare(
+        `SELECT
+           f.id,
+           f.name,
+           f.created_at,
+           f.updated_at,
+           u.display_name AS author_name,
+           u.role AS author_role,
+           (SELECT COUNT(*) FROM shared_folders sf WHERE sf.parent_id = f.id) AS subfolder_count,
+           (SELECT COUNT(*) FROM shared_files sfl WHERE sfl.folder_id = f.id) AS file_count
+         FROM shared_folders f
+         LEFT JOIN users u ON f.user_id = u.id
+         WHERE f.parent_id = ?
+         ORDER BY f.name COLLATE NOCASE ASC`
+      )
+      .all(effectiveId) as any[];
+
+    const folders: SharedFolderItem[] = folderRows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      authorName: r.author_name || 'Desconhecido',
+      authorRole: r.author_role || 'supervisor',
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+      subfolderCount: Number(r.subfolder_count || 0),
+      fileCount: Number(r.file_count || 0),
+    }));
+
+    const fileRows = this.db
+      .prepare(
+        `SELECT
+           f.id,
+           f.name,
+           f.original_name,
+           f.mime_type,
+           f.size_bytes,
+           f.note,
+           f.created_at,
+           f.updated_at,
+           u.display_name AS author_name,
+           u.role AS author_role
+         FROM shared_files f
+         LEFT JOIN users u ON f.user_id = u.id
+         WHERE f.folder_id = ?
+         ORDER BY f.name COLLATE NOCASE ASC`
+      )
+      .all(effectiveId) as any[];
+
+    const files: SharedFilePayload[] = fileRows.map((r) => {
+      const previewInfo = getShareFilePreviewInfo(r.name || r.original_name, r.mime_type || '');
+      return {
+        id: r.id,
+        name: r.name,
+        originalName: r.original_name,
+        mimeType: r.mime_type || 'application/octet-stream',
+        sizeBytes: Number(r.size_bytes || 0),
+        authorName: r.author_name || 'Desconhecido',
+        authorRole: r.author_role || 'supervisor',
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+        note: typeof r.note === 'string' && r.note.trim() ? r.note.trim() : null,
+        previewable: previewInfo.previewable,
+        previewType: previewInfo.previewType,
+      };
+    });
+
+    return {
+      rootFolder,
+      currentFolder,
+      breadcrumbs,
+      folders,
+      files,
+    };
+  }
+
+  public getSharedFileInFolderSubtreeForShare(
+    rootFolderId: string,
+    fileId: string
+  ): { payload: SharedFilePayload; storagePath: string } | null {
+    if (!rootFolderId || !fileId) return null;
+    const row = this.db
+      .prepare(
+        `WITH RECURSIVE subtree(id, depth) AS (
+           SELECT id, 0
+           FROM shared_folders
+           WHERE id = ?
+           UNION ALL
+           SELECT f.id, st.depth + 1
+           FROM shared_folders f
+           JOIN subtree st ON f.parent_id = st.id
+           WHERE st.depth < 64
+         )
+         SELECT
+           sf.id,
+           sf.name,
+           sf.original_name,
+           sf.storage_path,
+           sf.mime_type,
+           sf.size_bytes,
+           sf.note,
+           sf.created_at,
+           sf.updated_at,
+           u.display_name AS author_name,
+           u.role AS author_role
+         FROM shared_files sf
+         JOIN subtree st ON sf.folder_id = st.id
+         LEFT JOIN users u ON sf.user_id = u.id
+         WHERE sf.id = ?
+         LIMIT 1`
+      )
+      .get(rootFolderId, fileId) as any;
+
+    if (!row) return null;
+
+    const previewInfo = getShareFilePreviewInfo(row.name || row.original_name, row.mime_type || '');
+    return {
+      storagePath: row.storage_path,
+      payload: {
+        id: row.id,
+        name: row.name,
+        originalName: row.original_name,
+        mimeType: row.mime_type || 'application/octet-stream',
+        sizeBytes: Number(row.size_bytes || 0),
+        authorName: row.author_name || 'Desconhecido',
+        authorRole: row.author_role || 'supervisor',
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+        note: typeof row.note === 'string' && row.note.trim() ? row.note.trim() : null,
+        previewable: previewInfo.previewable,
+        previewType: previewInfo.previewType,
+      },
+    };
+  }
+
+  public getShareLinkByTokenHash(tokenHash: string): StoredShareLinkRow | null {
+    const row = this.db
+      .prepare(this.getShareLinkSelectSql(`WHERE sl.token_hash = ?`))
+      .get(tokenHash) as any;
+    if (!row) return null;
+    return this.mapShareLinkRow(row);
+  }
+
+  public getShareLinkById(id: string): StoredShareLinkRow | null {
+    const row = this.db
+      .prepare(this.getShareLinkSelectSql(`WHERE sl.id = ?`))
+      .get(id) as any;
+    if (!row) return null;
+    return this.mapShareLinkRow(row);
+  }
+
+  public createShareLink(
+    user: PublicUser,
+    input: CreateShareLinkInput
+  ): CreateShareLinkResponse {
+    this.assertCanManageShareResource(user, input.resourceType, input.resourceId);
+
+    const id = crypto.randomUUID();
+    const rawToken = generateShareToken();
+    const tokenHash = hashShareToken(rawToken);
+    const tokenPrefix = rawToken.slice(0, 6);
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const expiresAt = resolveShareExpirationIso(input.expiresIn, nowMs);
+    const passwordHash = input.mode === 'password' && input.password ? hashPassword(input.password) : null;
+    const allowRead = input.permissions.allowRead ? 1 : 0;
+    const allowCopy = input.resourceType === 'note' && input.permissions.allowCopy ? 1 : 0;
+    const allowDownload = input.permissions.allowDownload ? 1 : 0;
+
+    this.db
+      .prepare(
+        `INSERT INTO share_links (
+           id, token_hash, token_prefix, resource_type, resource_id, mode, password_hash,
+           allow_read, allow_copy, allow_download, created_by_user_id, created_at, expires_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        id,
+        tokenHash,
+        tokenPrefix,
+        input.resourceType,
+        input.resourceId,
+        input.mode,
+        passwordHash,
+        allowRead,
+        allowCopy,
+        allowDownload,
+        user.id,
+        nowIso,
+        expiresAt
+      );
+
+    const created = this.getShareLinkById(id)!;
+    return {
+      link: this.toShareLinkSummary(created, user),
+      token: rawToken,
+      sharePath: `/compartilhar/${rawToken}`,
+    };
+  }
+
+  public listShareLinksForResource(
+    user: PublicUser,
+    resourceType: ShareResourceType,
+    resourceId: string
+  ): ShareLinkSummary[] {
+    this.assertCanManageShareResource(user, resourceType, resourceId);
+
     const rows = this.db
       .prepare(
-        `SELECT b.*, COALESCE(u.display_name, u.username, 'Admin') AS author_name
+        this.getShareLinkSelectSql(
+          `WHERE sl.resource_type = ? AND sl.resource_id = ? ORDER BY sl.created_at DESC, sl.rowid DESC`
+        )
+      )
+      .all(resourceType, resourceId) as any[];
+
+    return rows.map((r) => this.toShareLinkSummary(this.mapShareLinkRow(r), user));
+  }
+
+  public revokeShareLink(user: PublicUser, linkId: string): ShareLinkSummary {
+    const existing = this.getShareLinkById(linkId);
+    if (!existing) {
+      throw new ShareOperationError(404, 'Link de compartilhamento não encontrado.', 'not_found');
+    }
+
+    if (
+      (existing.resourceType === 'file' || existing.resourceType === 'folder') &&
+      user.role === 'operador'
+    ) {
+      throw new ShareOperationError(
+        403,
+        existing.resourceType === 'folder'
+          ? 'Operadores não têm permissão para gerenciar links de pastas.'
+          : 'Operadores não têm permissão para gerenciar links de arquivos.'
+      );
+    }
+
+    if (existing.resourceType === 'folder') {
+      const folderRow = this.db
+        .prepare(`SELECT id, user_id FROM shared_folders WHERE id = ?`)
+        .get(existing.resourceId) as { id: string; user_id: string } | undefined;
+
+      if (folderRow) {
+        if (this.isSystemProtectedFolder(folderRow.id)) {
+          if (user.role !== 'admin') {
+            throw new ShareOperationError(
+              403,
+              'Apenas o Administrador pode revogar links de pastas protegidas do sistema.'
+            );
+          }
+        } else if (user.role !== 'admin' && folderRow.user_id !== user.id) {
+          throw new ShareOperationError(
+            403,
+            'Apenas o autor da pasta ou o Administrador podem revogar este link.'
+          );
+        }
+      } else if (user.role !== 'admin' && existing.createdByUserId !== user.id) {
+        throw new ShareOperationError(
+          403,
+          'Apenas o autor do item ou o Administrador podem revogar este link.'
+        );
+      }
+    } else {
+      const ownerRow =
+        existing.resourceType === 'note'
+          ? (this.db.prepare(`SELECT user_id FROM notes WHERE id = ?`).get(existing.resourceId) as
+              | { user_id: string }
+              | undefined)
+          : (this.db.prepare(`SELECT user_id FROM shared_files WHERE id = ?`).get(existing.resourceId) as
+              | { user_id: string }
+              | undefined);
+
+      if (ownerRow) {
+        if (user.role !== 'admin' && ownerRow.user_id !== user.id) {
+          throw new ShareOperationError(
+            403,
+            'Apenas o autor do item ou o Administrador podem revogar este link.'
+          );
+        }
+      } else if (user.role !== 'admin' && existing.createdByUserId !== user.id) {
+        throw new ShareOperationError(
+          403,
+          'Apenas o autor do item ou o Administrador podem revogar este link.'
+        );
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    this.db
+      .prepare(`UPDATE share_links SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ?`)
+      .run(nowIso, linkId);
+
+    const updated = this.getShareLinkById(linkId)!;
+    return this.toShareLinkSummary(updated, user);
+  }
+
+  public consumeOneTimeShareLink(
+    tokenHash: string,
+    actor: { userId: string | null; clientIp: string | null },
+    nowMs: number = Date.now()
+  ): {
+    link: StoredShareLinkRow;
+    note?: SharedNotePayload;
+    file?: SharedFilePayload;
+    folder?: SharedFolderPayload;
+  } {
+    const nowIso = new Date(nowMs).toISOString();
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const link = this.getShareLinkByTokenHash(tokenHash);
+      if (!link) {
+        throw new ShareOperationError(404, 'Link de compartilhamento não encontrado.', 'not_found');
+      }
+      if (link.mode !== 'one_time') {
+        throw new ShareOperationError(400, 'Este link não é do tipo uso único.');
+      }
+      if (link.revokedAt) {
+        throw new ShareOperationError(410, 'Este link de compartilhamento foi revogado.', 'revoked');
+      }
+      if (link.usedAt) {
+        throw new ShareOperationError(410, 'Este link de uso único já foi utilizado.', 'used');
+      }
+      if (link.expiresAt) {
+        const expMs = Date.parse(link.expiresAt);
+        if (Number.isFinite(expMs) && expMs <= nowMs) {
+          throw new ShareOperationError(410, 'Este link de compartilhamento expirou.', 'expired');
+        }
+      }
+
+      let note: SharedNotePayload | undefined;
+      let file: SharedFilePayload | undefined;
+      let folder: SharedFolderPayload | undefined;
+      if (link.resourceType === 'note') {
+        const loaded = this.getSharedNotePayload(link.resourceId);
+        if (!loaded) {
+          throw new ShareOperationError(
+            410,
+            'A anotação compartilhada não está mais disponível.',
+            'resource_deleted'
+          );
+        }
+        note = loaded;
+      } else if (link.resourceType === 'folder') {
+        folder = this.getSharedFolderListingForShare(link.resourceId);
+      } else {
+        const loaded = this.getSharedFileForShare(link.resourceId);
+        if (!loaded || !this.resolveSharedFileDiskPath(loaded.storagePath)) {
+          throw new ShareOperationError(
+            410,
+            'O arquivo compartilhado não está mais disponível.',
+            'resource_deleted'
+          );
+        }
+        file = loaded.payload;
+      }
+
+      const result = this.db
+        .prepare(
+          `UPDATE share_links
+           SET used_at = ?,
+               used_by_user_id = ?,
+               used_by_ip = ?,
+               access_count = access_count + 1,
+               last_accessed_at = ?
+           WHERE id = ?
+             AND mode = 'one_time'
+             AND used_at IS NULL
+             AND revoked_at IS NULL
+             AND (expires_at IS NULL OR expires_at > ?)`
+        )
+        .run(nowIso, actor.userId, actor.clientIp, nowIso, link.id, nowIso);
+
+      if (Number(result.changes) !== 1) {
+        throw new ShareOperationError(410, 'Este link de uso único já foi utilizado.', 'used');
+      }
+
+      const updated = this.getShareLinkById(link.id)!;
+      this.db.exec('COMMIT');
+      return { link: updated, note, file, folder };
+    } catch (err) {
+      try {
+        this.db.exec('ROLLBACK');
+      } catch {
+        // Ignora erro caso transação já tenha sido revertida
+      }
+      throw err;
+    }
+  }
+
+  public recordPasswordShareAccess(
+    linkId: string,
+    actor: { clientIp: string | null },
+    nowMs: number = Date.now()
+  ): boolean {
+    const nowIso = new Date(nowMs).toISOString();
+    const result = this.db
+      .prepare(
+        `UPDATE share_links
+         SET access_count = access_count + 1,
+             last_accessed_at = ?,
+             used_by_ip = COALESCE(?, used_by_ip)
+         WHERE id = ?
+           AND mode = 'password'
+           AND revoked_at IS NULL
+           AND (expires_at IS NULL OR expires_at > ?)`
+      )
+      .run(nowIso, actor.clientIp, linkId, nowIso);
+    return Number(result.changes) === 1;
+  }
+
+  // ==========================================
+  // Bases Geradas (/api/bases)
+  // ==========================================
+
+  private mapGeneratedBaseRow(row: any): StoredGeneratedBase {
+    let sourceFileNames: string[] = [];
+    try {
+      const parsed = JSON.parse(row.source_file_names_json || '[]');
+      if (Array.isArray(parsed)) {
+        sourceFileNames = parsed.map((item) => String(item));
+      }
+    } catch {
+      sourceFileNames = [];
+    }
+
+    const includeDate =
+      row.include_date !== undefined && row.include_date !== null
+        ? Boolean(row.include_date)
+        : Boolean(row.include_timestamp);
+    const includeTime =
+      row.include_time !== undefined && row.include_time !== null
+        ? Boolean(row.include_time)
+        : Boolean(row.include_timestamp);
+
+    return {
+      id: row.id,
+      name: row.name,
+      baseName: row.base_name,
+      includeDate,
+      includeTime,
+      includeTimestamp: includeDate || includeTime,
+      timestampSuffix: row.timestamp_suffix || null,
+      storagePath: row.storage_path,
+      sizeBytes: Number(row.size_bytes || 0),
+      rowCount: Number(row.row_count || 0),
+      sourceFilesCount: Number(row.source_files_count || 0),
+      sourceFileNames,
+      userId: row.user_id,
+      authorName: row.author_name || 'Admin',
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  public listGeneratedBases(): StoredGeneratedBase[] {
+    const rows = this.db
+      .prepare(
+        `SELECT b.*,
+                COALESCE(NULLIF(TRIM(u.display_name), ''), NULLIF(TRIM(u.username), ''), 'Admin') AS author_name
          FROM generated_bases b
          LEFT JOIN users u ON b.user_id = u.id
          ORDER BY b.created_at DESC, b.rowid DESC`
       )
       .all() as any[];
 
-    return rows.map((r) => this.mapGeneratedBaseRow(r));
+    return rows.map((row) => this.mapGeneratedBaseRow(row));
   }
 
-  public getGeneratedBaseById(id: string): StoredGeneratedBaseRow | null {
+  public getGeneratedBaseById(id: string): StoredGeneratedBase | null {
     const row = this.db
       .prepare(
-        `SELECT b.*, COALESCE(u.display_name, u.username, 'Admin') AS author_name
+        `SELECT b.*,
+                COALESCE(NULLIF(TRIM(u.display_name), ''), NULLIF(TRIM(u.username), ''), 'Admin') AS author_name
          FROM generated_bases b
          LEFT JOIN users u ON b.user_id = u.id
          WHERE b.id = ?`
       )
       .get(id) as any;
 
-    if (!row) return null;
-    return this.mapGeneratedBaseRow(row);
+    return row ? this.mapGeneratedBaseRow(row) : null;
   }
 
-  public createGeneratedBase(
-    user: PublicUser,
-    params: {
-      id?: string;
-      name: string;
-      dateStamp: string;
-      storagePath: string;
-      sizeBytes: number;
-      rowCount: number;
-      sourceFiles: string[];
+  public getUserRecentBaseNames(userId: string): string[] {
+    const row = this.db
+      .prepare(`SELECT recent_base_names_json FROM user_base_preferences WHERE user_id = ?`)
+      .get(userId) as { recent_base_names_json?: string } | undefined;
+
+    if (!row?.recent_base_names_json) return [];
+    try {
+      const parsed = JSON.parse(row.recent_base_names_json);
+      if (!Array.isArray(parsed)) return [];
+      return parsed
+        .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+        .slice(0, MAX_RECENT_BASE_NAMES);
+    } catch {
+      return [];
     }
-  ): StoredGeneratedBaseRow {
-    const id = params.id || crypto.randomUUID();
+  }
+
+  public recordUserRecentBaseName(userId: string, chosenName: string): string[] {
+    const current = this.getUserRecentBaseNames(userId);
+    const updated = pushRecentBaseName(current, chosenName, MAX_RECENT_BASE_NAMES);
     const now = new Date().toISOString();
 
     this.db
       .prepare(
+        `INSERT INTO user_base_preferences (user_id, recent_base_names_json, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(user_id) DO UPDATE SET
+           recent_base_names_json = excluded.recent_base_names_json,
+           updated_at = excluded.updated_at`
+      )
+      .run(userId, JSON.stringify(updated), now);
+
+    return updated;
+  }
+
+  public createGeneratedBase(
+    user: PublicUser,
+    input: CreateGeneratedBaseMetadata & {
+      id?: string;
+      storagePath: string;
+      sizeBytes: number;
+    }
+  ): { base: StoredGeneratedBase; recentBaseNames: string[] } {
+    const id = input.id || crypto.randomUUID();
+    const now = new Date().toISOString();
+    const flags = resolveBaseTimestampFlags(input);
+    const resolved = buildBaseCsvFilename({
+      baseName: input.baseName,
+      includeDate: flags.includeDate,
+      includeTime: flags.includeTime,
+      includeTimestamp: flags.includeTimestamp,
+      timestampSuffix: input.timestampSuffix,
+    });
+    const sourceFileNames = Array.isArray(input.sourceFileNames)
+      ? input.sourceFileNames.map((item) => String(item).trim()).filter(Boolean)
+      : [];
+    const sourceFilesCount = sourceFileNames.length > 0 ? sourceFileNames.length : 1;
+    const rowCount = Math.max(0, Math.floor(Number(input.rowCount) || 0));
+    const sizeBytes = Math.max(0, Math.floor(Number(input.sizeBytes) || 0));
+    const safeStoragePath = path.basename(input.storagePath);
+
+    this.db
+      .prepare(
         `INSERT INTO generated_bases (
-           id, name, date_stamp, storage_path, size_bytes, row_count, source_files_json, user_id, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           id, name, base_name, include_date, include_time, include_timestamp, timestamp_suffix, storage_path,
+           size_bytes, row_count, source_files_count, source_file_names_json,
+           user_id, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         id,
-        params.name,
-        params.dateStamp,
-        params.storagePath,
-        params.sizeBytes,
-        params.rowCount,
-        JSON.stringify(params.sourceFiles || []),
+        resolved.fileName,
+        resolved.baseName,
+        resolved.includeDate ? 1 : 0,
+        resolved.includeTime ? 1 : 0,
+        resolved.includeTimestamp ? 1 : 0,
+        resolved.timestampSuffix,
+        safeStoragePath,
+        sizeBytes,
+        rowCount,
+        sourceFilesCount,
+        JSON.stringify(sourceFileNames),
         user.id,
+        now,
         now
       );
 
-    return this.getGeneratedBaseById(id)!;
+    const recentBaseNames = this.recordUserRecentBaseName(user.id, resolved.baseName);
+    const base = this.getGeneratedBaseById(id)!;
+    return { base, recentBaseNames };
+  }
+
+  public renameGeneratedBase(
+    user: PublicUser,
+    id: string,
+    input: RenameGeneratedBaseInput
+  ): { base: StoredGeneratedBase; recentBaseNames: string[] } | null {
+    const existing = this.getGeneratedBaseById(id);
+    if (!existing) return null;
+
+    const flags = resolveBaseTimestampFlags(input);
+    const resolved = buildBaseCsvFilename({
+      baseName: input.baseName,
+      includeDate: flags.includeDate,
+      includeTime: flags.includeTime,
+      includeTimestamp: flags.includeTimestamp,
+      timestampSuffix: flags.includeTimestamp
+        ? input.timestampSuffix || existing.timestampSuffix
+        : null,
+    });
+    const now = new Date().toISOString();
+
+    this.db
+      .prepare(
+        `UPDATE generated_bases
+         SET name = ?,
+             base_name = ?,
+             include_date = ?,
+             include_time = ?,
+             include_timestamp = ?,
+             timestamp_suffix = ?,
+             updated_at = ?
+         WHERE id = ?`
+      )
+      .run(
+        resolved.fileName,
+        resolved.baseName,
+        resolved.includeDate ? 1 : 0,
+        resolved.includeTime ? 1 : 0,
+        resolved.includeTimestamp ? 1 : 0,
+        resolved.timestampSuffix,
+        now,
+        id
+      );
+
+    const recentBaseNames = this.recordUserRecentBaseName(user.id, resolved.baseName);
+    const base = this.getGeneratedBaseById(id)!;
+    return { base, recentBaseNames };
   }
 
   public deleteGeneratedBase(id: string): boolean {
-    const existing = this.getGeneratedBaseById(id);
-    if (!existing) return false;
+    const row = this.db
+      .prepare(`SELECT storage_path FROM generated_bases WHERE id = ?`)
+      .get(id) as { storage_path?: string } | undefined;
 
-    const safeFileName = path.basename(existing.storagePath);
-    if (safeFileName) {
-      const filePath = path.join(this.uploadsDir, safeFileName);
+    if (!row) return false;
+
+    this.db.prepare(`DELETE FROM generated_bases WHERE id = ?`).run(id);
+
+    if (row.storage_path) {
+      const filePath = path.join(this.uploadsDir, path.basename(row.storage_path));
       try {
         if (fs.existsSync(filePath)) {
           fs.unlinkSync(filePath);
         }
       } catch {
-        // Ignora erro ao remover arquivo físico do disco
+        // Ignora erro ao excluir arquivo físico
       }
     }
 
-    this.db.prepare(`DELETE FROM generated_bases WHERE id = ?`).run(id);
     return true;
   }
 }

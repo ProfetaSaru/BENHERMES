@@ -22,6 +22,7 @@ import { NoteRow } from './NoteRow';
 import { NoteEditorModal } from './NoteEditorModal';
 import { NoteDetailModal } from './NoteDetailModal';
 import { Modal } from '../common/Modal';
+import { ShareLinkModal } from '../share/ShareLinkModal';
 
 interface NotesHubProps {
   currentUser: AuthUser;
@@ -54,6 +55,7 @@ export const NotesHub: React.FC<NotesHubProps> = ({
   const [noteToEdit, setNoteToEdit] = useState<NoteItem | null>(null);
   const [detailNote, setDetailNote] = useState<NoteItem | null>(null);
   const [noteToDelete, setNoteToDelete] = useState<NoteItem | null>(null);
+  const [shareNote, setShareNote] = useState<NoteItem | null>(null);
 
   const fetchNotes = useCallback(async () => {
     try {
@@ -386,6 +388,10 @@ export const NotesHub: React.FC<NotesHubProps> = ({
                   e.stopPropagation();
                   setNoteToDelete(note);
                 }}
+                onShare={(e) => {
+                  e.stopPropagation();
+                  setShareNote(note);
+                }}
               />
             ))}
           </div>
@@ -416,6 +422,10 @@ export const NotesHub: React.FC<NotesHubProps> = ({
                     onDelete={(e) => {
                       e.stopPropagation();
                       setNoteToDelete(note);
+                    }}
+                    onShare={(e) => {
+                      e.stopPropagation();
+                      setShareNote(note);
                     }}
                   />
                 ))}
@@ -451,6 +461,10 @@ export const NotesHub: React.FC<NotesHubProps> = ({
           setDetailNote(null);
           setNoteToDelete(note);
         }}
+        onShare={(note) => {
+          setDetailNote(null);
+          setShareNote(note);
+        }}
         onCommentsUpdated={fetchNotes}
       />
 
@@ -464,6 +478,16 @@ export const NotesHub: React.FC<NotesHubProps> = ({
         cancelLabel="Cancelar"
         onConfirm={handleConfirmDelete}
         onCancel={() => setNoteToDelete(null)}
+      />
+
+      {/* Modal de Compartilhamento */}
+      <ShareLinkModal
+        isOpen={Boolean(shareNote)}
+        resourceType="note"
+        resourceId={shareNote?.id || ''}
+        resourceTitle={shareNote?.title || ''}
+        onClose={() => setShareNote(null)}
+        onNotify={onNotify}
       />
     </div>
   );

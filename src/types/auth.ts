@@ -18,14 +18,14 @@ export const ROLE_LABELS: Record<UserRole, string> = {
   operador: 'Operador',
 };
 
+export const ADMIN_ONLY_TOOL_IDS = ['usuarios', 'escala', 'relatorio-ura', 'ranking', 'bases', 'crachas'] as const;
+
 /**
  * Define quais abas cada perfil de login pode visualizar no menu.
  */
 export function canSeeTool(role: UserRole, toolId: string): boolean {
   if (toolId === 'formatador') return false;
-  if (toolId === 'usuarios') return role === 'admin';
-  if (toolId === 'bases') return role === 'admin';
-  if (toolId === 'crachas') return role === 'admin';
+  if ((ADMIN_ONLY_TOOL_IDS as readonly string[]).includes(toolId)) return role === 'admin';
   if (toolId === 'anotacoes') return true;
   if (toolId === 'tarefas') return true;
   if (toolId === 'arquivos') return ['admin', 'gerente', 'supervisor'].includes(role);

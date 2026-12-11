@@ -12,6 +12,7 @@ import {
   PhoneCall,
   MessageCircle,
   FileText,
+  Share2,
 } from 'lucide-react';
 import type { NoteItem } from '../../types/notes';
 import { getAuthorInitials } from '../../types/notes';
@@ -24,6 +25,7 @@ interface NoteRowProps {
   onClick: () => void;
   onEdit: (e: React.MouseEvent) => void;
   onDelete: (e: React.MouseEvent) => void;
+  onShare?: (e: React.MouseEvent) => void;
 }
 
 const getCategoryIcon = (category: string) => {
@@ -51,6 +53,7 @@ export const NoteRow: React.FC<NoteRowProps> = ({
   onClick,
   onEdit,
   onDelete,
+  onShare,
 }) => {
   const canModify = currentUser.role === 'admin' || note.userId === currentUser.id;
 
@@ -134,6 +137,16 @@ export const NoteRow: React.FC<NoteRowProps> = ({
           </button>
           {canModify && (
             <>
+              {onShare && (
+                <button
+                  type="button"
+                  className="note-table-btn share-btn"
+                  title="Compartilhar anotação"
+                  onClick={onShare}
+                >
+                  <Share2 size={14} />
+                </button>
+              )}
               <button
                 type="button"
                 className="note-table-btn edit-btn"

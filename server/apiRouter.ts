@@ -3,7 +3,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import type { Plugin } from 'vite';
-import { AppDatabase, TaskError, validateWhatsappPermissions, type PublicUser } from './db.ts';
+import {
+  AppDatabase,
+  ShareOperationError,
+  TaskError,
+  validateWhatsappPermissions,
+  type PublicUser,
+  type StoredShareLinkRow,
+} from './db.ts';
 import {
   isValidTaskStatus,
   type TaskStatus,
@@ -15,10 +22,41 @@ import {
   setAuthCookie,
   signAuthToken,
   verifyAuthToken,
+  verifyPassword,
   type UserRole,
   OPERATOR_ALLOWED_TEMPLATE_IDS,
   formatOperatorReportTitle,
 } from './auth.ts';
+import {
+  computeShareGrantExpiryMs,
+  generateGrantNonce,
+  getCanonicalClientIp,
+  getDisplayClientIp,
+  hashShareToken,
+  signShareGrant,
+  verifyShareGrant,
+  type ShareGrantPayload,
+} from './shareGrant.ts';
+import {
+  makeShareRateLimitKey,
+  ShareRateLimiter,
+  type ShareRateLimitOptions,
+} from './shareRateLimit.ts';
+import {
+  computeShareLinkStatus,
+  isValidShareTokenFormat,
+  SHARE_PASSWORD_MAX_LENGTH,
+  validateCreateShareLinkInput,
+  type SharedFilePayload,
+  type SharedFolderPayload,
+  type ShareMetaResponse,
+  type SharePermissions,
+  type ShareUnlockResponse,
+} from '../src/types/shareLinks.ts';
+import type {
+  CreateGeneratedBaseMetadata,
+  RenameGeneratedBaseInput,
+} from '../src/types/bases.ts';
 import { atenderArgus } from './argusProxy.ts';
 import { enforceIpWhitelist } from './ipFilter.ts';
 import { criarIntegracaoBenCalls } from './integracaoBenCalls.ts';
@@ -32,7 +70,6 @@ const MAX_BODY_BYTES = 5 * 1024 * 1024; // 5 MB (para mapas/relatórios grandes)
 // O mapa do WhatsApp guarda 12 meses de histórico: com ~50 eventos por dia passa de 5 MB
 const MAX_WHATSAPP_BODY_BYTES = 30 * 1024 * 1024;
 const MAX_BASE_UPLOAD_BYTES = 100 * 1024 * 1024; // 100 MB para bases CSV consolidadas
-const BASE_DIGITAL_FILENAME_RE = /^BASE-DIGITAL_\d{8}\.csv$/;
 
 const BLOCKED_FILE_EXTENSIONS = new Set([
   '.exe',
@@ -103,6 +140,205 @@ function sendJson(res: ServerResponse, status: number, data: unknown): void {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
   res.end(JSON.stringify(data));
+}
+
+function getErrorStatus(err: unknown, fallback: number): number {
+  if (err instanceof ShareOperationError) return err.status;
+  if (err instanceof TaskError) return err.statusCode;
+  if (err && typeof err === 'object') {
+    if (typeof (err as any).status === 'number') return (err as any).status;
+    if (typeof (err as any).statusCode === 'number') return (err as any).statusCode;
+  }
+  return fallback;
+}
+
+function applyShareSecurityHeaders(res: ServerResponse): void {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
+}
+
+function sendShareJson(
+  res: ServerResponse,
+  status: number,
+  data: unknown,
+  extraHeaders?: Record<string, string>
+): void {
+  res.statusCode = status;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  applyShareSecurityHeaders(res);
+  if (extraHeaders) {
+    for (const [k, v] of Object.entries(extraHeaders)) {
+      res.setHeader(k, v);
+    }
+  }
+  res.end(JSON.stringify(data));
+}
+
+function buildSharedNoteTxtFilename(title: string): string {
+  const slug =
+    (title || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^A-Za-z0-9._-]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 80) || 'anotacao';
+  return `${slug}.txt`;
+}
+
+function validateShareGrantRequest(
+  req: IncomingMessage,
+  res: ServerResponse,
+  appDb: AppDatabase,
+  rawToken: string
+): { link: StoredShareLinkRow; grant: ShareGrantPayload } | null {
+  if (!isValidShareTokenFormat(rawToken)) {
+    sendShareJson(res, 404, {
+      erro: 'Link de compartilhamento não encontrado.',
+      code: 'not_found',
+    });
+    return null;
+  }
+
+  // Exige EXCLUSIVAMENTE o header x-share-grant (ignora ?grant= na query string)
+  const rawGrantHeader = req.headers['x-share-grant'];
+  const grantToken =
+    typeof rawGrantHeader === 'string'
+      ? rawGrantHeader.trim()
+      : Array.isArray(rawGrantHeader)
+      ? (rawGrantHeader[0] || '').trim()
+      : '';
+
+  if (!grantToken) {
+    sendShareJson(res, 401, {
+      erro: 'Autorização de acesso ausente. Desbloqueie o link novamente.',
+      code: 'grant_required',
+    });
+    return null;
+  }
+
+  const grant = verifyShareGrant(grantToken);
+  if (!grant) {
+    sendShareJson(res, 401, {
+      erro: 'Autorização de acesso inválida ou expirada. Desbloqueie o link novamente.',
+      code: 'grant_invalid',
+    });
+    return null;
+  }
+
+  const tokenHash = hashShareToken(rawToken);
+  const canonicalIp = getCanonicalClientIp(req);
+  if (grant.tokenHashPrefix !== tokenHash.slice(0, 16) || grant.clientIp !== canonicalIp) {
+    sendShareJson(res, 401, {
+      erro: 'Autorização de acesso inválida para este dispositivo ou link.',
+      code: 'grant_invalid',
+    });
+    return null;
+  }
+
+  const link = appDb.getShareLinkByTokenHash(tokenHash);
+  if (!link || link.id !== grant.linkId) {
+    sendShareJson(res, 404, {
+      erro: 'Link de compartilhamento não encontrado.',
+      code: 'not_found',
+    });
+    return null;
+  }
+
+  if (link.revokedAt) {
+    sendShareJson(res, 410, {
+      erro: 'Este link de compartilhamento foi revogado.',
+      code: 'revoked',
+    });
+    return null;
+  }
+
+  if (link.expiresAt) {
+    const expMs = Date.parse(link.expiresAt);
+    if (Number.isFinite(expMs) && expMs <= Date.now()) {
+      sendShareJson(res, 410, {
+        erro: 'Este link de compartilhamento expirou.',
+        code: 'expired',
+      });
+      return null;
+    }
+  }
+
+  if (link.mode === 'one_time' && !link.usedAt) {
+    sendShareJson(res, 401, {
+      erro: 'Autorização inválida para link ainda não desbloqueado.',
+      code: 'grant_invalid',
+    });
+    return null;
+  }
+
+  if (link.resourceType !== grant.resourceType || link.resourceId !== grant.resourceId) {
+    sendShareJson(res, 401, {
+      erro: 'Autorização de acesso inconsistente.',
+      code: 'grant_invalid',
+    });
+    return null;
+  }
+
+  return { link, grant };
+}
+
+function streamSharedFileResponse(
+  req: IncomingMessage,
+  res: ServerResponse,
+  payload: SharedFilePayload,
+  filePath: string,
+  action: 'view' | 'download'
+): void {
+  req.setTimeout?.(0);
+  const displayName = payload.name || payload.originalName || 'arquivo';
+  const safeAsciiName =
+    displayName
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^\x20-\x7E]|["\\;]/g, '_')
+      .trim() || 'arquivo';
+  const safeEncodedName = encodeURIComponent(displayName);
+  const mime = payload.mimeType || 'application/octet-stream';
+  const lowerMime = mime.toLowerCase();
+  const lowerName = displayName.toLowerCase();
+  const statSize = fs.statSync(filePath).size;
+
+  res.statusCode = 200;
+  applyShareSecurityHeaders(res);
+  res.setHeader('Content-Type', mime);
+  res.setHeader('Content-Length', String(statSize));
+  res.setHeader(
+    'Content-Disposition',
+    `${action === 'view' ? 'inline' : 'attachment'}; filename="${safeAsciiName}"; filename*=UTF-8''${safeEncodedName}`
+  );
+
+  if (
+    action === 'view' &&
+    (lowerMime.includes('svg') ||
+      lowerMime.includes('html') ||
+      lowerMime.includes('xml') ||
+      lowerName.endsWith('.svg') ||
+      lowerName.endsWith('.html') ||
+      lowerName.endsWith('.htm') ||
+      lowerName.endsWith('.xml') ||
+      lowerName.endsWith('.xhtml'))
+  ) {
+    res.setHeader('Content-Security-Policy', 'sandbox');
+  }
+
+  const stream = fs.createReadStream(filePath);
+  stream.on('error', () => {
+    if (!res.headersSent) {
+      sendShareJson(res, 500, { erro: 'Erro ao ler o arquivo compartilhado.' });
+    } else {
+      res.end();
+    }
+  });
+  stream.pipe(res);
 }
 
 function readJsonBody(req: IncomingMessage & { body?: unknown }, limite = MAX_BODY_BYTES): Promise<any> {
@@ -179,6 +415,8 @@ export function createApiHandler(
     rankingIa?: { provedores?: (ia: ConfigRanking['ia']) => Provedor[] };
     /** Testes passam um cofre com chave própria; null = gerador de senhas desligado */
     senhasCofre?: Cofre | null;
+    /** Rate limiter configurável para links de compartilhamento com senha */
+    shareRateLimit?: ShareRateLimiter | ShareRateLimitOptions;
   }
 ) {
   const shouldEnforceIp = options?.enforceIp ?? true;
@@ -187,6 +425,10 @@ export function createApiHandler(
   // Gerador de senhas (server/senhas): desligado sem SENHAS_CHAVE
   const senhas = new SenhasServico(appDb.db, options?.senhasCofre !== undefined ? options.senhasCofre : criarCofre());
   const provedoresDoRanking = options?.rankingIa?.provedores ?? ((ia: ConfigRanking['ia']) => provedoresDoAmbiente(ia));
+  const shareRateLimiter =
+    options?.shareRateLimit instanceof ShareRateLimiter
+      ? options.shareRateLimit
+      : new ShareRateLimiter(options?.shareRateLimit);
 
   return async (req: IncomingMessage, res: ServerResponse): Promise<boolean> => {
     const urlObj = new URL(req.url || '/', 'http://localhost');
@@ -253,6 +495,573 @@ export function createApiHandler(
           return true;
         }
         sendJson(res, 200, { user });
+        return true;
+      }
+
+      // 4.05 Rotas públicas de compartilhamento (/api/share/*) — protegidas pela whitelist de IP, SEM login obrigatório
+      if (pathname.startsWith('/api/share/')) {
+        const shareRest = pathname.slice('/api/share/'.length);
+        const shareParts = shareRest.split('/').filter(Boolean);
+        let rawToken = '';
+        try {
+          rawToken = decodeURIComponent(shareParts[0] || '');
+        } catch {
+          rawToken = shareParts[0] || '';
+        }
+
+        // GET /api/share/:token — Somente leitura (anti-prefetch), sem vazar conteúdo/título/autor
+        if (shareParts.length === 1 && method === 'GET') {
+          if (!isValidShareTokenFormat(rawToken)) {
+            sendShareJson(res, 404, {
+              erro: 'Link de compartilhamento não encontrado.',
+              code: 'not_found',
+            });
+            return true;
+          }
+
+          const tokenHash = hashShareToken(rawToken);
+          const link = appDb.getShareLinkByTokenHash(tokenHash);
+          if (!link) {
+            sendShareJson(res, 404, {
+              erro: 'Link de compartilhamento não encontrado.',
+              code: 'not_found',
+            });
+            return true;
+          }
+
+          const status = computeShareLinkStatus({
+            revokedAt: link.revokedAt,
+            usedAt: link.usedAt,
+            expiresAt: link.expiresAt,
+            mode: link.mode,
+          });
+          if (status === 'revoked') {
+            sendShareJson(res, 410, {
+              erro: 'Este link de compartilhamento foi revogado.',
+              code: 'revoked',
+            });
+            return true;
+          }
+          if (status === 'used') {
+            sendShareJson(res, 410, {
+              erro: 'Este link de uso único já foi utilizado.',
+              code: 'used',
+            });
+            return true;
+          }
+          if (status === 'expired') {
+            sendShareJson(res, 410, {
+              erro: 'Este link de compartilhamento expirou.',
+              code: 'expired',
+            });
+            return true;
+          }
+
+          if (link.resourceType === 'note') {
+            if (!appDb.getSharedNotePayload(link.resourceId)) {
+              sendShareJson(res, 410, {
+                erro: 'A anotação compartilhada não está mais disponível.',
+                code: 'resource_deleted',
+              });
+              return true;
+            }
+          } else if (link.resourceType === 'folder') {
+            if (!appDb.getSharedFolderMetaForShare(link.resourceId)) {
+              sendShareJson(res, 410, {
+                erro: 'A pasta compartilhada não está mais disponível.',
+                code: 'resource_deleted',
+              });
+              return true;
+            }
+          } else {
+            const fileInfo = appDb.getSharedFileForShare(link.resourceId);
+            if (!fileInfo || !appDb.resolveSharedFileDiskPath(fileInfo.storagePath)) {
+              sendShareJson(res, 410, {
+                erro: 'O arquivo compartilhado não está mais disponível.',
+                code: 'resource_deleted',
+              });
+              return true;
+            }
+          }
+
+          const meta: ShareMetaResponse = {
+            mode: link.mode,
+            resourceType: link.resourceType,
+            permissions: {
+              allowRead: link.allowRead,
+              allowCopy: link.allowCopy,
+              allowDownload: link.allowDownload,
+            },
+            expiresAt: link.expiresAt,
+            createdAt: link.createdAt,
+          };
+          sendShareJson(res, 200, meta);
+          return true;
+        }
+
+        // POST /api/share/:token/unlock
+        if (shareParts.length === 2 && shareParts[1] === 'unlock' && method === 'POST') {
+          if (!isValidShareTokenFormat(rawToken)) {
+            sendShareJson(res, 404, {
+              erro: 'Link de compartilhamento não encontrado.',
+              code: 'not_found',
+            });
+            return true;
+          }
+
+          const tokenHash = hashShareToken(rawToken);
+          const link = appDb.getShareLinkByTokenHash(tokenHash);
+          if (!link) {
+            sendShareJson(res, 404, {
+              erro: 'Link de compartilhamento não encontrado.',
+              code: 'not_found',
+            });
+            return true;
+          }
+
+          const canonicalIp = getCanonicalClientIp(req);
+          const displayIp = getDisplayClientIp(req);
+
+          if (link.mode === 'one_time') {
+            // Lookup opcional de sessão sem urlObj e sem falhar caso ausente/inválido
+            let optionalUser: PublicUser | null = null;
+            try {
+              optionalUser = getAuthenticatedUser(req, appDb);
+            } catch {
+              optionalUser = null;
+            }
+
+            try {
+              const consumed = appDb.consumeOneTimeShareLink(tokenHash, {
+                userId: optionalUser?.id ?? null,
+                clientIp: displayIp,
+              });
+              const nowMs = Date.now();
+              const expMs = computeShareGrantExpiryMs('one_time', consumed.link.expiresAt, nowMs);
+              const permissions: SharePermissions = {
+                allowRead: consumed.link.allowRead,
+                allowCopy: consumed.link.allowCopy,
+                allowDownload: consumed.link.allowDownload,
+              };
+              const grantToken = signShareGrant({
+                v: 1,
+                linkId: consumed.link.id,
+                tokenHashPrefix: tokenHash.slice(0, 16),
+                mode: 'one_time',
+                resourceType: consumed.link.resourceType,
+                resourceId: consumed.link.resourceId,
+                permissions,
+                clientIp: canonicalIp,
+                nonce: generateGrantNonce(),
+                iat: nowMs,
+                exp: expMs,
+              });
+
+              const response: ShareUnlockResponse = {
+                grantToken,
+                grantExpiresAt: new Date(expMs).toISOString(),
+                mode: 'one_time',
+                resourceType: consumed.link.resourceType,
+                permissions,
+                ...(consumed.note ? { note: consumed.note } : {}),
+                ...(consumed.file ? { file: consumed.file } : {}),
+                ...(consumed.folder ? { folder: consumed.folder } : {}),
+              };
+              sendShareJson(res, 200, response);
+            } catch (err: any) {
+              if (err instanceof ShareOperationError) {
+                sendShareJson(res, err.status, {
+                  erro: err.message,
+                  ...(err.code ? { code: err.code } : {}),
+                });
+              } else {
+                sendShareJson(res, 500, { erro: err.message || 'Erro ao desbloquear link.' });
+              }
+            }
+            return true;
+          }
+
+          // Modo 'password'
+          const status = computeShareLinkStatus({
+            revokedAt: link.revokedAt,
+            usedAt: link.usedAt,
+            expiresAt: link.expiresAt,
+            mode: link.mode,
+          });
+          if (status === 'revoked') {
+            sendShareJson(res, 410, {
+              erro: 'Este link de compartilhamento foi revogado.',
+              code: 'revoked',
+            });
+            return true;
+          }
+          if (status === 'expired') {
+            sendShareJson(res, 410, {
+              erro: 'Este link de compartilhamento expirou.',
+              code: 'expired',
+            });
+            return true;
+          }
+
+          // Rate limit verificado ANTES do scryptSync
+          const rateKey = makeShareRateLimitKey(canonicalIp, tokenHash);
+          const rateCheck = shareRateLimiter.check(rateKey);
+          if (!rateCheck.allowed) {
+            sendShareJson(
+              res,
+              429,
+              {
+                erro: `Muitas tentativas incorretas. Tente novamente em ${rateCheck.retryAfterSeconds} segundos.`,
+                code: 'rate_limited',
+                retryAfterSeconds: rateCheck.retryAfterSeconds,
+              },
+              { 'Retry-After': String(rateCheck.retryAfterSeconds) }
+            );
+            return true;
+          }
+
+          let body: any = {};
+          if ((req as any).body !== undefined || typeof req.on === 'function') {
+            try {
+              body = await readJsonBody(req, 16 * 1024);
+            } catch {
+              sendShareJson(res, 400, {
+                erro: 'Corpo da requisição inválido.',
+                code: 'password_required',
+              });
+              return true;
+            }
+          }
+
+          // Revalidação pós-await (sem TOCTOU): checa rate limit e estado atual do link no SQLite
+          const postReadRateCheck = shareRateLimiter.check(rateKey);
+          if (!postReadRateCheck.allowed) {
+            sendShareJson(
+              res,
+              429,
+              {
+                erro: `Muitas tentativas incorretas. Tente novamente em ${postReadRateCheck.retryAfterSeconds} segundos.`,
+                code: 'rate_limited',
+                retryAfterSeconds: postReadRateCheck.retryAfterSeconds,
+              },
+              { 'Retry-After': String(postReadRateCheck.retryAfterSeconds) }
+            );
+            return true;
+          }
+
+          const freshLink = appDb.getShareLinkByTokenHash(tokenHash);
+          if (!freshLink) {
+            sendShareJson(res, 404, {
+              erro: 'Link de compartilhamento não encontrado.',
+              code: 'not_found',
+            });
+            return true;
+          }
+          const freshStatus = computeShareLinkStatus({
+            revokedAt: freshLink.revokedAt,
+            usedAt: freshLink.usedAt,
+            expiresAt: freshLink.expiresAt,
+            mode: freshLink.mode,
+          });
+          if (freshStatus === 'revoked') {
+            sendShareJson(res, 410, {
+              erro: 'Este link de compartilhamento foi revogado.',
+              code: 'revoked',
+            });
+            return true;
+          }
+          if (freshStatus === 'expired') {
+            sendShareJson(res, 410, {
+              erro: 'Este link de compartilhamento expirou.',
+              code: 'expired',
+            });
+            return true;
+          }
+
+          const password = typeof body?.password === 'string' ? body.password : '';
+          if (!password || password.trim().length === 0) {
+            sendShareJson(res, 400, {
+              erro: 'Informe a senha para desbloquear este link.',
+              code: 'password_required',
+            });
+            return true;
+          }
+
+          if (
+            password.length > SHARE_PASSWORD_MAX_LENGTH ||
+            !freshLink.passwordHash ||
+            !verifyPassword(password, freshLink.passwordHash)
+          ) {
+            shareRateLimiter.recordFailure(rateKey);
+            sendShareJson(res, 401, {
+              erro: 'Senha incorreta. Tente novamente.',
+              code: 'invalid_password',
+            });
+            return true;
+          }
+
+          // Senha válida: limpa contador de falhas desta chave
+          shareRateLimiter.reset(rateKey);
+
+          let notePayload = undefined;
+          let filePayload = undefined;
+          let folderPayload: SharedFolderPayload | undefined = undefined;
+          if (freshLink.resourceType === 'note') {
+            const loaded = appDb.getSharedNotePayload(freshLink.resourceId);
+            if (!loaded) {
+              sendShareJson(res, 410, {
+                erro: 'A anotação compartilhada não está mais disponível.',
+                code: 'resource_deleted',
+              });
+              return true;
+            }
+            notePayload = loaded;
+          } else if (freshLink.resourceType === 'folder') {
+            try {
+              folderPayload = appDb.getSharedFolderListingForShare(freshLink.resourceId);
+            } catch (err: any) {
+              if (err instanceof ShareOperationError) {
+                sendShareJson(res, err.status, {
+                  erro: err.message,
+                  ...(err.code ? { code: err.code } : {}),
+                });
+                return true;
+              }
+              throw err;
+            }
+          } else {
+            const loaded = appDb.getSharedFileForShare(freshLink.resourceId);
+            if (!loaded || !appDb.resolveSharedFileDiskPath(loaded.storagePath)) {
+              sendShareJson(res, 410, {
+                erro: 'O arquivo compartilhado não está mais disponível.',
+                code: 'resource_deleted',
+              });
+              return true;
+            }
+            filePayload = loaded.payload;
+          }
+
+          const nowMs = Date.now();
+          const recorded = appDb.recordPasswordShareAccess(freshLink.id, { clientIp: displayIp }, nowMs);
+          if (!recorded) {
+            sendShareJson(res, 410, {
+              erro: 'Este link de compartilhamento não está mais ativo.',
+              code: 'revoked',
+            });
+            return true;
+          }
+
+          const expMs = computeShareGrantExpiryMs('password', freshLink.expiresAt, nowMs);
+          const permissions: SharePermissions = {
+            allowRead: freshLink.allowRead,
+            allowCopy: freshLink.allowCopy,
+            allowDownload: freshLink.allowDownload,
+          };
+          const grantToken = signShareGrant({
+            v: 1,
+            linkId: freshLink.id,
+            tokenHashPrefix: tokenHash.slice(0, 16),
+            mode: 'password',
+            resourceType: freshLink.resourceType,
+            resourceId: freshLink.resourceId,
+            permissions,
+            clientIp: canonicalIp,
+            nonce: generateGrantNonce(),
+            iat: nowMs,
+            exp: expMs,
+          });
+
+          const response: ShareUnlockResponse = {
+            grantToken,
+            grantExpiresAt: new Date(expMs).toISOString(),
+            mode: 'password',
+            resourceType: freshLink.resourceType,
+            permissions,
+            ...(notePayload ? { note: notePayload } : {}),
+            ...(filePayload ? { file: filePayload } : {}),
+            ...(folderPayload ? { folder: folderPayload } : {}),
+          };
+          sendShareJson(res, 200, response);
+          return true;
+        }
+
+        // GET /api/share/:token/folder?folderId=...
+        if (shareParts.length === 2 && shareParts[1] === 'folder' && method === 'GET') {
+          const validated = validateShareGrantRequest(req, res, appDb, rawToken);
+          if (!validated) return true;
+          const { link } = validated;
+
+          if (link.resourceType !== 'folder') {
+            sendShareJson(res, 400, {
+              erro: 'Este link não corresponde a uma pasta compartilhada.',
+            });
+            return true;
+          }
+
+          if (!link.allowRead && !link.allowDownload) {
+            sendShareJson(res, 403, {
+              erro: 'Este link não permite acesso aos itens desta pasta.',
+              code: 'permission_denied',
+            });
+            return true;
+          }
+
+          const targetFolderId = (urlObj.searchParams.get('folderId') || '').trim() || null;
+          try {
+            const folder = appDb.getSharedFolderListingForShare(link.resourceId, targetFolderId);
+            sendShareJson(res, 200, { folder });
+          } catch (err: any) {
+            if (err instanceof ShareOperationError) {
+              sendShareJson(res, err.status, {
+                erro: err.message,
+                ...(err.code ? { code: err.code } : {}),
+              });
+            } else {
+              sendShareJson(res, 500, {
+                erro: err.message || 'Erro ao carregar pasta compartilhada.',
+              });
+            }
+          }
+          return true;
+        }
+
+        // GET /api/share/:token/view e GET /api/share/:token/download
+        if (
+          shareParts.length === 2 &&
+          (shareParts[1] === 'view' || shareParts[1] === 'download') &&
+          method === 'GET'
+        ) {
+          const action = shareParts[1] as 'view' | 'download';
+
+          const validated = validateShareGrantRequest(req, res, appDb, rawToken);
+          if (!validated) return true;
+          const { link } = validated;
+
+          if (action === 'view' && !link.allowRead) {
+            sendShareJson(res, 403, {
+              erro: 'Este link não permite visualização do conteúdo.',
+              code: 'permission_denied',
+            });
+            return true;
+          }
+
+          if (action === 'download' && !link.allowDownload) {
+            sendShareJson(res, 403, {
+              erro: 'Este link não permite download deste conteúdo.',
+              code: 'permission_denied',
+            });
+            return true;
+          }
+
+          if (link.resourceType === 'note') {
+            const note = appDb.getSharedNotePayload(link.resourceId);
+            if (!note) {
+              sendShareJson(res, 410, {
+                erro: 'A anotação compartilhada não está mais disponível.',
+                code: 'resource_deleted',
+              });
+              return true;
+            }
+
+            if (action === 'view') {
+              sendShareJson(res, 200, { note });
+              return true;
+            }
+
+            // Download .txt UTF-8 (sem comentários)
+            const txtLines = [
+              `Título: ${note.title}`,
+              `Categoria: ${note.category}`,
+              `Autor: ${note.authorName}`,
+              `Criado em: ${note.createdAt}`,
+              `Atualizado em: ${note.updatedAt}`,
+              '',
+              '----------------------------------------',
+              '',
+              note.content,
+              '',
+            ];
+            const txtBuffer = Buffer.from(txtLines.join('\n'), 'utf-8');
+            const filename = buildSharedNoteTxtFilename(note.title);
+
+            res.statusCode = 200;
+            applyShareSecurityHeaders(res);
+            res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+            res.setHeader('Content-Length', String(txtBuffer.length));
+            res.setHeader(
+              'Content-Disposition',
+              `attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(filename)}`
+            );
+            res.end(txtBuffer);
+            return true;
+          }
+
+          if (link.resourceType === 'folder') {
+            const fileId = (urlObj.searchParams.get('fileId') || '').trim();
+            if (!fileId) {
+              sendShareJson(res, 400, {
+                erro: 'Informe o identificador do arquivo (fileId) para acessar itens desta pasta.',
+              });
+              return true;
+            }
+
+            if (!appDb.getSharedFolderMetaForShare(link.resourceId)) {
+              sendShareJson(res, 410, {
+                erro: 'A pasta compartilhada não está mais disponível.',
+                code: 'resource_deleted',
+              });
+              return true;
+            }
+
+            const fileInfo = appDb.getSharedFileInFolderSubtreeForShare(link.resourceId, fileId);
+            if (!fileInfo) {
+              sendShareJson(res, 404, {
+                erro: 'Arquivo não encontrado neste compartilhamento.',
+                code: 'not_found',
+              });
+              return true;
+            }
+
+            const filePath = appDb.resolveSharedFileDiskPath(fileInfo.storagePath);
+            if (!filePath) {
+              sendShareJson(res, 410, {
+                erro: 'Arquivo físico não encontrado no servidor.',
+                code: 'resource_deleted',
+              });
+              return true;
+            }
+
+            streamSharedFileResponse(req, res, fileInfo.payload, filePath, action);
+            return true;
+          }
+
+          // Recurso tipo 'file'
+          const fileInfo = appDb.getSharedFileForShare(link.resourceId);
+          if (!fileInfo) {
+            sendShareJson(res, 410, {
+              erro: 'O arquivo compartilhado não está mais disponível.',
+              code: 'resource_deleted',
+            });
+            return true;
+          }
+
+          const filePath = appDb.resolveSharedFileDiskPath(fileInfo.storagePath);
+          if (!filePath) {
+            sendShareJson(res, 410, {
+              erro: 'Arquivo físico não encontrado no servidor.',
+              code: 'resource_deleted',
+            });
+            return true;
+          }
+
+          streamSharedFileResponse(req, res, fileInfo.payload, filePath, action);
+          return true;
+        }
+
+        sendShareJson(res, 404, {
+          erro: 'Rota de compartilhamento não encontrada.',
+          code: 'not_found',
+        });
         return true;
       }
 
@@ -896,8 +1705,7 @@ export function createApiHandler(
             });
             sendJson(res, 201, { folder });
           } catch (err: any) {
-            const status = err instanceof TaskError ? err.statusCode : 400;
-            sendJson(res, status, { erro: err.message || 'Erro ao criar pasta.' });
+            sendJson(res, getErrorStatus(err, 400), { erro: err.message || 'Erro ao criar pasta.' });
           }
           return true;
         }
@@ -932,8 +1740,9 @@ export function createApiHandler(
               const updated = appDb.updateSharedFolderNote(currentUser, folderId, body?.note ?? null);
               sendJson(res, 200, { folder: updated });
             } catch (err: any) {
-              const status = err instanceof TaskError ? err.statusCode : 400;
-              sendJson(res, status, { erro: err.message || 'Erro ao atualizar nota da pasta.' });
+              sendJson(res, getErrorStatus(err, 400), {
+                erro: err.message || 'Erro ao atualizar nota da pasta.',
+              });
             }
             return true;
           }
@@ -947,8 +1756,7 @@ export function createApiHandler(
               const updated = appDb.renameSharedFolder(currentUser, folderId, String(body.name || ''));
               sendJson(res, 200, { folder: updated });
             } catch (err: any) {
-              const status = err instanceof TaskError ? err.statusCode : 403;
-              sendJson(res, status, { erro: err.message || 'Erro ao renomear pasta.' });
+              sendJson(res, getErrorStatus(err, 403), { erro: err.message || 'Erro ao renomear pasta.' });
             }
             return true;
           }
@@ -959,8 +1767,7 @@ export function createApiHandler(
               appDb.deleteSharedFolder(currentUser, folderId);
               sendJson(res, 200, { ok: true });
             } catch (err: any) {
-              const status = err instanceof TaskError ? err.statusCode : 403;
-              sendJson(res, status, { erro: err.message || 'Erro ao excluir pasta.' });
+              sendJson(res, getErrorStatus(err, 403), { erro: err.message || 'Erro ao excluir pasta.' });
             }
             return true;
           }
@@ -1029,8 +1836,9 @@ export function createApiHandler(
             try {
               if (fs.existsSync(targetFilePath)) fs.unlinkSync(targetFilePath);
             } catch {}
-            const status = err instanceof TaskError ? err.statusCode : 400;
-            sendJson(res, status, { erro: err.message || 'Erro durante o envio do arquivo.' });
+            sendJson(res, getErrorStatus(err, 400), {
+              erro: err.message || 'Erro durante o envio do arquivo.',
+            });
           }
           return true;
         }
@@ -1108,8 +1916,9 @@ export function createApiHandler(
             const updated = appDb.updateSharedFileNote(currentUser, fileId, body?.note ?? null);
             sendJson(res, 200, { file: updated });
           } catch (err: any) {
-            const status = err instanceof TaskError ? err.statusCode : 400;
-            sendJson(res, status, { erro: err.message || 'Erro ao atualizar nota do arquivo.' });
+            sendJson(res, getErrorStatus(err, 400), {
+              erro: err.message || 'Erro ao atualizar nota do arquivo.',
+            });
           }
           return true;
         }
@@ -1190,8 +1999,7 @@ export function createApiHandler(
           });
           sendJson(res, 201, { task });
         } catch (err: any) {
-          const status = err instanceof TaskError ? err.statusCode : 400;
-          sendJson(res, status, { erro: err.message || 'Erro ao criar tarefa.' });
+          sendJson(res, getErrorStatus(err, 400), { erro: err.message || 'Erro ao criar tarefa.' });
         }
         return true;
       }
@@ -1225,8 +2033,9 @@ export function createApiHandler(
               const task = appDb.updateAssignedTask(taskId, currentUser, updates);
               sendJson(res, 200, { task });
             } catch (err: any) {
-              const status = err instanceof TaskError ? err.statusCode : 400;
-              sendJson(res, status, { erro: err.message || 'Erro ao atualizar tarefa.' });
+              sendJson(res, getErrorStatus(err, 400), {
+                erro: err.message || 'Erro ao atualizar tarefa.',
+              });
             }
             return true;
           }
@@ -1236,153 +2045,147 @@ export function createApiHandler(
               appDb.deleteAssignedTask(taskId, currentUser);
               sendJson(res, 200, { ok: true });
             } catch (err: any) {
-              const status = err instanceof TaskError ? err.statusCode : 400;
-              sendJson(res, status, { erro: err.message || 'Erro ao excluir tarefa.' });
+              sendJson(res, getErrorStatus(err, 400), {
+                erro: err.message || 'Erro ao excluir tarefa.',
+              });
             }
             return true;
           }
         }
       }
 
-      // 16. Consolidador de Bases Digitais (/api/bases) — estrito para Admin
+      // 16. Bases Consolidadas (/api/bases) — Somente Admin
       if (pathname === '/api/bases' || pathname.startsWith('/api/bases/')) {
         if (currentUser.role !== 'admin') {
-          sendJson(res, 403, { erro: 'Apenas o Admin tem acesso ao Consolidador de Bases.' });
+          sendJson(res, 403, { erro: 'Acesso restrito ao Administrador.' });
           return true;
         }
 
-        const resolveBaseMeta = (rawName: unknown, rawDateStamp: unknown) => {
-          const nameInput = typeof rawName === 'string' ? rawName.trim() : '';
-          const stampInput = typeof rawDateStamp === 'string' ? rawDateStamp.replace(/\D/g, '') : '';
-          let dateStamp = /^\d{8}$/.test(stampInput) ? stampInput : '';
-          let name = nameInput;
-
-          if (!dateStamp && BASE_DIGITAL_FILENAME_RE.test(name)) {
-            dateStamp = name.slice('BASE-DIGITAL_'.length, 'BASE-DIGITAL_'.length + 8);
-          }
-          if (!name && dateStamp) {
-            name = `BASE-DIGITAL_${dateStamp}.csv`;
-          }
-          if (!BASE_DIGITAL_FILENAME_RE.test(name) || !/^\d{8}$/.test(dateStamp)) {
-            return null;
-          }
-          return { name, dateStamp };
-        };
-
         if (pathname === '/api/bases' && method === 'GET') {
-          const bases = appDb.listGeneratedBases().map(({ storagePath: _omit, ...item }) => item);
-          sendJson(res, 200, { bases });
+          sendJson(res, 200, {
+            bases: appDb.listGeneratedBases(),
+            recentBaseNames: appDb.getUserRecentBaseNames(currentUser.id),
+          });
+          return true;
+        }
+
+        if (pathname === '/api/bases/recent-names' && method === 'PUT') {
+          const body = await readJsonBody(req);
+          const recentBaseNames = appDb.recordUserRecentBaseName(
+            currentUser.id,
+            String(body?.baseName || '')
+          );
+          sendJson(res, 200, { recentBaseNames });
           return true;
         }
 
         if (pathname === '/api/bases' && method === 'POST') {
           req.setTimeout(0);
-          const rawMetaHeader = req.headers['x-base-meta'];
           const contentType = String(req.headers['content-type'] || '').toLowerCase();
-          const isStreamMode =
-            typeof rawMetaHeader === 'string' ||
-            (!contentType.includes('application/json') && (req as any).body === undefined);
+          const isJsonRequest =
+            contentType.includes('application/json') ||
+            (req as IncomingMessage & { body?: unknown }).body !== undefined;
 
-          const baseId = crypto.randomUUID();
-          const storageFilename = `base_${baseId}.csv`;
+          const fileUuid = crypto.randomUUID();
+          const storageFilename = `base_${fileUuid}.csv`;
           const targetFilePath = path.join(appDb.uploadsDir, storageFilename);
 
-          try {
-            if (isStreamMode) {
-              let meta: any = {};
-              if (typeof rawMetaHeader === 'string' && rawMetaHeader.trim()) {
-                try {
-                  meta = JSON.parse(decodeURIComponent(rawMetaHeader));
-                } catch {
-                  sendJson(res, 400, { erro: 'Cabeçalho x-base-meta inválido.' });
-                  return true;
-                }
-              }
-
-              const resolved = resolveBaseMeta(meta.name, meta.dateStamp);
-              if (!resolved) {
-                sendJson(res, 400, {
-                  erro: 'Nome ou data da base inválidos (esperado BASE-DIGITAL_yyyymmdd.csv).',
-                });
-                return true;
-              }
-
-              const { size } = await streamUploadToFile(req, targetFilePath, MAX_BASE_UPLOAD_BYTES);
-              if (size === 0) {
-                try {
-                  if (fs.existsSync(targetFilePath)) fs.unlinkSync(targetFilePath);
-                } catch {}
+          if (isJsonRequest) {
+            try {
+              const body = await readJsonBody(req, MAX_BASE_UPLOAD_BYTES);
+              const csvContent = typeof body?.csvContent === 'string' ? body.csvContent : '';
+              const buffer = Buffer.from(csvContent, 'utf-8');
+              if (buffer.length === 0) {
                 sendJson(res, 400, { erro: 'O arquivo CSV enviado está vazio.' });
                 return true;
               }
 
-              const rowCount =
-                Number.isFinite(Number(meta.rowCount)) && Number(meta.rowCount) >= 0
-                  ? Math.floor(Number(meta.rowCount))
-                  : 0;
-              const sourceFiles = Array.isArray(meta.sourceFiles)
-                ? meta.sourceFiles.map((s: unknown) => String(s)).filter(Boolean)
-                : [];
-
+              fs.writeFileSync(targetFilePath, buffer);
               const created = appDb.createGeneratedBase(currentUser, {
-                id: baseId,
-                name: resolved.name,
-                dateStamp: resolved.dateStamp,
+                id: fileUuid,
                 storagePath: storageFilename,
-                sizeBytes: size,
-                rowCount,
-                sourceFiles,
+                sizeBytes: buffer.length,
+                baseName: String(body?.baseName || ''),
+                ...(typeof body?.includeDate === 'boolean'
+                  ? { includeDate: body.includeDate }
+                  : {}),
+                ...(typeof body?.includeTime === 'boolean'
+                  ? { includeTime: body.includeTime }
+                  : {}),
+                ...(body?.includeTimestamp !== undefined
+                  ? { includeTimestamp: Boolean(body.includeTimestamp) }
+                  : {}),
+                timestampSuffix: body?.timestampSuffix ?? null,
+                rowCount: Number(body?.rowCount || 0),
+                sourceFileNames: Array.isArray(body?.sourceFileNames)
+                  ? body.sourceFileNames.map((item: unknown) => String(item))
+                  : [],
               });
-              const { storagePath: _omit, ...publicBase } = created;
-              sendJson(res, 201, { base: publicBase });
+              sendJson(res, 201, created);
+            } catch (err: any) {
+              try {
+                if (fs.existsSync(targetFilePath)) fs.unlinkSync(targetFilePath);
+              } catch {}
+              sendJson(res, 400, { erro: err.message || 'Erro ao salvar a base CSV.' });
+            }
+            return true;
+          }
+
+          const rawMetaHeader = req.headers['x-base-meta'];
+          const rawMeta = Array.isArray(rawMetaHeader) ? rawMetaHeader[0] : rawMetaHeader;
+          let meta: Partial<CreateGeneratedBaseMetadata> = {};
+          if (typeof rawMeta === 'string' && rawMeta.trim()) {
+            try {
+              let decoded = rawMeta.trim();
+              try {
+                decoded = decodeURIComponent(decoded);
+              } catch {
+                // mantém string original caso não esteja URI-encoded
+              }
+              const parsed = JSON.parse(decoded);
+              if (parsed && typeof parsed === 'object') {
+                meta = parsed;
+              }
+            } catch {
+              sendJson(res, 400, { erro: 'Cabeçalho x-base-meta inválido.' });
               return true;
             }
+          }
 
-            const body = await readJsonBody(req, MAX_BASE_UPLOAD_BYTES);
-            const resolved = resolveBaseMeta(body?.name, body?.dateStamp);
-            if (!resolved) {
-              sendJson(res, 400, {
-                erro: 'Nome ou data da base inválidos (esperado BASE-DIGITAL_yyyymmdd.csv).',
-              });
+          try {
+            const { size } = await streamUploadToFile(req, targetFilePath, MAX_BASE_UPLOAD_BYTES);
+            if (size === 0) {
+              try {
+                if (fs.existsSync(targetFilePath)) fs.unlinkSync(targetFilePath);
+              } catch {}
+              sendJson(res, 400, { erro: 'O arquivo CSV enviado está vazio.' });
               return true;
             }
-
-            const content = typeof body?.content === 'string' ? body.content : '';
-            if (!content) {
-              sendJson(res, 400, { erro: 'O conteúdo do arquivo CSV é obrigatório.' });
-              return true;
-            }
-
-            const buffer = Buffer.from(content, 'utf8');
-            fs.writeFileSync(targetFilePath, buffer);
-
-            const rowCount =
-              Number.isFinite(Number(body?.rowCount)) && Number(body.rowCount) >= 0
-                ? Math.floor(Number(body.rowCount))
-                : 0;
-            const sourceFiles = Array.isArray(body?.sourceFiles)
-              ? body.sourceFiles.map((s: unknown) => String(s)).filter(Boolean)
-              : [];
 
             const created = appDb.createGeneratedBase(currentUser, {
-              id: baseId,
-              name: resolved.name,
-              dateStamp: resolved.dateStamp,
+              id: fileUuid,
               storagePath: storageFilename,
-              sizeBytes: buffer.length,
-              rowCount,
-              sourceFiles,
+              sizeBytes: size,
+              baseName: String(meta.baseName || ''),
+              ...(typeof meta.includeDate === 'boolean' ? { includeDate: meta.includeDate } : {}),
+              ...(typeof meta.includeTime === 'boolean' ? { includeTime: meta.includeTime } : {}),
+              ...(meta.includeTimestamp !== undefined
+                ? { includeTimestamp: Boolean(meta.includeTimestamp) }
+                : {}),
+              timestampSuffix: meta.timestampSuffix ?? null,
+              rowCount: Number(meta.rowCount || 0),
+              sourceFileNames: Array.isArray(meta.sourceFileNames)
+                ? meta.sourceFileNames.map((item) => String(item))
+                : [],
             });
-            const { storagePath: _omit, ...publicBase } = created;
-            sendJson(res, 201, { base: publicBase });
-            return true;
+            sendJson(res, 201, created);
           } catch (err: any) {
             try {
               if (fs.existsSync(targetFilePath)) fs.unlinkSync(targetFilePath);
             } catch {}
-            sendJson(res, 400, { erro: err.message || 'Erro ao salvar base gerada.' });
-            return true;
+            sendJson(res, 400, { erro: err.message || 'Erro durante o envio da base CSV.' });
           }
+          return true;
         }
 
         if (pathname.startsWith('/api/bases/')) {
@@ -1390,48 +2193,168 @@ export function createApiHandler(
 
           if (rest.endsWith('/download') && method === 'GET') {
             req.setTimeout(0);
-            const baseId = decodeURIComponent(rest.slice(0, -'/download'.length));
+            const baseId = decodeURIComponent(rest.slice(0, -'/download'.length)).trim();
+            if (!baseId) {
+              sendJson(res, 404, { erro: 'Base não encontrada.' });
+              return true;
+            }
+
             const base = appDb.getGeneratedBaseById(baseId);
             if (!base) {
               sendJson(res, 404, { erro: 'Base não encontrada.' });
               return true;
             }
 
-            const safeStorageName = path.basename(base.storagePath);
-            const filePath = path.join(appDb.uploadsDir, safeStorageName);
+            const filePath = path.join(appDb.uploadsDir, path.basename(base.storagePath));
             if (!fs.existsSync(filePath)) {
               sendJson(res, 404, { erro: 'Arquivo físico da base não encontrado no servidor.' });
               return true;
             }
 
             const stat = fs.statSync(filePath);
-            const downloadName = BASE_DIGITAL_FILENAME_RE.test(base.name)
-              ? base.name
-              : `BASE-DIGITAL_${base.dateStamp}.csv`;
+            const asciiSafe =
+              (base.name || 'base.csv')
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .replace(/[^\x20-\x7E]|["\\;]/g, '_')
+                .trim() || 'base.csv';
+            const encodedName = encodeURIComponent(base.name || 'base.csv');
 
             res.statusCode = 200;
             res.setHeader('Content-Type', 'text/csv; charset=utf-8');
             res.setHeader('Content-Length', String(stat.size));
-            res.setHeader('Content-Disposition', `attachment; filename="${downloadName}"`);
+            res.setHeader(
+              'Content-Disposition',
+              `attachment; filename="${asciiSafe}"; filename*=UTF-8''${encodedName}`
+            );
             res.setHeader('Cache-Control', 'no-store');
-            fs.createReadStream(filePath).pipe(res);
+
+            const stream = fs.createReadStream(filePath);
+            stream.on('error', () => {
+              if (!res.headersSent) {
+                sendJson(res, 500, { erro: 'Erro ao ler o arquivo da base.' });
+              } else {
+                res.end();
+              }
+            });
+            stream.pipe(res);
             return true;
           }
 
-          if (!rest.includes('/') && method === 'DELETE') {
-            const baseId = decodeURIComponent(rest);
-            const deleted = appDb.deleteGeneratedBase(baseId);
-            if (!deleted) {
-              sendJson(res, 404, { erro: 'Base não encontrada.' });
+          if (!rest.includes('/')) {
+            const baseId = decodeURIComponent(rest).trim();
+            if (baseId && method === 'PUT') {
+              const body = await readJsonBody(req);
+              const input: RenameGeneratedBaseInput = {
+                baseName: String(body?.baseName ?? ''),
+                ...(typeof body?.includeDate === 'boolean'
+                  ? { includeDate: body.includeDate }
+                  : {}),
+                ...(typeof body?.includeTime === 'boolean'
+                  ? { includeTime: body.includeTime }
+                  : {}),
+                ...(body?.includeTimestamp !== undefined
+                  ? { includeTimestamp: Boolean(body.includeTimestamp) }
+                  : {}),
+                timestampSuffix: body?.timestampSuffix ?? null,
+              };
+              const updated = appDb.renameGeneratedBase(currentUser, baseId, input);
+              if (!updated) {
+                sendJson(res, 404, { erro: 'Base não encontrada.' });
+                return true;
+              }
+              sendJson(res, 200, updated);
               return true;
             }
-            sendJson(res, 200, { ok: true });
-            return true;
+
+            if (baseId && method === 'DELETE') {
+              const deleted = appDb.deleteGeneratedBase(baseId);
+              if (!deleted) {
+                sendJson(res, 404, { erro: 'Base não encontrada.' });
+                return true;
+              }
+              sendJson(res, 200, { ok: true });
+              return true;
+            }
           }
         }
       }
 
-      // 17. Crachás (/api/crachas/save e alias /api/badges/save)
+      // 17. Gestão de Links de Compartilhamento (/api/share-links) — RBAC A3
+      if (pathname === '/api/share-links' && method === 'POST') {
+        const body = await readJsonBody(req);
+        const validation = validateCreateShareLinkInput(body);
+        if (!validation.valid) {
+          sendJson(res, 400, { erro: validation.error });
+          return true;
+        }
+        try {
+          const created = appDb.createShareLink(currentUser, validation.sanitized);
+          sendJson(res, 201, created);
+        } catch (err: any) {
+          if (err instanceof ShareOperationError) {
+            sendJson(res, err.status, {
+              erro: err.message,
+              ...(err.code ? { code: err.code } : {}),
+            });
+          } else {
+            sendJson(res, 400, { erro: err.message || 'Erro ao criar link de compartilhamento.' });
+          }
+        }
+        return true;
+      }
+
+      if (pathname === '/api/share-links' && method === 'GET') {
+        const resourceType = urlObj.searchParams.get('resourceType');
+        const resourceId = (urlObj.searchParams.get('resourceId') || '').trim();
+        if (
+          (resourceType !== 'note' && resourceType !== 'file' && resourceType !== 'folder') ||
+          !resourceId
+        ) {
+          sendJson(res, 400, {
+            erro: 'Informe resourceType ("note", "file" ou "folder") e resourceId válidos.',
+          });
+          return true;
+        }
+        try {
+          const links = appDb.listShareLinksForResource(currentUser, resourceType, resourceId);
+          sendJson(res, 200, { links });
+        } catch (err: any) {
+          if (err instanceof ShareOperationError) {
+            sendJson(res, err.status, {
+              erro: err.message,
+              ...(err.code ? { code: err.code } : {}),
+            });
+          } else {
+            sendJson(res, 400, { erro: err.message || 'Erro ao listar links de compartilhamento.' });
+          }
+        }
+        return true;
+      }
+
+      if (pathname.startsWith('/api/share-links/') && method === 'DELETE') {
+        const linkId = decodeURIComponent(pathname.slice('/api/share-links/'.length)).trim();
+        if (!linkId) {
+          sendJson(res, 400, { erro: 'Identificador do link inválido.' });
+          return true;
+        }
+        try {
+          const link = appDb.revokeShareLink(currentUser, linkId);
+          sendJson(res, 200, { ok: true, link });
+        } catch (err: any) {
+          if (err instanceof ShareOperationError) {
+            sendJson(res, err.status, {
+              erro: err.message,
+              ...(err.code ? { code: err.code } : {}),
+            });
+          } else {
+            sendJson(res, 400, { erro: err.message || 'Erro ao revogar link de compartilhamento.' });
+          }
+        }
+        return true;
+      }
+
+      // 18. Crachás (/api/crachas/save e alias /api/badges/save)
       if ((pathname === '/api/crachas/save' || pathname === '/api/badges/save') && method === 'POST') {
         if (currentUser.role !== 'admin') {
           sendJson(res, 403, { erro: 'Apenas o Admin pode gerar e salvar crachás.' });
@@ -1476,8 +2399,7 @@ export function createApiHandler(
           });
           sendJson(res, 201, result);
         } catch (err: any) {
-          const status = err instanceof TaskError ? err.statusCode : 400;
-          sendJson(res, status, { erro: err.message || 'Erro ao salvar crachá.' });
+          sendJson(res, getErrorStatus(err, 400), { erro: err.message || 'Erro ao salvar crachá.' });
         }
         return true;
       }
@@ -1485,7 +2407,11 @@ export function createApiHandler(
       sendJson(res, 404, { erro: `Rota de API não encontrada: ${method} ${pathname}` });
       return true;
     } catch (err: any) {
-      sendJson(res, 500, { erro: err.message || 'Erro interno no servidor.' });
+      if (pathname.startsWith('/api/share/')) {
+        sendShareJson(res, 500, { erro: err.message || 'Erro interno no servidor.' });
+      } else {
+        sendJson(res, 500, { erro: err.message || 'Erro interno no servidor.' });
+      }
       return true;
     }
   };

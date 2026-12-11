@@ -3,7 +3,8 @@ import { useTasks } from './hooks/useTasks';
 import { useTaskForm } from './hooks/useTaskForm';
 import { useNotification } from './hooks/useNotification';
 import { AvisoFlutuante, avisoFlutuanteNaTela } from './components/common/AvisoFlutuante';
-import { useTheme } from './hooks/useTheme';
+import { useTheme, ThemeMode } from './hooks/useTheme';
+import { extractShareTokenFromPathname } from './types/shareLinks';
 import {
   useSavedReports,
   getFormattedTime,
@@ -37,6 +38,9 @@ const RelatorioUraHub = lazy(() =>
 const RankingHub = lazy(() =>
   import('./components/ranking/RankingHub').then((m) => ({ default: m.RankingHub }))
 );
+const BasesHub = lazy(() =>
+  import('./components/bases/BasesHub').then((m) => ({ default: m.BasesHub }))
+);
 const ConfiguracoesHub = lazy(() =>
   import('./components/configuracoes/ConfiguracoesHub').then((m) => ({ default: m.ConfiguracoesHub }))
 );
@@ -55,11 +59,11 @@ const FilesHub = lazy(() =>
 const AssignedTasksHub = lazy(() =>
   import('./components/tasks/AssignedTasksHub').then((m) => ({ default: m.AssignedTasksHub }))
 );
-const BasesHub = lazy(() =>
-  import('./components/bases/BasesHub').then((m) => ({ default: m.BasesHub }))
-);
 const BadgesHub = lazy(() =>
   import('./components/badges/BadgesHub').then((m) => ({ default: m.BadgesHub }))
+);
+const SharedResourcePage = lazy(() =>
+  import('./components/share/SharedResourcePage').then((m) => ({ default: m.SharedResourcePage }))
 );
 
 interface ServerUserDrafts {
@@ -70,8 +74,17 @@ interface ServerUserDrafts {
   theme?: 'light' | 'dark';
 }
 
-export const App: React.FC = () => {
-  const { theme, setTheme, toggleTheme } = useTheme();
+interface AuthenticatedDashboardProps {
+  theme: ThemeMode;
+  setTheme: (theme: ThemeMode) => void;
+  toggleTheme: () => void;
+}
+
+const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
+  theme,
+  setTheme,
+  toggleTheme,
+}) => {
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [authChecking, setAuthChecking] = useState<boolean>(true);
   const [draftsHydratedForUser, setDraftsHydratedForUser] = useState<string | null>(null);
@@ -482,13 +495,15 @@ export const App: React.FC = () => {
     return () => clearInterval(interval);
   }, [refreshPendingAssignedTasks]);
 
-  const navItems = getNavigationItems(
-    tasks.length,
-    savedReports.length,
-    currentUser?.role || 'admin',
-    unreadNotesCount,
-    pendingAssignedTasksCount
-  );
+  const navItems = currentUser
+    ? getNavigationItems(
+        tasks.length,
+        savedReports.length,
+        currentUser.role,
+        unreadNotesCount,
+        pendingAssignedTasksCount
+      )
+    : [];
   const activeItem = navItems.find((item) => item.id === activeToolId) || navItems[0];
 
   const handleSaveReportQuick = (params: SaveReportParams) => {
@@ -670,7 +685,11 @@ export const App: React.FC = () => {
       <Sidebar
         items={navItems}
         activeToolId={activeToolId}
-        onSelectTool={setActiveToolId}
+        onSelectTool={(toolId) => {
+          if (canSeeTool(currentUser.role, toolId)) {
+            setActiveToolId(toolId);
+          }
+        }}
         isCollapsed={isSidebarCollapsed}
         onToggleCollapse={() => setIsSidebarCollapsed((prev) => !prev)}
         isMobileOpen={isMobileSidebarOpen}
@@ -681,13 +700,15 @@ export const App: React.FC = () => {
       />
 
       <div className="dashboard-main">
-        <TopNavbar
-          activeItem={activeItem}
-          onOpenMobileSidebar={() => setIsMobileSidebarOpen(true)}
-          taskCount={tasks.length}
-          currentUser={currentUser}
-          onLogout={handleLogout}
-        />
+        {activeItem && (
+          <TopNavbar
+            activeItem={activeItem}
+            onOpenMobileSidebar={() => setIsMobileSidebarOpen(true)}
+            taskCount={tasks.length}
+            currentUser={currentUser}
+            onLogout={handleLogout}
+          />
+        )}
 
         <div className="dashboard-content-area">
           {activeToolId === 'relatorios' || activeToolId === 'modelos' ? (
@@ -808,12 +829,12 @@ export const App: React.FC = () => {
                     }}
                   />
                 </main>
-              ) : (
+              ) : activeItem ? (
                 <ToolPlaceholder
                   tool={activeItem}
                   onBackToReports={() => setActiveToolId('relatorios')}
                 />
-              )}
+              ) : null}
             </Suspense>
           )}
         </div>
@@ -839,6 +860,64 @@ export const App: React.FC = () => {
         onClearData={handleConfirmNewReportClearData}
       />
     </div>
+  );
+};
+
+export const App: React.FC = () => {
+  const { theme, setTheme, toggleTheme } = useTheme();
+  const [pathname, setPathname] = useState<string>(() =>
+    typeof window !== 'undefined' ? window.location.pathname : '/'
+  );
+
+  useEffect(() => {
+    const handlePopState = () => {
+      setPathname(window.location.pathname);
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  const shareToken = extractShareTokenFromPathname(pathname);
+
+  const handleGoHome = useCallback(() => {
+    window.history.pushState({}, '', '/');
+    setPathname('/');
+  }, []);
+
+  if (shareToken) {
+    return (
+      <Suspense
+        fallback={
+          <div
+            style={{
+              minHeight: '100vh',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              background: 'var(--bg-page)',
+              color: 'var(--muted)',
+            }}
+          >
+            Carregando conteúdo compartilhado...
+          </div>
+        }
+      >
+        <SharedResourcePage
+          token={shareToken}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          onGoHome={handleGoHome}
+        />
+      </Suspense>
+    );
+  }
+
+  return (
+    <AuthenticatedDashboard
+      theme={theme}
+      setTheme={setTheme}
+      toggleTheme={toggleTheme}
+    />
   );
 };
 

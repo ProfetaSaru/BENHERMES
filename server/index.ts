@@ -69,7 +69,15 @@ const server = http.createServer(async (req, res) => {
   res.statusCode = 200;
   res.setHeader('Content-Type', contentType);
   if (ext === '.html') {
-    res.setHeader('Cache-Control', 'no-cache');
+    if (urlObj.pathname === '/compartilhar' || urlObj.pathname.startsWith('/compartilhar/')) {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+      res.setHeader('Referrer-Policy', 'no-referrer');
+      res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
+    } else {
+      res.setHeader('Cache-Control', 'no-cache');
+    }
   } else {
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
   }

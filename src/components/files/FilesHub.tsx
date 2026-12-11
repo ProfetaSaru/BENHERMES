@@ -27,11 +27,14 @@ import {
   Loader2,
   Info,
   StickyNote,
+  Share2,
   Lock,
 } from 'lucide-react';
 import { SharedFolder, SharedFile, SharedBreadcrumb, FolderStats } from '../../types/navigation';
 import { AuthUser, ROLE_LABELS } from '../../types/auth';
+import { getShareFilePreviewInfo } from '../../types/shareLinks';
 import { apiRequest, getStoredAuthToken } from '../../utils/apiClient';
+import { ShareLinkModal } from '../share/ShareLinkModal';
 export interface FilesHubProps {
   currentUser: AuthUser;
   onNotify: (message: string, type: 'success' | 'error' | '') => void;
@@ -39,7 +42,7 @@ export interface FilesHubProps {
   onInitialFolderConsumed?: () => void;
 }
 const isProtectedFolder = (folder: SharedFolder | null | undefined): boolean =>
-  Boolean(folder?.isSystem || folder?.systemKey === 'crachas');
+  Boolean(folder?.isSystem || folder?.systemKey?.toLowerCase() === 'crachas');
 function formatBytes(bytes: number): string {
   if (bytes === 0) return '0 B';
   const k = 1024;
@@ -161,7 +164,7 @@ function getFileMeta(fileName: string, mimeType: string) {
   };
 }
 export const FilesHub: React.FC<FilesHubProps> = ({
-  currentUser: _currentUser,
+  currentUser,
   onNotify,
   initialFolderId,
   onInitialFolderConsumed,
@@ -215,6 +218,37 @@ export const FilesHub: React.FC<FilesHubProps> = ({
   } | null>(null);
   const [deletingFile, setDeletingFile] = useState<SharedFile | null>(null);
   const [previewFile, setPreviewFile] = useState<SharedFile | null>(null);
+  const [shareTarget, setShareTarget] = useState<{
+    resourceType: 'file' | 'folder';
+    resourceId: string;
+    resourceTitle: string;
+    resourcePreviewable?: boolean;
+  } | null>(null);
+
+  const canShareFolder = (folder: SharedFolder): boolean => {
+    if (typeof folder.canShare === 'boolean') return folder.canShare;
+    if (folder.isSystem || folder.systemKey?.toLowerCase() === 'crachas') {
+      return currentUser.role === 'admin';
+    }
+    return Boolean(folder.canEdit);
+  };
+
+  const openShareFolderModal = (folder: SharedFolder) => {
+    setShareTarget({
+      resourceType: 'folder',
+      resourceId: folder.id,
+      resourceTitle: folder.name,
+    });
+  };
+
+  const openShareFileModal = (file: SharedFile) => {
+    setShareTarget({
+      resourceType: 'file',
+      resourceId: file.id,
+      resourceTitle: file.name,
+      resourcePreviewable: getShareFilePreviewInfo(file.name, file.mimeType).previewable,
+    });
+  };
   // Carrega itens da pasta atual ou da busca
   const loadItems = useCallback(
     async (folderId: string | null, search = '') => {
@@ -647,11 +681,23 @@ export const FilesHub: React.FC<FilesHubProps> = ({
             </React.Fragment>
           );
         })}
+        {currentFolder && canShareFolder(currentFolder) && (
+          <button
+            type="button"
+            className="btn-file-action btn-file-secondary"
+            style={{ marginLeft: 'auto', padding: '0.35rem 0.7rem', fontSize: '0.78rem' }}
+            title="Compartilhar pasta"
+            onClick={() => openShareFolderModal(currentFolder)}
+          >
+            <Share2 size={14} />
+            <span>Compartilhar pasta</span>
+          </button>
+        )}
       </nav>
       {/* Banner de Pasta Exclusiva */}
       {isInsideProtectedFolder && (
         <div className="files-exclusive-folder-banner" role="note">
-          <Lock size={17} className="files-exclusive-folder-banner-icon" />
+          <Lock size={16} className="files-exclusive-folder-banner-icon" />
           <span>
             Pasta exclusiva de Crachás: Novos crachás em PNG são gerados e salvos exclusivamente pela aba Crachás (restrita ao Admin). A visualização e o download estão liberados.
           </span>
@@ -689,7 +735,7 @@ export const FilesHub: React.FC<FilesHubProps> = ({
               {searchQuery
                 ? `Nenhum arquivo ou pasta corresponde ao termo "${searchQuery}".`
                 : isInsideProtectedFolder
-                  ? 'Nenhum crachá foi salvo ainda. Novos crachás em PNG são gerados pela aba Crachás.'
+                  ? 'Nenhum crachá salvo ainda. Gere e salve novos crachás em PNG pela aba Crachás.'
                   : 'Crie uma nova pasta ou arraste e solte arquivos aqui para começar.'}
             </p>
             {!searchQuery && !isInsideProtectedFolder && (
@@ -720,98 +766,108 @@ export const FilesHub: React.FC<FilesHubProps> = ({
                     const protectedFolder = isProtectedFolder(folder);
                     const canModifyFolder = Boolean(folder.canEdit && !protectedFolder);
                     return (
-                    <div
-                      key={folder.id}
-                      className={`folder-card ${hasNote ? 'has-note' : ''} ${protectedFolder ? 'is-protected' : ''}`}
-                      onClick={() => setCurrentFolderId(folder.id)}
-                      title={`Abrir pasta ${folder.name}`}
-                    >
-                      {hasNote && (
-                        <button
-                          type="button"
-                          className={`item-note-badge item-note-badge--corner ${canModifyFolder ? 'is-editable' : ''}`}
-                          aria-label={`Ver nota da pasta ${folder.name}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            if (canModifyFolder) {
-                              handleStartEditNote({
-                                id: folder.id,
-                                type: 'folder',
-                                name: folder.name,
-                                note: folder.note,
-                              });
-                            }
-                          }}
-                          onMouseEnter={(e) => handleShowNoteTooltip(e, folder, 'grid')}
-                          onMouseLeave={handleHideNoteTooltip}
-                          onFocus={(e) => handleShowNoteTooltip(e, folder, 'grid')}
-                          onBlur={handleHideNoteTooltip}
-                        >
-                          <Info size={14} />
-                        </button>
-                      )}
-                      <div className="folder-card-main">
-                        <Folder className="folder-card-icon" size={26} />
-                        <div className="folder-card-info">
-                          <span className="folder-card-name">{folder.name}</span>
-                          <span className="folder-card-sub">
-                            {folder.authorName} ({ROLE_LABELS[folder.authorRole] || folder.authorRole})
-                          </span>
-                          {protectedFolder && (
-                            <span className="folder-exclusive-badge">
-                              <Lock size={11} />
-                              Pasta exclusiva
-                            </span>
-                          )}
-                        </div>
-                      </div>
                       <div
-                        className="folder-card-actions"
-                        onClick={(e) => e.stopPropagation()}
+                        key={folder.id}
+                        className={`folder-card ${hasNote ? 'has-note' : ''} ${protectedFolder ? 'is-protected' : ''}`}
+                        onClick={() => setCurrentFolderId(folder.id)}
+                        title={`Abrir pasta ${folder.name}`}
                       >
-                        {canModifyFolder && (
-                          <>
-                            <button
-                              type="button"
-                              className={`btn-icon-subtle ${hasNote ? 'has-note' : ''}`}
-                              title={hasNote ? 'Editar Nota' : 'Adicionar Nota'}
-                              onClick={() =>
+                        {hasNote && (
+                          <button
+                            type="button"
+                            className={`item-note-badge item-note-badge--corner ${canModifyFolder ? 'is-editable' : ''}`}
+                            aria-label={`Ver nota da pasta ${folder.name}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (canModifyFolder) {
                                 handleStartEditNote({
                                   id: folder.id,
                                   type: 'folder',
                                   name: folder.name,
                                   note: folder.note,
-                                })
+                                });
                               }
-                            >
-                              <StickyNote size={14} />
-                            </button>
+                            }}
+                            onMouseEnter={(e) => handleShowNoteTooltip(e, folder, 'grid')}
+                            onMouseLeave={handleHideNoteTooltip}
+                            onFocus={(e) => handleShowNoteTooltip(e, folder, 'grid')}
+                            onBlur={handleHideNoteTooltip}
+                          >
+                            <Info size={14} />
+                          </button>
+                        )}
+                        <div className="folder-card-main">
+                          <Folder className="folder-card-icon" size={26} />
+                          <div className="folder-card-info">
+                            <span className="folder-card-name">{folder.name}</span>
+                            <span className="folder-card-sub">
+                              {folder.authorName} ({ROLE_LABELS[folder.authorRole] || folder.authorRole})
+                            </span>
+                            {protectedFolder && (
+                              <span className="folder-exclusive-badge">
+                                <Lock size={11} />
+                                Pasta exclusiva
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <div
+                          className="folder-card-actions"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {canShareFolder(folder) && (
                             <button
                               type="button"
                               className="btn-icon-subtle"
-                              title="Renomear Pasta"
-                              onClick={() =>
-                                handleStartRename({
-                                  id: folder.id,
-                                  type: 'folder',
-                                  name: folder.name,
-                                })
-                              }
+                              title="Compartilhar pasta"
+                              onClick={() => openShareFolderModal(folder)}
                             >
-                              <Edit2 size={14} />
+                              <Share2 size={14} />
                             </button>
-                            <button
-                              type="button"
-                              className="btn-icon-subtle btn-icon-danger"
-                              title="Excluir Pasta"
-                              onClick={() => void handleStartDeleteFolder(folder)}
-                            >
-                              <Trash2 size={14} />
-                            </button>
-                          </>
-                        )}
+                          )}
+                          {canModifyFolder && (
+                            <>
+                              <button
+                                type="button"
+                                className={`btn-icon-subtle ${hasNote ? 'has-note' : ''}`}
+                                title={hasNote ? 'Editar Nota' : 'Adicionar Nota'}
+                                onClick={() =>
+                                  handleStartEditNote({
+                                    id: folder.id,
+                                    type: 'folder',
+                                    name: folder.name,
+                                    note: folder.note,
+                                  })
+                                }
+                              >
+                                <StickyNote size={14} />
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-icon-subtle"
+                                title="Renomear Pasta"
+                                onClick={() =>
+                                  handleStartRename({
+                                    id: folder.id,
+                                    type: 'folder',
+                                    name: folder.name,
+                                  })
+                                }
+                              >
+                                <Edit2 size={14} />
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-icon-subtle btn-icon-danger"
+                                title="Excluir Pasta"
+                                onClick={() => void handleStartDeleteFolder(folder)}
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            </>
+                          )}
+                        </div>
                       </div>
-                    </div>
                     );
                   })}
                 </div>
@@ -915,6 +971,14 @@ export const FilesHub: React.FC<FilesHubProps> = ({
                                 <button
                                   type="button"
                                   className="btn-icon-subtle"
+                                  title="Compartilhar Arquivo"
+                                  onClick={() => openShareFileModal(file)}
+                                >
+                                  <Share2 size={15} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn-icon-subtle"
                                   title="Renomear Arquivo"
                                   onClick={() =>
                                     handleStartRename({
@@ -965,95 +1029,109 @@ export const FilesHub: React.FC<FilesHubProps> = ({
                   const protectedFolder = isProtectedFolder(folder);
                   const canModifyFolder = Boolean(folder.canEdit && !protectedFolder);
                   return (
-                  <tr
-                    key={folder.id}
-                    className="clickable-row"
-                    onClick={() => setCurrentFolderId(folder.id)}
-                  >
-                    <td>
-                      <div className="table-item-name">
-                        {hasNote && (
-                          <button
-                            type="button"
-                            className={`item-note-badge item-note-badge--list ${canModifyFolder ? 'is-editable' : ''}`}
-                            aria-label={`Ver nota da pasta ${folder.name}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              if (canModifyFolder) {
-                                handleStartEditNote({
-                                  id: folder.id,
-                                  type: 'folder',
-                                  name: folder.name,
-                                  note: folder.note,
-                                });
-                              }
-                            }}
-                            onMouseEnter={(e) => handleShowNoteTooltip(e, folder, 'list')}
-                            onMouseLeave={handleHideNoteTooltip}
-                            onFocus={(e) => handleShowNoteTooltip(e, folder, 'list')}
-                            onBlur={handleHideNoteTooltip}
-                          >
-                            <Info size={14} />
-                          </button>
-                        )}
-                        <Folder size={18} style={{ color: '#f59e0b' }} />
-                        <span>{folder.name}</span>
-                        {protectedFolder && (
-                          <span className="folder-exclusive-badge">
-                            <Lock size={11} />
-                            Pasta exclusiva
-                          </span>
-                        )}
-                      </div>
-                    </td>
-                    <td>Pasta</td>
-                    <td>—</td>
-                    <td>{folder.authorName}</td>
-                    <td>{formatDateTime(folder.createdAt)}</td>
-                    <td style={{ textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
-                      {canModifyFolder && (
-                        <div style={{ display: 'inline-flex', gap: '0.2rem' }}>
-                          <button
-                            type="button"
-                            className={`btn-icon-subtle ${hasNote ? 'has-note' : ''}`}
-                            title={hasNote ? 'Editar Nota' : 'Adicionar Nota'}
-                            onClick={() =>
-                              handleStartEditNote({
-                                id: folder.id,
-                                type: 'folder',
-                                name: folder.name,
-                                note: folder.note,
-                              })
-                            }
-                          >
-                            <StickyNote size={14} />
-                          </button>
-                          <button
-                            type="button"
-                            className="btn-icon-subtle"
-                            title="Renomear"
-                            onClick={() =>
-                              handleStartRename({
-                                id: folder.id,
-                                type: 'folder',
-                                name: folder.name,
-                              })
-                            }
-                          >
-                            <Edit2 size={14} />
-                          </button>
-                          <button
-                            type="button"
-                            className="btn-icon-subtle btn-icon-danger"
-                            title="Excluir"
-                            onClick={() => void handleStartDeleteFolder(folder)}
-                          >
-                            <Trash2 size={14} />
-                          </button>
+                    <tr
+                      key={folder.id}
+                      className="clickable-row"
+                      onClick={() => setCurrentFolderId(folder.id)}
+                    >
+                      <td>
+                        <div className="table-item-name">
+                          {hasNote && (
+                            <button
+                              type="button"
+                              className={`item-note-badge item-note-badge--list ${canModifyFolder ? 'is-editable' : ''}`}
+                              aria-label={`Ver nota da pasta ${folder.name}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (canModifyFolder) {
+                                  handleStartEditNote({
+                                    id: folder.id,
+                                    type: 'folder',
+                                    name: folder.name,
+                                    note: folder.note,
+                                  });
+                                }
+                              }}
+                              onMouseEnter={(e) => handleShowNoteTooltip(e, folder, 'list')}
+                              onMouseLeave={handleHideNoteTooltip}
+                              onFocus={(e) => handleShowNoteTooltip(e, folder, 'list')}
+                              onBlur={handleHideNoteTooltip}
+                            >
+                              <Info size={14} />
+                            </button>
+                          )}
+                          <Folder size={18} style={{ color: '#f59e0b' }} />
+                          <span>{folder.name}</span>
+                          {protectedFolder && (
+                            <span className="folder-exclusive-badge">
+                              <Lock size={11} />
+                              Pasta exclusiva
+                            </span>
+                          )}
                         </div>
-                      )}
-                    </td>
-                  </tr>
+                      </td>
+                      <td>Pasta</td>
+                      <td>—</td>
+                      <td>{folder.authorName}</td>
+                      <td>{formatDateTime(folder.createdAt)}</td>
+                      <td style={{ textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
+                        {(canShareFolder(folder) || canModifyFolder) && (
+                          <div style={{ display: 'inline-flex', gap: '0.2rem' }}>
+                            {canShareFolder(folder) && (
+                              <button
+                                type="button"
+                                className="btn-icon-subtle"
+                                title="Compartilhar pasta"
+                                onClick={() => openShareFolderModal(folder)}
+                              >
+                                <Share2 size={14} />
+                              </button>
+                            )}
+                            {canModifyFolder && (
+                              <>
+                                <button
+                                  type="button"
+                                  className={`btn-icon-subtle ${hasNote ? 'has-note' : ''}`}
+                                  title={hasNote ? 'Editar Nota' : 'Adicionar Nota'}
+                                  onClick={() =>
+                                    handleStartEditNote({
+                                      id: folder.id,
+                                      type: 'folder',
+                                      name: folder.name,
+                                      note: folder.note,
+                                    })
+                                  }
+                                >
+                                  <StickyNote size={14} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn-icon-subtle"
+                                  title="Renomear"
+                                  onClick={() =>
+                                    handleStartRename({
+                                      id: folder.id,
+                                      type: 'folder',
+                                      name: folder.name,
+                                    })
+                                  }
+                                >
+                                  <Edit2 size={14} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn-icon-subtle btn-icon-danger"
+                                  title="Excluir"
+                                  onClick={() => void handleStartDeleteFolder(folder)}
+                                >
+                                  <Trash2 size={14} />
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        )}
+                      </td>
+                    </tr>
                   );
                 })}
                 {files.map((file) => {
@@ -1131,6 +1209,14 @@ export const FilesHub: React.FC<FilesHubProps> = ({
                                 }
                               >
                                 <StickyNote size={15} />
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-icon-subtle"
+                                title="Compartilhar"
+                                onClick={() => openShareFileModal(file)}
+                              >
+                                <Share2 size={15} />
                               </button>
                               <button
                                 type="button"
@@ -1462,6 +1548,20 @@ export const FilesHub: React.FC<FilesHubProps> = ({
                 {previewFile.name}
               </span>
               <div className="preview-modal-actions">
+                {previewFile.canEdit && (
+                  <button
+                    type="button"
+                    className="btn-file-action btn-file-secondary"
+                    onClick={() => {
+                      const target = previewFile;
+                      setPreviewFile(null);
+                      openShareFileModal(target);
+                    }}
+                  >
+                    <Share2 size={15} />
+                    Compartilhar
+                  </button>
+                )}
                 <button
                   type="button"
                   className="btn-file-action btn-file-primary"
@@ -1626,6 +1726,17 @@ export const FilesHub: React.FC<FilesHubProps> = ({
           <div className="files-note-tooltip-text">{activeNoteTooltip.note}</div>
         </div>
       )}
+
+      {/* MODAL: COMPARTILHAMENTO DE ARQUIVO OU PASTA */}
+      <ShareLinkModal
+        isOpen={Boolean(shareTarget)}
+        resourceType={shareTarget?.resourceType || 'file'}
+        resourceId={shareTarget?.resourceId || ''}
+        resourceTitle={shareTarget?.resourceTitle || ''}
+        resourcePreviewable={shareTarget?.resourcePreviewable ?? false}
+        onClose={() => setShareTarget(null)}
+        onNotify={(msg, type) => onNotify(msg, type === 'info' ? '' : (type || ''))}
+      />
     </div>
   );
 };

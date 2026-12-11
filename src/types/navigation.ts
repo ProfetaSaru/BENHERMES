@@ -31,6 +31,7 @@ export interface SharedFolder {
   updatedAt: string;
   note?: string | null;
   canEdit?: boolean;
+  canShare?: boolean;
   isSystem?: boolean;
   systemKey?: string | null;
 }

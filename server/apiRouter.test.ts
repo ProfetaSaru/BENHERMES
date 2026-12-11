@@ -821,5 +821,70 @@ describe('API Router, RBAC, Auto-Save e Permissões do WhatsApp Baias', () => {
     });
     expect(resGerMaint.status).toBe(403);
   });
+
+  it('restringe Escala, Relatório URA e Proxy Argus exclusivamente para Admin (403 para demais perfis)', async () => {
+    const adminLogin = await callApi(handler, {
+      method: 'POST',
+      url: '/api/auth/login',
+      body: { username: 'admin', password: process.env.ADMIN_PASSWORD || 'admin123' },
+    });
+    expect(adminLogin.status).toBe(200);
+    const adminToken = adminLogin.data.token as string;
+
+    const nonAdminTokens: Record<'gerente' | 'supervisor' | 'operador', string> = {} as any;
+    for (const role of ['gerente', 'supervisor', 'operador'] as const) {
+      const created = await callApi(handler, {
+        method: 'POST',
+        url: '/api/users',
+        token: adminToken,
+        body: {
+          username: `rbac_${role}`,
+          displayName: `Usuário ${role}`,
+          password: '123',
+          role,
+        },
+      });
+      expect(created.status).toBe(201);
+      nonAdminTokens[role] = signAuthToken({
+        id: created.data.user.id,
+        username: created.data.user.username,
+        role,
+      });
+    }
+
+    const adminOnlyEndpoints: Array<{ method: string; url: string; body?: any }> = [
+      { method: 'GET', url: '/api/escala' },
+      { method: 'PUT', url: '/api/escala', body: { dados: {} } },
+      { method: 'GET', url: '/api/relatorio-ura' },
+      { method: 'PUT', url: '/api/relatorio-ura', body: { dados: {} } },
+      { method: 'POST', url: '/api/argus?caminho=cmd/listargrupos', body: {} },
+    ];
+
+    for (const role of ['gerente', 'supervisor', 'operador'] as const) {
+      for (const ep of adminOnlyEndpoints) {
+        const res = await callApi(handler, {
+          method: ep.method,
+          url: ep.url,
+          token: nonAdminTokens[role],
+          body: ep.body,
+        });
+        expect(res.status, `${role} ${ep.method} ${ep.url}`).toBe(403);
+      }
+    }
+
+    const adminEscala = await callApi(handler, {
+      method: 'GET',
+      url: '/api/escala',
+      token: adminToken,
+    });
+    expect(adminEscala.status).toBe(200);
+
+    const adminUra = await callApi(handler, {
+      method: 'GET',
+      url: '/api/relatorio-ura',
+      token: adminToken,
+    });
+    expect(adminUra.status).toBe(200);
+  });
 });
 

@@ -16,6 +16,7 @@ import {
   FileText,
   Bell,
   Info,
+  Share2,
 } from 'lucide-react';
 import type { NoteItem, NoteCommentItem } from '../../types/notes';
 import { getAuthorInitials } from '../../types/notes';
@@ -30,6 +31,7 @@ interface NoteDetailModalProps {
   onClose: () => void;
   onEdit: (note: NoteItem) => void;
   onDelete: (note: NoteItem) => void;
+  onShare?: (note: NoteItem) => void;
   onCommentsUpdated?: () => void;
   onNotify?: (message: string, type?: 'success' | 'error' | 'info') => void;
 }
@@ -60,6 +62,7 @@ export const NoteDetailModal: React.FC<NoteDetailModalProps> = ({
   onClose,
   onEdit,
   onDelete,
+  onShare,
   onCommentsUpdated,
   onNotify,
 }) => {
@@ -227,6 +230,16 @@ export const NoteDetailModal: React.FC<NoteDetailModalProps> = ({
           <div className="modal-header-actions">
             {canModify && (
               <>
+                {onShare && (
+                  <button
+                    type="button"
+                    className="note-action-btn share-btn"
+                    title="Compartilhar anotação"
+                    onClick={() => onShare(note)}
+                  >
+                    <Share2 size={15} />
+                  </button>
+                )}
                 <button
                   type="button"
                   className="note-action-btn edit-btn"

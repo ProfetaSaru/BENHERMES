@@ -12,6 +12,7 @@ import {
   PhoneCall,
   MessageCircle,
   FileText,
+  Share2,
 } from 'lucide-react';
 import type { NoteItem } from '../../types/notes';
 import { getAuthorInitials } from '../../types/notes';
@@ -24,6 +25,7 @@ interface NoteCardProps {
   onClick: () => void;
   onEdit: (e: React.MouseEvent) => void;
   onDelete: (e: React.MouseEvent) => void;
+  onShare?: (e: React.MouseEvent) => void;
 }
 
 const getCategoryIcon = (category: string) => {
@@ -51,6 +53,7 @@ export const NoteCard: React.FC<NoteCardProps> = ({
   onClick,
   onEdit,
   onDelete,
+  onShare,
 }) => {
   const canModify = currentUser.role === 'admin' || note.userId === currentUser.id;
 
@@ -113,6 +116,16 @@ export const NoteCard: React.FC<NoteCardProps> = ({
 
         {canModify && (
           <div className="note-card-actions" onClick={(e) => e.stopPropagation()}>
+            {onShare && (
+              <button
+                type="button"
+                className="note-action-btn share-btn"
+                title="Compartilhar anotação"
+                onClick={onShare}
+              >
+                <Share2 size={13} />
+              </button>
+            )}
             <button
               type="button"
               className="note-action-btn edit-btn"
