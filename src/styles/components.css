@@ -3532,12 +3532,14 @@ pre {
   background: var(--paper);
   border: 1px solid var(--line);
   border-radius: var(--radius-md, 12px);
-  overflow: hidden;
+  overflow-x: auto;
+  overflow-y: hidden;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.02);
 }
 
 .notes-table-modern {
   width: 100%;
+  min-width: 960px;
   border-collapse: collapse;
   font-size: 0.9rem;
 }
@@ -3568,6 +3570,43 @@ pre {
 .note-table-row td {
   padding: 0.95rem 1.15rem;
   vertical-align: middle;
+}
+
+.note-cell-info {
+  max-width: 0;
+}
+
+.note-row-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  margin-bottom: 0.2rem;
+}
+
+.note-row-title {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.note-row-title-wrap .note-unread-pulse-badge {
+  flex-shrink: 0;
+}
+
+.note-row-snippet {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--muted);
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .note-cell-color-accent {
@@ -3699,6 +3738,7 @@ pre {
   background: var(--paper);
   overflow-y: auto;
   flex: 1;
+  min-height: 0;
 }
 
 .note-editor-modal-form {
@@ -4117,12 +4157,11 @@ pre {
   line-height: 1.68;
   color: var(--ink);
   white-space: pre-wrap;
+  overflow-wrap: break-word;
   background: var(--paper-surface);
   padding: 1.25rem;
   border-radius: 10px;
   border: 1px solid var(--line);
-  max-height: 320px;
-  overflow-y: auto;
 }
 
 /* Thread de Comentários Estilo Conversa */
