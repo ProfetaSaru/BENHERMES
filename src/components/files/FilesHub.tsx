@@ -26,6 +26,7 @@ import {
   HardDrive,
   Loader2,
   Share2,
+  Lock,
 } from 'lucide-react';
 import { SharedFolder, SharedFile, SharedBreadcrumb, FolderStats } from '../../types/navigation';
 import { AuthUser, ROLE_LABELS } from '../../types/auth';
@@ -35,7 +36,11 @@ import { ShareLinkModal } from '../share/ShareLinkModal';
 export interface FilesHubProps {
   currentUser: AuthUser;
   onNotify: (message: string, type: 'success' | 'error' | '') => void;
+  initialFolderId?: string | null;
+  onInitialFolderConsumed?: () => void;
 }
+const isProtectedFolder = (folder: SharedFolder | null | undefined): boolean =>
+  Boolean(folder?.isSystem || folder?.systemKey?.toLowerCase() === 'crachas');
 function formatBytes(bytes: number): string {
   if (bytes === 0) return '0 B';
   const k = 1024;
@@ -156,9 +161,15 @@ function getFileMeta(fileName: string, mimeType: string) {
     previewable: false,
   };
 }
-export const FilesHub: React.FC<FilesHubProps> = ({ currentUser, onNotify }) => {
-  const [currentFolderId, setCurrentFolderId] = useState<string | null>(null);
+export const FilesHub: React.FC<FilesHubProps> = ({
+  currentUser,
+  onNotify,
+  initialFolderId,
+  onInitialFolderConsumed,
+}) => {
+  const [currentFolderId, setCurrentFolderId] = useState<string | null>(initialFolderId ?? null);
   const [currentFolder, setCurrentFolder] = useState<SharedFolder | null>(null);
+  const isInsideProtectedFolder = isProtectedFolder(currentFolder);
   const [breadcrumbs, setBreadcrumbs] = useState<SharedBreadcrumb[]>([{ id: null, name: 'Início' }]);
   const [folders, setFolders] = useState<SharedFolder[]>([]);
   const [files, setFiles] = useState<SharedFile[]>([]);
@@ -196,7 +207,10 @@ export const FilesHub: React.FC<FilesHubProps> = ({ currentUser, onNotify }) => 
 
   const canShareFolder = (folder: SharedFolder): boolean => {
     if (typeof folder.canShare === 'boolean') return folder.canShare;
-    return currentUser.role === 'admin' || Boolean(folder.canEdit);
+    if (folder.isSystem || folder.systemKey?.toLowerCase() === 'crachas') {
+      return currentUser.role === 'admin';
+    }
+    return Boolean(folder.canEdit);
   };
 
   const openShareFolderModal = (folder: SharedFolder) => {
@@ -241,6 +255,19 @@ export const FilesHub: React.FC<FilesHubProps> = ({ currentUser, onNotify }) => 
     },
     [onNotify]
   );
+  useEffect(() => {
+    if (initialFolderId) {
+      setCurrentFolderId(initialFolderId);
+      setSearchQuery('');
+      onInitialFolderConsumed?.();
+    }
+  }, [initialFolderId, onInitialFolderConsumed]);
+  useEffect(() => {
+    if (isInsideProtectedFolder) {
+      dragCounterRef.current = 0;
+      setIsDragging(false);
+    }
+  }, [isInsideProtectedFolder]);
   useEffect(() => {
     const timer = setTimeout(() => {
       void loadItems(currentFolderId, searchQuery);
@@ -303,6 +330,7 @@ export const FilesHub: React.FC<FilesHubProps> = ({ currentUser, onNotify }) => 
   const handleDragEnter = (e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    if (isInsideProtectedFolder) return;
     dragCounterRef.current++;
     if (e.dataTransfer.items && e.dataTransfer.items.length > 0) {
       setIsDragging(true);
@@ -311,6 +339,7 @@ export const FilesHub: React.FC<FilesHubProps> = ({ currentUser, onNotify }) => 
   const handleDragLeave = (e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    if (isInsideProtectedFolder) return;
     dragCounterRef.current--;
     if (dragCounterRef.current === 0) {
       setIsDragging(false);
@@ -319,12 +348,14 @@ export const FilesHub: React.FC<FilesHubProps> = ({ currentUser, onNotify }) => 
   const handleDragOver = (e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    if (isInsideProtectedFolder) return;
   };
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
     setIsDragging(false);
     dragCounterRef.current = 0;
+    if (isInsideProtectedFolder) return;
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
       void handleUploadFiles(e.dataTransfer.files);
     }
@@ -490,25 +521,29 @@ export const FilesHub: React.FC<FilesHubProps> = ({ currentUser, onNotify }) => 
               <List size={16} />
             </button>
           </div>
-          <button
-            type="button"
-            className="btn-file-action btn-file-secondary"
-            onClick={() => {
-              setNewFolderName('');
-              setIsNewFolderModalOpen(true);
-            }}
-          >
-            <FolderPlus size={16} />
-            Nova Pasta
-          </button>
-          <button
-            type="button"
-            className="btn-file-action btn-file-primary"
-            onClick={() => fileInputRef.current?.click()}
-          >
-            <UploadCloud size={16} />
-            Enviar Arquivos
-          </button>
+          {!isInsideProtectedFolder && (
+            <>
+              <button
+                type="button"
+                className="btn-file-action btn-file-secondary"
+                onClick={() => {
+                  setNewFolderName('');
+                  setIsNewFolderModalOpen(true);
+                }}
+              >
+                <FolderPlus size={16} />
+                Nova Pasta
+              </button>
+              <button
+                type="button"
+                className="btn-file-action btn-file-primary"
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <UploadCloud size={16} />
+                Enviar Arquivos
+              </button>
+            </>
+          )}
         </div>
       </header>
       {/* Breadcrumbs de Navegação */}
@@ -557,6 +592,15 @@ export const FilesHub: React.FC<FilesHubProps> = ({ currentUser, onNotify }) => 
           </button>
         )}
       </nav>
+      {/* Banner de Pasta Exclusiva */}
+      {isInsideProtectedFolder && (
+        <div className="files-exclusive-folder-banner" role="note">
+          <Lock size={16} className="files-exclusive-folder-banner-icon" />
+          <span>
+            Pasta exclusiva de Crachás: Novos crachás em PNG são gerados e salvos exclusivamente pela aba Crachás (restrita ao Admin). A visualização e o download estão liberados.
+          </span>
+        </div>
+      )}
       {/* Banner de Upload em Andamento */}
       {uploading && (
         <div className="files-upload-banner">
@@ -569,8 +613,8 @@ export const FilesHub: React.FC<FilesHubProps> = ({ currentUser, onNotify }) => 
         </div>
       )}
       {/* Área Principal com Dropzone */}
-      <div className={`files-dropzone ${isDragging ? 'is-dragging' : ''}`}>
-        {isDragging && (
+      <div className={`files-dropzone ${isDragging && !isInsideProtectedFolder ? 'is-dragging' : ''}`}>
+        {isDragging && !isInsideProtectedFolder && (
           <div className="files-drag-overlay">
             <UploadCloud size={48} />
             <span>Solte os arquivos aqui para enviar para esta pasta</span>
@@ -588,9 +632,11 @@ export const FilesHub: React.FC<FilesHubProps> = ({ currentUser, onNotify }) => 
             <p>
               {searchQuery
                 ? `Nenhum arquivo ou pasta corresponde ao termo "${searchQuery}".`
-                : 'Crie uma nova pasta ou arraste e solte arquivos aqui para começar.'}
+                : isInsideProtectedFolder
+                  ? 'Nenhum crachá salvo ainda. Gere e salve novos crachás em PNG pela aba Crachás.'
+                  : 'Crie uma nova pasta ou arraste e solte arquivos aqui para começar.'}
             </p>
-            {!searchQuery && (
+            {!searchQuery && !isInsideProtectedFolder && (
               <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
                 <button
                   type="button"
@@ -613,65 +659,75 @@ export const FilesHub: React.FC<FilesHubProps> = ({ currentUser, onNotify }) => 
                   <Folder size={14} /> Pastas ({folders.length})
                 </span>
                 <div className="files-grid">
-                  {folders.map((folder) => (
-                    <div
-                      key={folder.id}
-                      className="folder-card"
-                      onClick={() => setCurrentFolderId(folder.id)}
-                      title={`Abrir pasta ${folder.name}`}
-                    >
-                      <div className="folder-card-main">
-                        <Folder className="folder-card-icon" size={26} />
-                        <div className="folder-card-info">
-                          <span className="folder-card-name">{folder.name}</span>
-                          <span className="folder-card-sub">
-                            {folder.authorName} ({ROLE_LABELS[folder.authorRole] || folder.authorRole})
-                          </span>
-                        </div>
-                      </div>
+                  {folders.map((folder) => {
+                    const protectedFolder = isProtectedFolder(folder);
+                    const canModifyFolder = Boolean(folder.canEdit && !protectedFolder);
+                    return (
                       <div
-                        className="folder-card-actions"
-                        onClick={(e) => e.stopPropagation()}
+                        key={folder.id}
+                        className={`folder-card ${protectedFolder ? 'is-protected' : ''}`}
+                        onClick={() => setCurrentFolderId(folder.id)}
+                        title={`Abrir pasta ${folder.name}`}
                       >
-                        {canShareFolder(folder) && (
-                          <button
-                            type="button"
-                            className="btn-icon-subtle"
-                            title="Compartilhar pasta"
-                            onClick={() => openShareFolderModal(folder)}
-                          >
-                            <Share2 size={14} />
-                          </button>
-                        )}
-                        {folder.canEdit && (
-                          <>
+                        <div className="folder-card-main">
+                          <Folder className="folder-card-icon" size={26} />
+                          <div className="folder-card-info">
+                            <span className="folder-card-name">{folder.name}</span>
+                            <span className="folder-card-sub">
+                              {folder.authorName} ({ROLE_LABELS[folder.authorRole] || folder.authorRole})
+                            </span>
+                            {protectedFolder && (
+                              <span className="folder-exclusive-badge">
+                                <Lock size={11} />
+                                Pasta exclusiva
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <div
+                          className="folder-card-actions"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {canShareFolder(folder) && (
                             <button
                               type="button"
                               className="btn-icon-subtle"
-                              title="Renomear Pasta"
-                              onClick={() =>
-                                handleStartRename({
-                                  id: folder.id,
-                                  type: 'folder',
-                                  name: folder.name,
-                                })
-                              }
+                              title="Compartilhar pasta"
+                              onClick={() => openShareFolderModal(folder)}
                             >
-                              <Edit2 size={14} />
+                              <Share2 size={14} />
                             </button>
-                            <button
-                              type="button"
-                              className="btn-icon-subtle btn-icon-danger"
-                              title="Excluir Pasta"
-                              onClick={() => void handleStartDeleteFolder(folder)}
-                            >
-                              <Trash2 size={14} />
-                            </button>
-                          </>
-                        )}
+                          )}
+                          {canModifyFolder && (
+                            <>
+                              <button
+                                type="button"
+                                className="btn-icon-subtle"
+                                title="Renomear Pasta"
+                                onClick={() =>
+                                  handleStartRename({
+                                    id: folder.id,
+                                    type: 'folder',
+                                    name: folder.name,
+                                  })
+                                }
+                              >
+                                <Edit2 size={14} />
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-icon-subtle btn-icon-danger"
+                                title="Excluir Pasta"
+                                onClick={() => void handleStartDeleteFolder(folder)}
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            </>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </section>
             )}
@@ -786,66 +842,76 @@ export const FilesHub: React.FC<FilesHubProps> = ({ currentUser, onNotify }) => 
                 </tr>
               </thead>
               <tbody>
-                {folders.map((folder) => (
-                  <tr
-                    key={folder.id}
-                    className="clickable-row"
-                    onClick={() => setCurrentFolderId(folder.id)}
-                  >
-                    <td>
-                      <div className="table-item-name">
-                        <Folder size={18} style={{ color: '#f59e0b' }} />
-                        <span>{folder.name}</span>
-                      </div>
-                    </td>
-                    <td>Pasta</td>
-                    <td>—</td>
-                    <td>{folder.authorName}</td>
-                    <td>{formatDateTime(folder.createdAt)}</td>
-                    <td style={{ textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
-                      {(canShareFolder(folder) || folder.canEdit) && (
-                        <div style={{ display: 'inline-flex', gap: '0.2rem' }}>
-                          {canShareFolder(folder) && (
-                            <button
-                              type="button"
-                              className="btn-icon-subtle"
-                              title="Compartilhar pasta"
-                              onClick={() => openShareFolderModal(folder)}
-                            >
-                              <Share2 size={14} />
-                            </button>
+                {folders.map((folder) => {
+                  const protectedFolder = isProtectedFolder(folder);
+                  const canModifyFolder = Boolean(folder.canEdit && !protectedFolder);
+                  return (
+                    <tr
+                      key={folder.id}
+                      className="clickable-row"
+                      onClick={() => setCurrentFolderId(folder.id)}
+                    >
+                      <td>
+                        <div className="table-item-name">
+                          <Folder size={18} style={{ color: '#f59e0b' }} />
+                          <span>{folder.name}</span>
+                          {protectedFolder && (
+                            <span className="folder-exclusive-badge">
+                              <Lock size={11} />
+                              Pasta exclusiva
+                            </span>
                           )}
-                          {folder.canEdit && (
-                            <>
+                        </div>
+                      </td>
+                      <td>Pasta</td>
+                      <td>—</td>
+                      <td>{folder.authorName}</td>
+                      <td>{formatDateTime(folder.createdAt)}</td>
+                      <td style={{ textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
+                        {(canShareFolder(folder) || canModifyFolder) && (
+                          <div style={{ display: 'inline-flex', gap: '0.2rem' }}>
+                            {canShareFolder(folder) && (
                               <button
                                 type="button"
                                 className="btn-icon-subtle"
-                                title="Renomear"
-                                onClick={() =>
-                                  handleStartRename({
-                                    id: folder.id,
-                                    type: 'folder',
-                                    name: folder.name,
-                                  })
-                                }
+                                title="Compartilhar pasta"
+                                onClick={() => openShareFolderModal(folder)}
                               >
-                                <Edit2 size={14} />
+                                <Share2 size={14} />
                               </button>
-                              <button
-                                type="button"
-                                className="btn-icon-subtle btn-icon-danger"
-                                title="Excluir"
-                                onClick={() => void handleStartDeleteFolder(folder)}
-                              >
-                                <Trash2 size={14} />
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                            )}
+                            {canModifyFolder && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="btn-icon-subtle"
+                                  title="Renomear"
+                                  onClick={() =>
+                                    handleStartRename({
+                                      id: folder.id,
+                                      type: 'folder',
+                                      name: folder.name,
+                                    })
+                                  }
+                                >
+                                  <Edit2 size={14} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn-icon-subtle btn-icon-danger"
+                                  title="Excluir"
+                                  onClick={() => void handleStartDeleteFolder(folder)}
+                                >
+                                  <Trash2 size={14} />
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
                 {files.map((file) => {
                   const meta = getFileMeta(file.name, file.mimeType);
                   return (
@@ -1247,6 +1313,7 @@ export const FilesHub: React.FC<FilesHubProps> = ({ currentUser, onNotify }) => 
           </div>
         </div>
       )}
+
       {/* MODAL: COMPARTILHAMENTO DE ARQUIVO OU PASTA */}
       <ShareLinkModal
         isOpen={Boolean(shareTarget)}

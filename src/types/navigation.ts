@@ -31,6 +31,8 @@ export interface SharedFolder {
   updatedAt: string;
   canEdit?: boolean;
   canShare?: boolean;
+  isSystem?: boolean;
+  systemKey?: string | null;
 }
 
 export interface SharedFile {

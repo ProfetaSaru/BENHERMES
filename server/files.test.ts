@@ -1,6 +1,9 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { Writable } from 'node:stream';
+import { DatabaseSync } from 'node:sqlite';
 import { AppDatabase } from './db';
 import { createApiHandler } from './apiRouter';
 import { signAuthToken } from './auth';
@@ -15,7 +18,7 @@ function callApi(
     token?: string;
     headers?: Record<string, string>;
   }
-): Promise<{ status: number; data: any; headers: Record<string, string> }> {
+): Promise<{ status: number; data: any; rawBuffer: Buffer; headers: Record<string, string> }> {
   return new Promise((resolve) => {
     const customHeaders = options.headers || {};
     const listeners: Record<string, Function[]> = {};
@@ -52,28 +55,36 @@ function callApi(
       },
     };
 
+    const chunks: Buffer[] = [];
     const resHeaders: Record<string, string> = {};
-    const res: any = {
-      statusCode: 200,
-      setHeader(k: string, v: string) {
-        resHeaders[k.toLowerCase()] = v;
+    const res: any = new Writable({
+      write(chunk, _encoding, callback) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+        callback();
       },
-      end(payload?: any) {
-        let parsed = null;
-        if (typeof payload === 'string') {
-          try {
-            parsed = JSON.parse(payload);
-          } catch {
-            parsed = payload;
-          }
-        }
-        resolve({
-          status: this.statusCode,
-          data: parsed,
-          headers: resHeaders,
-        });
-      },
+    });
+    res.statusCode = 200;
+    res.setHeader = (k: string, v: string) => {
+      resHeaders[k.toLowerCase()] = v;
     };
+    res.on('finish', () => {
+      const rawBuffer = Buffer.concat(chunks);
+      let parsed: any = null;
+      if (rawBuffer.length > 0) {
+        const text = rawBuffer.toString('utf-8');
+        try {
+          parsed = JSON.parse(text);
+        } catch {
+          parsed = text;
+        }
+      }
+      resolve({
+        status: res.statusCode,
+        data: parsed,
+        rawBuffer,
+        headers: resHeaders,
+      });
+    });
 
     void handler(req, res);
   });
@@ -156,7 +167,11 @@ describe('Módulo de Compartilhamento de Arquivos: Pastas Dinâmicas, RBAC, Uplo
       token: supervisorAToken,
     });
     expect(resSup.status).toBe(200);
-    expect(resSup.data.folders).toEqual([]);
+    expect(resSup.data.folders).toHaveLength(1);
+    expect(resSup.data.folders[0].name).toBe('Crachás');
+    expect(resSup.data.folders[0].isSystem).toBe(true);
+    expect(resSup.data.folders[0].systemKey).toBe('crachas');
+    expect(resSup.data.folders[0].canEdit).toBe(false);
     expect(resSup.data.files).toEqual([]);
 
     // Gerente tenta listar
@@ -259,13 +274,14 @@ describe('Módulo de Compartilhamento de Arquivos: Pastas Dinâmicas, RBAC, Uplo
     });
     expect(resDelAdmin.status).toBe(200);
 
-    // 6. Verificar que a pasta não existe mais
+    // 6. Verificar que a pasta não existe mais (mantendo apenas a pasta exclusiva Crachás)
     const resCheck = await callApi(handler, {
       method: 'GET',
       url: '/api/files/items',
       token: adminToken,
     });
-    expect(resCheck.data.folders).toHaveLength(0);
+    expect(resCheck.data.folders).toHaveLength(1);
+    expect(resCheck.data.folders[0].systemKey).toBe('crachas');
   });
 
   it('bloqueia upload de extensões proibidas (.exe, .bat, etc.)', async () => {
@@ -366,6 +382,370 @@ describe('Módulo de Compartilhamento de Arquivos: Pastas Dinâmicas, RBAC, Uplo
     // 7. Verificar que as pastas e o arquivo no banco foram removidos
     const checkFile = db.getSharedFileById(file.id);
     expect(checkFile).toBeNull();
+  });
+
+  describe('Pasta Exclusiva "Crachás" e Endpoint POST /api/crachas/save', () => {
+    const VALID_PNG_BYTES = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+      0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    ]);
+    const VALID_PNG_DATA_URL = `data:image/png;base64,${VALID_PNG_BYTES.toString('base64')}`;
+
+    it('cria automaticamente a pasta "Crachás" na raiz e a ordena em primeiro lugar', async () => {
+      await callApi(handler, {
+        method: 'POST',
+        url: '/api/files/folders',
+        token: supervisorAToken,
+        body: { name: 'AAA Pasta' },
+      });
+
+      const resList = await callApi(handler, {
+        method: 'GET',
+        url: '/api/files/items',
+        token: adminToken,
+      });
+
+      expect(resList.status).toBe(200);
+      expect(resList.data.folders).toHaveLength(2);
+      expect(resList.data.folders[0].name).toBe('Crachás');
+      expect(resList.data.folders[0].isSystem).toBe(true);
+      expect(resList.data.folders[0].systemKey).toBe('crachas');
+      expect(resList.data.folders[0].canEdit).toBe(false);
+      expect(resList.data.folders[1].name).toBe('AAA Pasta');
+      expect(resList.data.folders[1].isSystem).toBe(false);
+      expect(resList.data.folders[1].canEdit).toBe(true);
+    });
+
+    it('promove pasta raiz legada "crachas" para pasta de sistema sem duplicar', () => {
+      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'benhermes-crachas-legacy-'));
+      const legacyDbPath = path.join(tempDir, 'legacy.db');
+      let migratedDb: AppDatabase | null = null;
+
+      try {
+        const legacy = new DatabaseSync(legacyDbPath);
+        try {
+          const now = new Date().toISOString();
+          legacy.exec(`
+            CREATE TABLE users (
+              id TEXT PRIMARY KEY,
+              username TEXT UNIQUE NOT NULL COLLATE NOCASE,
+              display_name TEXT NOT NULL,
+              password_hash TEXT NOT NULL,
+              role TEXT NOT NULL,
+              supervisor_id TEXT NULL,
+              active INTEGER NOT NULL DEFAULT 1,
+              created_at TEXT NOT NULL
+            );
+            CREATE TABLE shared_folders (
+              id TEXT PRIMARY KEY,
+              name TEXT NOT NULL,
+              parent_id TEXT NULL,
+              user_id TEXT NOT NULL,
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL
+            );
+          `);
+          legacy
+            .prepare(
+              `INSERT INTO users (id, username, display_name, password_hash, role, supervisor_id, active, created_at)
+               VALUES ('u-adm', 'admin', 'Admin', 'hash', 'admin', NULL, 1, ?)`
+            )
+            .run(now);
+          legacy
+            .prepare(
+              `INSERT INTO shared_folders (id, name, parent_id, user_id, created_at, updated_at)
+               VALUES ('legacy-crachas', 'crachas', NULL, 'u-adm', ?, ?)`
+            )
+            .run(now, now);
+        } finally {
+          legacy.close();
+        }
+
+        migratedDb = new AppDatabase(legacyDbPath);
+        const admin = migratedDb.getUserById('u-adm')!;
+        const listed = migratedDb.listSharedItems(admin);
+        expect(listed.folders).toHaveLength(1);
+        expect(listed.folders[0].id).toBe('legacy-crachas');
+        expect(listed.folders[0].name).toBe('Crachás');
+        expect(listed.folders[0].isSystem).toBe(true);
+        expect(listed.folders[0].systemKey).toBe('crachas');
+        expect(listed.folders[0].canEdit).toBe(false);
+      } finally {
+        try {
+          migratedDb?.db?.close();
+        } catch {}
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      }
+    });
+
+    it('bloqueia renomear, excluir, criar subpasta, duplicar na raiz e upload manual na pasta "Crachás" mesmo para Admin', async () => {
+      const resList = await callApi(handler, {
+        method: 'GET',
+        url: '/api/files/items',
+        token: adminToken,
+      });
+      const crachasId = resList.data.folders[0].id;
+
+      // Renomear -> 403
+      const resRename = await callApi(handler, {
+        method: 'PUT',
+        url: `/api/files/folders/${crachasId}`,
+        token: adminToken,
+        body: { name: 'Outro Nome' },
+      });
+      expect(resRename.status).toBe(403);
+      expect(resRename.data?.erro).toContain('protegida pelo sistema');
+
+      // Excluir -> 403
+      const resDelete = await callApi(handler, {
+        method: 'DELETE',
+        url: `/api/files/folders/${crachasId}`,
+        token: adminToken,
+      });
+      expect(resDelete.status).toBe(403);
+      expect(resDelete.data?.erro).toContain('protegida pelo sistema');
+
+      // Criar subpasta dentro de Crachás -> 403
+      const resSub = await callApi(handler, {
+        method: 'POST',
+        url: '/api/files/folders',
+        token: adminToken,
+        body: { name: 'Subpasta', parentId: crachasId },
+      });
+      expect(resSub.status).toBe(403);
+      expect(resSub.data?.erro).toContain('não permite criar subpastas');
+
+      // Criar pasta duplicada na raiz ("Crachás" / "crachas") -> 400
+      const resDup1 = await callApi(handler, {
+        method: 'POST',
+        url: '/api/files/folders',
+        token: adminToken,
+        body: { name: 'Crachás' },
+      });
+      expect(resDup1.status).toBe(400);
+      expect(resDup1.data?.erro).toContain('já existe na raiz');
+
+      const resDup2 = await callApi(handler, {
+        method: 'POST',
+        url: '/api/files/folders',
+        token: supervisorAToken,
+        body: { name: '  crachas  ' },
+      });
+      expect(resDup2.status).toBe(400);
+
+      // Upload manual via /api/files/upload para Crachás -> 403 (antes de gravar no disco)
+      const beforeFiles = fs.readdirSync(db.uploadsDir);
+      const resUpload = await callApi(handler, {
+        method: 'POST',
+        url: '/api/files/upload',
+        token: adminToken,
+        headers: {
+          'x-file-name': encodeURIComponent('manual.png'),
+          'x-folder-id': crachasId,
+          'content-type': 'image/png',
+        },
+        bodyBuffer: VALID_PNG_BYTES,
+      });
+      expect(resUpload.status).toBe(403);
+      expect(resUpload.data?.erro).toContain('aba Crachás');
+      expect(fs.readdirSync(db.uploadsDir)).toEqual(beforeFiles);
+    });
+
+    it('restringe POST /api/crachas/save apenas para Admin e valida payload PNG e nome', async () => {
+      // Operador, Supervisor e Gerente -> 403
+      for (const token of [operadorToken, supervisorAToken, gerenteToken]) {
+        const res = await callApi(handler, {
+          method: 'POST',
+          url: '/api/crachas/save',
+          token,
+          body: {
+            name: 'Joao Teste',
+            roleLabel: 'GERENTE',
+            gender: 'masculino',
+            imageBase64: VALID_PNG_DATA_URL,
+          },
+        });
+        expect(res.status).toBe(403);
+      }
+
+      // Nome vazio / apenas caracteres inválidos -> 400
+      const resEmptyName = await callApi(handler, {
+        method: 'POST',
+        url: '/api/crachas/save',
+        token: adminToken,
+        body: {
+          name: '   <>:"/\\|?*   ',
+          roleLabel: 'GERENTE',
+          gender: 'feminino',
+          imageBase64: VALID_PNG_DATA_URL,
+        },
+      });
+      expect(resEmptyName.status).toBe(400);
+
+      // Data URL não-PNG -> 400
+      const resJpeg = await callApi(handler, {
+        method: 'POST',
+        url: '/api/crachas/save',
+        token: adminToken,
+        body: {
+          name: 'Maria Clara',
+          roleLabel: 'GERENTE',
+          gender: 'feminino',
+          imageBase64: `data:image/jpeg;base64,${Buffer.from('fake-jpeg').toString('base64')}`,
+        },
+      });
+      expect(resJpeg.status).toBe(400);
+
+      // Payload base64 que não tem assinatura PNG -> 400
+      const resNotPng = await callApi(handler, {
+        method: 'POST',
+        url: '/api/crachas/save',
+        token: adminToken,
+        body: {
+          name: 'Maria Clara',
+          roleLabel: 'GERENTE',
+          gender: 'feminino',
+          imageBase64: Buffer.from('not-a-png-file-at-all').toString('base64'),
+        },
+      });
+      expect(resNotPng.status).toBe(400);
+
+      // Admin com PNG válido -> 201
+      const resOk = await callApi(handler, {
+        method: 'POST',
+        url: '/api/crachas/save',
+        token: adminToken,
+        body: {
+          name: 'Maria Clara',
+          roleLabel: 'SUPERVISORA DIGITAL',
+          gender: 'feminino',
+          imageBase64: VALID_PNG_DATA_URL,
+        },
+      });
+      expect(resOk.status).toBe(201);
+      expect(resOk.data.folder.systemKey).toBe('crachas');
+      expect(resOk.data.file.name).toBe('MARIA CLARA.png');
+      expect(resOk.data.file.mimeType).toBe('image/png');
+      expect(fs.existsSync(path.join(db.uploadsDir, resOk.data.file.storagePath))).toBe(true);
+
+      // Alias /api/badges/save com base64 cru -> 201
+      const resAlias = await callApi(handler, {
+        method: 'POST',
+        url: '/api/badges/save',
+        token: adminToken,
+        body: {
+          name: 'Carlos Eduardo',
+          roleLabel: 'OPERADOR COMERCIAL',
+          gender: 'masculino',
+          imageBase64: VALID_PNG_BYTES.toString('base64'),
+        },
+      });
+      expect(resAlias.status).toBe(201);
+      expect(resAlias.data.file.name).toBe('CARLOS EDUARDO.png');
+    });
+
+    it('gera nomes em MAIÚSCULAS e preserva duplicados com sufixos (2), (3)', async () => {
+      const res1 = await callApi(handler, {
+        method: 'POST',
+        url: '/api/crachas/save',
+        token: adminToken,
+        body: {
+          name: '  Ana   Silva  ',
+          imageBase64: VALID_PNG_DATA_URL,
+        },
+      });
+      expect(res1.status).toBe(201);
+      expect(res1.data.file.name).toBe('ANA SILVA.png');
+
+      const res2 = await callApi(handler, {
+        method: 'POST',
+        url: '/api/crachas/save',
+        token: adminToken,
+        body: {
+          name: 'Ana Silva',
+          imageBase64: VALID_PNG_DATA_URL,
+        },
+      });
+      expect(res2.status).toBe(201);
+      expect(res2.data.file.name).toBe('ANA SILVA (2).png');
+
+      const res3 = await callApi(handler, {
+        method: 'POST',
+        url: '/api/crachas/save',
+        token: adminToken,
+        body: {
+          name: 'ana silva',
+          imageBase64: VALID_PNG_DATA_URL,
+        },
+      });
+      expect(res3.status).toBe(201);
+      expect(res3.data.file.name).toBe('ANA SILVA (3).png');
+    });
+
+    it('permite leitura/visualização/download dos crachás por Supervisor, Gerente e Admin, e exclusão do arquivo pelo Admin', async () => {
+      const resSave = await callApi(handler, {
+        method: 'POST',
+        url: '/api/crachas/save',
+        token: adminToken,
+        body: {
+          name: 'Lucas Ferreira',
+          imageBase64: VALID_PNG_DATA_URL,
+        },
+      });
+      expect(resSave.status).toBe(201);
+      const folderId = resSave.data.folder.id;
+      const fileId = resSave.data.file.id;
+
+      // Supervisor lista a pasta Crachás
+      const resSupList = await callApi(handler, {
+        method: 'GET',
+        url: `/api/files/items?folderId=${folderId}`,
+        token: supervisorAToken,
+      });
+      expect(resSupList.status).toBe(200);
+      expect(resSupList.data.currentFolder.systemKey).toBe('crachas');
+      expect(resSupList.data.files).toHaveLength(1);
+      expect(resSupList.data.files[0].id).toBe(fileId);
+
+      // Gerente visualiza (/view) e Supervisor baixa (/download) -> 200
+      const resView = await callApi(handler, {
+        method: 'GET',
+        url: `/api/files/${fileId}/view`,
+        token: gerenteToken,
+      });
+      expect(resView.status).toBe(200);
+      expect(resView.headers['content-type']).toBe('image/png');
+      expect(resView.rawBuffer.equals(VALID_PNG_BYTES)).toBe(true);
+
+      const resDownload = await callApi(handler, {
+        method: 'GET',
+        url: `/api/files/${fileId}/download`,
+        token: supervisorAToken,
+      });
+      expect(resDownload.status).toBe(200);
+      expect(resDownload.headers['content-disposition']).toContain('attachment;');
+      expect(resDownload.rawBuffer.equals(VALID_PNG_BYTES)).toBe(true);
+
+      // Supervisor não pode excluir o crachá -> 403
+      const resDelSup = await callApi(handler, {
+        method: 'DELETE',
+        url: `/api/files/${fileId}`,
+        token: supervisorAToken,
+      });
+      expect(resDelSup.status).toBe(403);
+
+      // Admin pode excluir o arquivo de crachá -> 200
+      const savedPath = path.join(db.uploadsDir, resSave.data.file.storagePath);
+      expect(fs.existsSync(savedPath)).toBe(true);
+
+      const resDelAdmin = await callApi(handler, {
+        method: 'DELETE',
+        url: `/api/files/${fileId}`,
+        token: adminToken,
+      });
+      expect(resDelAdmin.status).toBe(200);
+      expect(fs.existsSync(savedPath)).toBe(false);
+    });
   });
 });
 

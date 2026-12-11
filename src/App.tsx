@@ -56,6 +56,9 @@ const NotesHub = lazy(() =>
 const FilesHub = lazy(() =>
   import('./components/files/FilesHub').then((m) => ({ default: m.FilesHub }))
 );
+const BadgesHub = lazy(() =>
+  import('./components/badges/BadgesHub').then((m) => ({ default: m.BadgesHub }))
+);
 const SharedResourcePage = lazy(() =>
   import('./components/share/SharedResourcePage').then((m) => ({ default: m.SharedResourcePage }))
 );
@@ -270,6 +273,7 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
 
   // Navegação e Layout
   const [activeToolId, setActiveToolId] = useState<string>('relatorios');
+  const [filesInitialFolderId, setFilesInitialFolderId] = useState<string | null>(null);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
 
@@ -718,7 +722,12 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
             >
               {activeToolId === 'arquivos' && currentUser.role !== 'operador' ? (
                 <main className="container" style={{ maxWidth: '1480px', padding: '0 16px', boxSizing: 'border-box', width: '100%' }}>
-                  <FilesHub currentUser={currentUser} onNotify={notify} />
+                  <FilesHub
+                    currentUser={currentUser}
+                    onNotify={notify}
+                    initialFolderId={filesInitialFolderId}
+                    onInitialFolderConsumed={() => setFilesInitialFolderId(null)}
+                  />
                 </main>
               ) : activeToolId === 'historico' ? (
                 <main className="container" style={{ maxWidth: '1200px' }}>
@@ -777,6 +786,17 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
               ) : activeToolId === 'bases' && currentUser.role === 'admin' ? (
                 <main className="container" style={{ maxWidth: '1480px', padding: '0 16px' }}>
                   <BasesHub onNotify={notify} />
+                </main>
+              ) : activeToolId === 'crachas' && currentUser.role === 'admin' ? (
+                <main className="container" style={{ maxWidth: '1480px', padding: '0 16px', boxSizing: 'border-box', width: '100%' }}>
+                  <BadgesHub
+                    currentUser={currentUser}
+                    onNotify={notify}
+                    onOpenFilesTab={(folderId) => {
+                      setFilesInitialFolderId(folderId ?? null);
+                      setActiveToolId('arquivos');
+                    }}
+                  />
                 </main>
               ) : activeItem ? (
                 <ToolPlaceholder

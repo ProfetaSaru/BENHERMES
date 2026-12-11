@@ -1708,6 +1708,14 @@ describe('Links de Compartilhamento (Notas e Arquivos): Segurança, Atomicidade,
       const fkRow = migratedDb.db.prepare(`PRAGMA foreign_keys`).get() as { foreign_keys: number };
       expect(fkRow.foreign_keys).toBe(1);
 
+      // 2. Colunas is_system e system_key foram adicionadas em shared_folders
+      const folderCols = migratedDb.db
+        .prepare(`PRAGMA table_info(shared_folders)`)
+        .all() as Array<{ name: string }>;
+      expect(folderCols.map((c) => c.name)).toEqual(
+        expect.arrayContaining(['is_system', 'system_key'])
+      );
+
       // 3. Os 2 links legados foram preservados intactos
       const preserved = migratedDb.db
         .prepare(`SELECT id, resource_type, access_count, used_by_ip FROM share_links ORDER BY id ASC`)
@@ -1779,7 +1787,7 @@ describe('Links de Compartilhamento (Notas e Arquivos): Segurança, Atomicidade,
     }
   });
 
-  it('aplica RBAC A3 em pastas comuns, expõe canShare em /api/files/items e valida regras A1', async () => {
+  it('aplica RBAC A3 em pastas comuns, protege Crachás e subpastas exclusivamente para Admin (A2), expõe canShare em /api/files/items e valida regras A1', async () => {
     // 1. Pasta comum criada pelo Supervisor A
     const commonRes = await callApi(handler, {
       method: 'POST',
@@ -1789,9 +1797,22 @@ describe('Links de Compartilhamento (Notas e Arquivos): Segurança, Atomicidade,
     });
     expect(commonRes.status).toBe(201);
     const commonFolderId = commonRes.data.folder.id;
+    expect(commonRes.data.folder.isSystem).toBe(false);
+    expect(commonRes.data.folder.systemKey).toBeNull();
     expect(commonRes.data.folder.canShare).toBe(true);
 
-    // 2. Verifica canShare em GET /api/files/items
+    // 2. Pasta protegida do sistema "Crachás" (is_system=1, system_key='crachas') + subpasta criada por Supervisor A
+    const crachasId = db.ensureCrachasSystemFolder()!.id;
+    const nowIso = new Date().toISOString();
+    const subCrachasId = 'folder-sub-crachas-sup-a';
+    db.db
+      .prepare(
+        `INSERT INTO shared_folders (id, name, parent_id, user_id, is_system, system_key, created_at, updated_at)
+         VALUES (?, 'Crachás Equipe 2026', ?, ?, 0, NULL, ?, ?)`
+      )
+      .run(subCrachasId, crachasId, supervisorAId, nowIso, nowIso);
+
+    // 3. Verifica canShare em GET /api/files/items (raiz, dentro de Crachás e busca)
     const rootAsSupA = await callApi(handler, {
       method: 'GET',
       url: '/api/files/items',
@@ -1799,7 +1820,11 @@ describe('Links de Compartilhamento (Notas e Arquivos): Segurança, Atomicidade,
     });
     expect(rootAsSupA.status).toBe(200);
     const rootCommonSupA = rootAsSupA.data.folders.find((f: any) => f.id === commonFolderId);
+    const rootCrachasSupA = rootAsSupA.data.folders.find((f: any) => f.id === crachasId);
     expect(rootCommonSupA.canShare).toBe(true);
+    expect(rootCrachasSupA.isSystem).toBe(true);
+    expect(rootCrachasSupA.systemKey).toBe('crachas');
+    expect(rootCrachasSupA.canShare).toBe(false);
 
     const rootAsSupB = await callApi(handler, {
       method: 'GET',
@@ -1807,6 +1832,7 @@ describe('Links de Compartilhamento (Notas e Arquivos): Segurança, Atomicidade,
       token: supervisorBToken,
     });
     expect(rootAsSupB.data.folders.find((f: any) => f.id === commonFolderId).canShare).toBe(false);
+    expect(rootAsSupB.data.folders.find((f: any) => f.id === crachasId).canShare).toBe(false);
 
     const rootAsAdmin = await callApi(handler, {
       method: 'GET',
@@ -1814,6 +1840,33 @@ describe('Links de Compartilhamento (Notas e Arquivos): Segurança, Atomicidade,
       token: adminToken,
     });
     expect(rootAsAdmin.data.folders.find((f: any) => f.id === commonFolderId).canShare).toBe(true);
+    expect(rootAsAdmin.data.folders.find((f: any) => f.id === crachasId).canShare).toBe(true);
+
+    // Dentro de Crachás: currentFolder e subpasta herdam proteção
+    const insideCrachasSupA = await callApi(handler, {
+      method: 'GET',
+      url: `/api/files/items?folderId=${crachasId}`,
+      token: supervisorAToken,
+    });
+    expect(insideCrachasSupA.data.currentFolder.canShare).toBe(false);
+    expect(insideCrachasSupA.data.folders[0].id).toBe(subCrachasId);
+    expect(insideCrachasSupA.data.folders[0].canShare).toBe(false);
+
+    const insideCrachasAdmin = await callApi(handler, {
+      method: 'GET',
+      url: `/api/files/items?folderId=${crachasId}`,
+      token: adminToken,
+    });
+    expect(insideCrachasAdmin.data.currentFolder.canShare).toBe(true);
+    expect(insideCrachasAdmin.data.folders[0].canShare).toBe(true);
+
+    // Busca textual também respeita sys_tree
+    const searchSupA = await callApi(handler, {
+      method: 'GET',
+      url: '/api/files/items?search=Equipe',
+      token: supervisorAToken,
+    });
+    expect(searchSupA.data.folders.find((f: any) => f.id === subCrachasId).canShare).toBe(false);
 
     // 4. RBAC em pasta comum: autor (Sup A) e Admin conseguem; Sup B, Gerente e Operador -> 403
     const supACreateCommon = await callApi(handler, {
@@ -1886,6 +1939,67 @@ describe('Links de Compartilhamento (Notas e Arquivos): Segurança, Atomicidade,
       token: adminToken,
     });
     expect(adminRevokeCommon.status).toBe(200);
+
+    // 5. Proteção A2 em Crachás e subpasta sob Crachás: exclusivamente Admin
+    for (const protectedFolderId of [crachasId, subCrachasId]) {
+      for (const nonAdminToken of [supervisorAToken, supervisorBToken, gerenteToken, operadorAToken]) {
+        expect(
+          (
+            await callApi(handler, {
+              method: 'POST',
+              url: '/api/share-links',
+              token: nonAdminToken,
+              body: {
+                resourceType: 'folder',
+                resourceId: protectedFolderId,
+                mode: 'one_time',
+                permissions: { allowRead: true, allowCopy: false, allowDownload: true },
+                expiresIn: '1h',
+              },
+            })
+          ).status
+        ).toBe(403);
+
+        expect(
+          (
+            await callApi(handler, {
+              method: 'GET',
+              url: `/api/share-links?resourceType=folder&resourceId=${protectedFolderId}`,
+              token: nonAdminToken,
+            })
+          ).status
+        ).toBe(403);
+      }
+
+      const adminCreateProtected = await callApi(handler, {
+        method: 'POST',
+        url: '/api/share-links',
+        token: adminToken,
+        body: {
+          resourceType: 'folder',
+          resourceId: protectedFolderId,
+          mode: 'one_time',
+          permissions: { allowRead: true, allowCopy: false, allowDownload: true },
+          expiresIn: '1h',
+        },
+      });
+      expect(adminCreateProtected.status).toBe(201);
+
+      // Mesmo Supervisor A (autor da subpasta!) NÃO pode revogar link sob Crachás
+      const supATryRevoke = await callApi(handler, {
+        method: 'DELETE',
+        url: `/api/share-links/${adminCreateProtected.data.link.id}`,
+        token: supervisorAToken,
+      });
+      expect(supATryRevoke.status).toBe(403);
+
+      const adminRevokeProtected = await callApi(handler, {
+        method: 'DELETE',
+        url: `/api/share-links/${adminCreateProtected.data.link.id}`,
+        token: adminToken,
+      });
+      expect(adminRevokeProtected.status).toBe(200);
+    }
 
     // 6. Validações A1 específicas de pasta
     // Sem allowRead e sem allowDownload -> 400

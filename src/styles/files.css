@@ -592,3 +592,48 @@
   }
 }
 
+/* Pasta Exclusiva (Sistema / Crachás) */
+.folder-exclusive-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  align-self: flex-start;
+  margin-top: 0.28rem;
+  padding: 0.16rem 0.5rem;
+  border-radius: 9999px;
+  font-size: 0.69rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  background: var(--amber-soft, #fffbeb);
+  color: #b45309;
+  border: 1px solid var(--amber, #f59e0b);
+  white-space: nowrap;
+}
+
+:root[data-theme="dark"] .folder-exclusive-badge {
+  color: var(--amber, #fbbf24);
+}
+
+.table-item-name .folder-exclusive-badge {
+  margin-top: 0;
+}
+
+.files-exclusive-folder-banner {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.8rem 1rem;
+  border-radius: var(--radius-sm, 8px);
+  background: var(--blue-soft, #eff6ff);
+  border: 1px solid var(--blue, #3b82f6);
+  color: var(--ink, #0f172a);
+  font-size: 0.84rem;
+  line-height: 1.45;
+  animation: fadeIn 0.2s ease;
+}
+
+.files-exclusive-folder-banner-icon {
+  color: var(--blue, #2563eb);
+  flex-shrink: 0;
+}
+

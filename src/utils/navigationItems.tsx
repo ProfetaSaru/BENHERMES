@@ -11,6 +11,7 @@ import {
   FolderOpen,
   Trophy,
   Database,
+  IdCard,
 } from 'lucide-react';
 import { NavigationItem } from '../types/navigation';
 import { canSeeTool, UserRole } from '../types/auth';
@@ -81,6 +82,18 @@ export const getNavigationItems = (
       badgeVariant: 'primary',
       isReady: true,
       icon: <Database size={20} />,
+    },
+    {
+      id: 'crachas',
+      name: 'Crachás',
+      fullName: 'Gerador de Crachás',
+      shortName: 'Crachás',
+      description: 'Emissão de crachás padronizados BenConsig em PNG com salvamento automático na pasta exclusiva Crachás.',
+      category: 'automacoes',
+      badge: 'Admin',
+      badgeVariant: 'primary',
+      isReady: true,
+      icon: <IdCard size={20} />,
     },
     {
       id: 'whatsapp',

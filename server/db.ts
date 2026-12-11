@@ -89,6 +89,8 @@ export interface StoredSharedFolderRow {
   authorRole: UserRole;
   createdAt: string;
   updatedAt: string;
+  isSystem: boolean;
+  systemKey: string | null;
   canEdit?: boolean;
   canShare: boolean;
 }
@@ -202,6 +204,7 @@ export class AppDatabase {
     this.db = new DatabaseSync(resolvedPath);
     this.initSchema();
     this.seedInitialAdmin();
+    this.ensureCrachasSystemFolder();
   }
 
   private initSchema(): void {
@@ -304,6 +307,8 @@ export class AppDatabase {
         name TEXT NOT NULL,
         parent_id TEXT NULL,
         user_id TEXT NOT NULL,
+        is_system INTEGER NOT NULL DEFAULT 0,
+        system_key TEXT NULL,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         FOREIGN KEY (parent_id) REFERENCES shared_folders(id) ON DELETE CASCADE,
@@ -390,6 +395,17 @@ export class AppDatabase {
       this.db.exec(`ALTER TABLE drafts ADD COLUMN theme TEXT NOT NULL DEFAULT 'light';`);
     } catch {
       // Já existe
+    }
+
+    const folderCols = this.db
+      .prepare(`PRAGMA table_info(shared_folders)`)
+      .all() as Array<{ name: string }>;
+    const folderColNames = new Set(folderCols.map((c) => c.name));
+    if (!folderColNames.has('is_system')) {
+      this.db.exec(`ALTER TABLE shared_folders ADD COLUMN is_system INTEGER NOT NULL DEFAULT 0;`);
+    }
+    if (!folderColNames.has('system_key')) {
+      this.db.exec(`ALTER TABLE shared_folders ADD COLUMN system_key TEXT NULL;`);
     }
 
     this.migrateGeneratedBasesSchema();
@@ -1525,10 +1541,65 @@ export class AppDatabase {
   // Compartilhamento de Arquivos (/api/files)
   // ==========================================
 
-  private mapFolderRow(row: any, currentUser: PublicUser): StoredSharedFolderRow {
+  private isSystemProtectedFolder(folderId: string): boolean {
+    const row = this.db
+      .prepare(
+        `WITH RECURSIVE ancestors(id, parent_id, is_system, system_key, depth) AS (
+           SELECT id, parent_id, is_system, system_key, 0
+           FROM shared_folders
+           WHERE id = ?
+           UNION ALL
+           SELECT f.id, f.parent_id, f.is_system, f.system_key, a.depth + 1
+           FROM shared_folders f
+           JOIN ancestors a ON f.id = a.parent_id
+           WHERE a.depth < 64
+         )
+         SELECT 1 AS protected
+         FROM ancestors
+         WHERE is_system = 1 OR LOWER(COALESCE(system_key, '')) = 'crachas'
+         LIMIT 1`
+      )
+      .get(folderId) as { protected: number } | undefined;
+    return Boolean(row?.protected);
+  }
+
+  private getSystemProtectedFolderIds(): Set<string> {
+    const rows = this.db
+      .prepare(
+        `WITH RECURSIVE sys_tree(id, depth) AS (
+           SELECT id, 0
+           FROM shared_folders
+           WHERE is_system = 1 OR LOWER(COALESCE(system_key, '')) = 'crachas'
+           UNION ALL
+           SELECT f.id, s.depth + 1
+           FROM shared_folders f
+           JOIN sys_tree s ON f.parent_id = s.id
+           WHERE s.depth < 64
+         )
+         SELECT DISTINCT id FROM sys_tree`
+      )
+      .all() as Array<{ id: string }>;
+    return new Set(rows.map((r) => r.id));
+  }
+
+  private mapFolderRow(
+    row: any,
+    currentUser: PublicUser,
+    isSystemProtected?: boolean
+  ): StoredSharedFolderRow {
+    const isSystem = Boolean(row.is_system) || row.system_key === 'crachas';
+    const systemKey = row.system_key ?? null;
+    const protectedFolder =
+      isSystemProtected !== undefined
+        ? isSystemProtected
+        : isSystem ||
+          (typeof systemKey === 'string' && systemKey.toLowerCase() === 'crachas') ||
+          this.isSystemProtectedFolder(row.id);
     const canShare =
       currentUser.role === 'operador'
         ? false
+        : protectedFolder
+        ? currentUser.role === 'admin'
         : currentUser.role === 'admin' || currentUser.id === row.user_id;
 
     return {
@@ -1540,9 +1611,102 @@ export class AppDatabase {
       authorRole: row.author_role || 'supervisor',
       createdAt: row.created_at,
       updatedAt: row.updated_at,
-      canEdit: currentUser.role === 'admin' || currentUser.id === row.user_id,
+      isSystem,
+      systemKey,
+      canEdit: !isSystem && (currentUser.role === 'admin' || currentUser.id === row.user_id),
       canShare,
     };
+  }
+
+  public isProtectedSystemFolder(folderId: string | null | undefined): boolean {
+    if (!folderId) return false;
+    return this.isSystemProtectedFolder(folderId);
+  }
+
+  public ensureCrachasSystemFolder(): StoredSharedFolderRow | null {
+    const existing = this.db
+      .prepare(
+        `SELECT f.*, u.display_name AS author_name, u.role AS author_role
+         FROM shared_folders f
+         JOIN users u ON f.user_id = u.id
+         WHERE LOWER(COALESCE(f.system_key, '')) = 'crachas'
+         LIMIT 1`
+      )
+      .get() as any;
+    if (existing) {
+      return this.mapFolderRow(existing, { id: '', role: 'admin' } as PublicUser, true);
+    }
+
+    const legacyRoot = this.db
+      .prepare(
+        `SELECT f.*
+         FROM shared_folders f
+         WHERE f.parent_id IS NULL AND LOWER(f.name) IN ('crachás', 'crachas')
+         LIMIT 1`
+      )
+      .get() as any;
+
+    if (legacyRoot) {
+      const now = new Date().toISOString();
+      this.db
+        .prepare(
+          `UPDATE shared_folders
+           SET is_system = 1, system_key = 'crachas', name = 'Crachás', updated_at = ?
+           WHERE id = ?`
+        )
+        .run(now, legacyRoot.id);
+      const promoted = this.db
+        .prepare(
+          `SELECT f.*, u.display_name AS author_name, u.role AS author_role
+           FROM shared_folders f
+           JOIN users u ON f.user_id = u.id
+           WHERE f.id = ?`
+        )
+        .get(legacyRoot.id) as any;
+      return this.mapFolderRow(
+        promoted || {
+          ...legacyRoot,
+          is_system: 1,
+          system_key: 'crachas',
+          name: 'Crachás',
+          updated_at: now,
+        },
+        { id: '', role: 'admin' } as PublicUser,
+        true
+      );
+    }
+
+    const owner =
+      (this.db
+        .prepare(`SELECT id FROM users WHERE role = 'admin' ORDER BY created_at ASC LIMIT 1`)
+        .get() as { id: string } | undefined) ||
+      (this.db.prepare(`SELECT id FROM users ORDER BY created_at ASC LIMIT 1`).get() as
+        | { id: string }
+        | undefined);
+
+    if (!owner) {
+      return null;
+    }
+
+    const id = crypto.randomUUID();
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO shared_folders (id, name, parent_id, user_id, is_system, system_key, created_at, updated_at)
+         VALUES (?, 'Crachás', NULL, ?, 1, 'crachas', ?, ?)`
+      )
+      .run(id, owner.id, now, now);
+
+    const created = this.db
+      .prepare(
+        `SELECT f.*, u.display_name AS author_name, u.role AS author_role
+         FROM shared_folders f
+         JOIN users u ON f.user_id = u.id
+         WHERE f.id = ?`
+      )
+      .get(id) as any;
+    if (!created) return null;
+    return this.mapFolderRow(created, { id: '', role: 'admin' } as PublicUser, true);
   }
 
   private mapFileRow(row: any, currentUser: PublicUser): StoredSharedFileRow {
@@ -1592,7 +1756,9 @@ export class AppDatabase {
     folders: StoredSharedFolderRow[];
     files: StoredSharedFileRow[];
   } {
+    this.ensureCrachasSystemFolder();
     const term = (search || '').trim().toLowerCase();
+    const systemProtectedIds = this.getSystemProtectedFolderIds();
 
     // Se houver busca textual, pesquisa em todo o drive
     if (term) {
@@ -1602,7 +1768,7 @@ export class AppDatabase {
            FROM shared_folders f
            JOIN users u ON f.user_id = u.id
            WHERE LOWER(f.name) LIKE ?
-           ORDER BY f.name COLLATE NOCASE ASC`
+           ORDER BY COALESCE(f.is_system, 0) DESC, f.name COLLATE NOCASE ASC`
         )
         .all(`%${term}%`) as any[];
 
@@ -1619,7 +1785,9 @@ export class AppDatabase {
       return {
         currentFolder: null,
         breadcrumbs: [{ id: null, name: 'Início' }],
-        folders: folderRows.map((r) => this.mapFolderRow(r, currentUser)),
+        folders: folderRows.map((r) =>
+          this.mapFolderRow(r, currentUser, systemProtectedIds.has(r.id))
+        ),
         files: fileRows.map((r) => this.mapFileRow(r, currentUser)),
       };
     }
@@ -1638,7 +1806,7 @@ export class AppDatabase {
         )
         .get(targetFolderId) as any;
       if (row) {
-        currentFolder = this.mapFolderRow(row, currentUser);
+        currentFolder = this.mapFolderRow(row, currentUser, systemProtectedIds.has(row.id));
       }
     }
 
@@ -1651,7 +1819,7 @@ export class AppDatabase {
              FROM shared_folders f
              JOIN users u ON f.user_id = u.id
              WHERE f.parent_id = ?
-             ORDER BY f.name COLLATE NOCASE ASC`
+             ORDER BY COALESCE(f.is_system, 0) DESC, f.name COLLATE NOCASE ASC`
           )
           .all(targetFolderId) as any[])
       : (this.db
@@ -1660,7 +1828,7 @@ export class AppDatabase {
              FROM shared_folders f
              JOIN users u ON f.user_id = u.id
              WHERE f.parent_id IS NULL
-             ORDER BY f.name COLLATE NOCASE ASC`
+             ORDER BY COALESCE(f.is_system, 0) DESC, f.name COLLATE NOCASE ASC`
           )
           .all() as any[]);
 
@@ -1687,7 +1855,9 @@ export class AppDatabase {
     return {
       currentFolder,
       breadcrumbs,
-      folders: folderRows.map((r) => this.mapFolderRow(r, currentUser)),
+      folders: folderRows.map((r) =>
+        this.mapFolderRow(r, currentUser, systemProtectedIds.has(r.id))
+      ),
       files: fileRows.map((r) => this.mapFileRow(r, currentUser)),
     };
   }
@@ -1697,12 +1867,20 @@ export class AppDatabase {
     data: { name: string; parentId?: string | null }
   ): StoredSharedFolderRow {
     const name = (data.name || '').trim();
-    if (!name) throw new Error('O nome da pasta é obrigatório.');
+    if (!name) throw new ShareOperationError(400, 'O nome da pasta é obrigatório.');
 
     const parentId = data.parentId || null;
     if (parentId) {
       const parent = this.db.prepare(`SELECT id FROM shared_folders WHERE id = ?`).get(parentId);
-      if (!parent) throw new Error('Pasta pai não encontrada.');
+      if (!parent) throw new ShareOperationError(400, 'Pasta pai não encontrada.');
+      if (this.isProtectedSystemFolder(parentId)) {
+        throw new ShareOperationError(
+          403,
+          'A pasta "Crachás" é exclusiva para crachás gerados e não permite criar subpastas.'
+        );
+      }
+    } else if (['crachás', 'crachas'].includes(name.toLowerCase())) {
+      throw new ShareOperationError(400, 'A pasta exclusiva "Crachás" já existe na raiz.');
     }
 
     const id = crypto.randomUUID();
@@ -1733,13 +1911,24 @@ export class AppDatabase {
     newName: string
   ): StoredSharedFolderRow {
     const name = (newName || '').trim();
-    if (!name) throw new Error('O novo nome da pasta é obrigatório.');
+    if (!name) throw new ShareOperationError(400, 'O novo nome da pasta é obrigatório.');
 
     const folder = this.db.prepare(`SELECT * FROM shared_folders WHERE id = ?`).get(folderId) as any;
-    if (!folder) throw new Error('Pasta não encontrada.');
+    if (!folder) throw new ShareOperationError(404, 'Pasta não encontrada.');
+
+    if (
+      Boolean(folder.is_system) ||
+      folder.system_key === 'crachas' ||
+      this.isSystemProtectedFolder(folderId)
+    ) {
+      throw new ShareOperationError(
+        403,
+        'A pasta exclusiva "Crachás" é protegida pelo sistema e não pode ser renomeada.'
+      );
+    }
 
     if (currentUser.role !== 'admin' && folder.user_id !== currentUser.id) {
-      throw new Error('Você não tem permissão para renomear esta pasta.');
+      throw new ShareOperationError(403, 'Você não tem permissão para renomear esta pasta.');
     }
 
     const now = new Date().toISOString();
@@ -1796,10 +1985,21 @@ export class AppDatabase {
 
   public deleteSharedFolder(currentUser: PublicUser, folderId: string): { ok: boolean } {
     const folder = this.db.prepare(`SELECT * FROM shared_folders WHERE id = ?`).get(folderId) as any;
-    if (!folder) throw new Error('Pasta não encontrada.');
+    if (!folder) throw new ShareOperationError(404, 'Pasta não encontrada.');
+
+    if (
+      Boolean(folder.is_system) ||
+      folder.system_key === 'crachas' ||
+      this.isSystemProtectedFolder(folderId)
+    ) {
+      throw new ShareOperationError(
+        403,
+        'A pasta exclusiva "Crachás" é protegida pelo sistema e não pode ser excluída.'
+      );
+    }
 
     if (currentUser.role !== 'admin' && folder.user_id !== currentUser.id) {
-      throw new Error('Você não tem permissão para excluir esta pasta.');
+      throw new ShareOperationError(403, 'Você não tem permissão para excluir esta pasta.');
     }
 
     const subfolderRows = this.db
@@ -1869,7 +2069,13 @@ export class AppDatabase {
 
     if (folderId) {
       const parent = this.db.prepare(`SELECT id FROM shared_folders WHERE id = ?`).get(folderId);
-      if (!parent) throw new Error('Pasta de destino não encontrada.');
+      if (!parent) throw new ShareOperationError(400, 'Pasta de destino não encontrada.');
+      if (this.isProtectedSystemFolder(folderId)) {
+        throw new ShareOperationError(
+          403,
+          'A pasta "Crachás" é exclusiva. Gere e salve novos crachás através da aba Crachás.'
+        );
+      }
     }
 
     this.db
@@ -1966,6 +2172,112 @@ export class AppDatabase {
     return this.mapFileRow(row, currentUser || ({ id: '', role: 'operador' } as any));
   }
 
+  public saveCrachaBadgeFile(
+    currentUser: PublicUser,
+    params: {
+      name: string;
+      roleLabel?: string;
+      gender?: string;
+      pngBuffer: Buffer;
+    }
+  ): { file: StoredSharedFileRow; folder: StoredSharedFolderRow } {
+    if (currentUser.role !== 'admin') {
+      throw new ShareOperationError(403, 'Apenas o Admin pode gerar e salvar crachás.');
+    }
+
+    const baseName = String(params.name || '')
+      .replace(/[<>:"/\\|?*\x00-\x1F]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toUpperCase();
+
+    if (!baseName) {
+      throw new ShareOperationError(400, 'O nome do colaborador é obrigatório para salvar o crachá.');
+    }
+
+    const pngMagic = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+    const buf = params.pngBuffer;
+    const isPng =
+      Buffer.isBuffer(buf) &&
+      buf.length >= 8 &&
+      pngMagic.every((byte, idx) => buf[idx] === byte);
+
+    if (!isPng) {
+      throw new ShareOperationError(
+        400,
+        'Formato de imagem inválido. O crachá deve ser um arquivo PNG válido.'
+      );
+    }
+
+    const folder = this.ensureCrachasSystemFolder();
+    if (!folder) {
+      throw new ShareOperationError(
+        500,
+        'Não foi possível localizar ou criar a pasta exclusiva "Crachás".'
+      );
+    }
+
+    const existingRows = this.db
+      .prepare(`SELECT name FROM shared_files WHERE folder_id = ?`)
+      .all(folder.id) as Array<{ name: string }>;
+    const existingNames = new Set(
+      existingRows.map((r) => String(r.name || '').trim().toLowerCase())
+    );
+
+    let uniqueFileName = `${baseName}.png`;
+    if (existingNames.has(uniqueFileName.toLowerCase())) {
+      let counter = 2;
+      while (existingNames.has(`${baseName} (${counter}).png`.toLowerCase())) {
+        counter++;
+      }
+      uniqueFileName = `${baseName} (${counter}).png`;
+    }
+
+    const fileId = crypto.randomUUID();
+    const storageFilename = `${crypto.randomUUID()}.png`;
+    const targetPath = path.join(this.uploadsDir, storageFilename);
+    const now = new Date().toISOString();
+
+    fs.writeFileSync(targetPath, buf);
+    try {
+      this.db
+        .prepare(
+          `INSERT INTO shared_files (id, folder_id, name, original_name, storage_path, mime_type, size_bytes, user_id, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 'image/png', ?, ?, ?, ?)`
+        )
+        .run(
+          fileId,
+          folder.id,
+          uniqueFileName,
+          uniqueFileName,
+          storageFilename,
+          buf.length,
+          currentUser.id,
+          now,
+          now
+        );
+    } catch (err) {
+      try {
+        if (fs.existsSync(targetPath)) fs.unlinkSync(targetPath);
+      } catch {}
+      throw err;
+    }
+
+    const created = this.db
+      .prepare(
+        `SELECT f.*, u.display_name AS author_name, u.role AS author_role
+         FROM shared_files f
+         JOIN users u ON f.user_id = u.id
+         WHERE f.id = ?`
+      )
+      .get(fileId) as any;
+
+    return {
+      file: this.mapFileRow(created, currentUser),
+      folder,
+    };
+  }
+
   // ==========================================
   // Links de Compartilhamento (Notas e Arquivos)
   // ==========================================
@@ -2057,6 +2369,15 @@ export class AppDatabase {
         .get(resourceId) as { id: string; user_id: string } | undefined;
       if (!folder) {
         throw new ShareOperationError(404, 'Pasta não encontrada.');
+      }
+      if (this.isSystemProtectedFolder(folder.id)) {
+        if (user.role !== 'admin') {
+          throw new ShareOperationError(
+            403,
+            'Apenas o Administrador pode gerenciar links de compartilhamento para pastas protegidas do sistema.'
+          );
+        }
+        return;
       }
       if (user.role !== 'admin' && folder.user_id !== user.id) {
         throw new ShareOperationError(
@@ -2552,7 +2873,14 @@ export class AppDatabase {
         .get(existing.resourceId) as { id: string; user_id: string } | undefined;
 
       if (folderRow) {
-        if (user.role !== 'admin' && folderRow.user_id !== user.id) {
+        if (this.isSystemProtectedFolder(folderRow.id)) {
+          if (user.role !== 'admin') {
+            throw new ShareOperationError(
+              403,
+              'Apenas o Administrador pode revogar links de pastas protegidas do sistema.'
+            );
+          }
+        } else if (user.role !== 'admin' && folderRow.user_id !== user.id) {
           throw new ShareOperationError(
             403,
             'Apenas o autor da pasta ou o Administrador podem revogar este link.'

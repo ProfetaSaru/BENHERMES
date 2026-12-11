@@ -18,7 +18,7 @@ export const ROLE_LABELS: Record<UserRole, string> = {
   operador: 'Operador',
 };
 
-export const ADMIN_ONLY_TOOL_IDS = ['usuarios', 'escala', 'relatorio-ura', 'ranking', 'bases'] as const;
+export const ADMIN_ONLY_TOOL_IDS = ['usuarios', 'escala', 'relatorio-ura', 'ranking', 'bases', 'crachas'] as const;
 
 /**
  * Define quais abas cada perfil de login pode visualizar no menu.

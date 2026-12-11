@@ -215,7 +215,7 @@ function validateShareGrantRequest(
   const canonicalIp = getCanonicalClientIp(req);
   if (grant.tokenHashPrefix !== tokenHash.slice(0, 16) || grant.clientIp !== canonicalIp) {
     sendShareJson(res, 401, {
-      erro: 'Autorização de acesso não corresponde a este link ou origem.',
+      erro: 'Autorização de acesso inválida para este dispositivo ou link.',
       code: 'grant_invalid',
     });
     return null;
@@ -249,8 +249,15 @@ function validateShareGrantRequest(
     }
   }
 
-  // Validação rigorosa de vínculo com o recurso
-  if (grant.resourceType !== link.resourceType || grant.resourceId !== link.resourceId) {
+  if (link.mode === 'one_time' && !link.usedAt) {
+    sendShareJson(res, 401, {
+      erro: 'Autorização inválida para link ainda não desbloqueado.',
+      code: 'grant_invalid',
+    });
+    return null;
+  }
+
+  if (link.resourceType !== grant.resourceType || link.resourceId !== grant.resourceId) {
     sendShareJson(res, 401, {
       erro: 'Autorização de acesso inconsistente.',
       code: 'grant_invalid',
@@ -1686,6 +1693,13 @@ export function createApiHandler(
           const rawFolderId = req.headers['x-folder-id'] || urlObj.searchParams.get('folderId');
           const folderId = typeof rawFolderId === 'string' && rawFolderId.trim() ? rawFolderId.trim() : null;
 
+          if (folderId && appDb.isProtectedSystemFolder(folderId)) {
+            sendJson(res, 403, {
+              erro: 'A pasta "Crachás" é exclusiva. Gere e salve novos crachás através da aba Crachás.',
+            });
+            return true;
+          }
+
           const ext = path.extname(originalName).toLowerCase();
           if (BLOCKED_FILE_EXTENSIONS.has(ext)) {
             sendJson(res, 400, {
@@ -2117,6 +2131,63 @@ export function createApiHandler(
           } else {
             sendJson(res, 400, { erro: err.message || 'Erro ao revogar link de compartilhamento.' });
           }
+        }
+        return true;
+      }
+
+      // 16. Crachás (/api/crachas/save e alias /api/badges/save)
+      if ((pathname === '/api/crachas/save' || pathname === '/api/badges/save') && method === 'POST') {
+        if (currentUser.role !== 'admin') {
+          sendJson(res, 403, { erro: 'Apenas o Admin pode gerar e salvar crachás.' });
+          return true;
+        }
+
+        let body: any;
+        try {
+          body = await readJsonBody(req, 15 * 1024 * 1024);
+        } catch (err: any) {
+          sendJson(res, 400, { erro: err.message || 'Payload inválido.' });
+          return true;
+        }
+
+        const rawImage = typeof body?.imageBase64 === 'string' ? body.imageBase64.trim() : '';
+        if (!rawImage) {
+          sendJson(res, 400, { erro: 'A imagem do crachá em base64 é obrigatória.' });
+          return true;
+        }
+
+        let base64Payload = rawImage;
+        if (/^data:/i.test(rawImage)) {
+          const pngPrefixMatch = rawImage.match(/^data:image\/png;base64,(.+)$/i);
+          if (!pngPrefixMatch) {
+            sendJson(res, 400, {
+              erro: 'Formato de imagem inválido. O crachá deve ser um arquivo PNG válido.',
+            });
+            return true;
+          }
+          base64Payload = pngPrefixMatch[1];
+        }
+
+        const pngBuffer = Buffer.from(base64Payload.replace(/\s+/g, ''), 'base64');
+
+        try {
+          const result = appDb.saveCrachaBadgeFile(currentUser, {
+            name: String(body?.name || ''),
+            roleLabel: body?.roleLabel !== undefined ? String(body.roleLabel) : undefined,
+            gender: body?.gender !== undefined ? String(body.gender) : undefined,
+            pngBuffer,
+          });
+          sendJson(res, 201, result);
+        } catch (err: any) {
+          const status =
+            err instanceof ShareOperationError
+              ? err.status
+              : typeof err?.status === 'number'
+              ? err.status
+              : typeof err?.statusCode === 'number'
+              ? err.statusCode
+              : 400;
+          sendJson(res, status, { erro: err.message || 'Erro ao salvar crachá.' });
         }
         return true;
       }
