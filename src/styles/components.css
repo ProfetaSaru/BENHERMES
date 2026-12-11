@@ -2758,6 +2758,112 @@ pre {
   white-space: nowrap;
 }
 
+.users-status-filters {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.users-filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 6px 14px;
+  border-radius: var(--radius-full);
+  font-size: 0.8rem;
+  font-weight: 600;
+  background: var(--paper);
+  color: var(--muted);
+  border: 1px solid var(--line);
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.users-filter-pill:hover {
+  background: var(--paper-surface);
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+
+.users-filter-pill.active {
+  background: var(--yellow);
+  color: #000000;
+  border-color: var(--yellow);
+  box-shadow: 0 2px 6px rgba(250, 204, 21, 0.25);
+}
+
+.users-filter-pill .pill-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: var(--radius-full);
+  background: rgba(15, 23, 42, 0.08);
+}
+
+:root[data-theme="dark"] .users-filter-pill .pill-count {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.users-filter-pill.active .pill-count {
+  background: rgba(0, 0, 0, 0.2);
+  color: #000000;
+}
+
+.users-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--radius-full);
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.users-status-badge--active {
+  background: var(--green-soft);
+  color: var(--green);
+  border: 1px solid rgba(16, 185, 129, 0.3);
+}
+
+.users-status-badge--inactive {
+  background: var(--red-soft);
+  color: var(--red);
+  border: 1px solid rgba(239, 68, 68, 0.3);
+}
+
+.users-action-icon--activate {
+  color: var(--green);
+}
+
+.users-action-icon--deactivate {
+  color: var(--red);
+}
+
+.users-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 32px 16px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-md);
+  background: var(--paper-surface);
+  color: var(--muted);
+  text-align: center;
+}
+
+.users-empty-state p {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 500;
+}
+
 .user-edit-modal-form {
   display: flex;
   flex-direction: column;

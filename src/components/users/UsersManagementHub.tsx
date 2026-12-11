@@ -4,8 +4,8 @@ import {
   UserPlus,
   KeyRound,
   Trash2,
-  CheckCircle2,
-  XCircle,
+  UserCheck,
+  UserX,
   Edit3,
   Check,
   X,
@@ -16,6 +16,8 @@ import { AuthUser, ROLE_LABELS, UserRole } from '../../types/auth';
 import { NotificationType } from '../../types/task';
 import { apiRequest } from '../../utils/apiClient';
 import { Button } from '../common/Button';
+
+type UserStatusFilter = 'active' | 'inactive' | 'all';
 
 interface UsersManagementHubProps {
   currentUser: AuthUser;
@@ -28,6 +30,7 @@ export const UsersManagementHub: React.FC<UsersManagementHubProps> = ({
 }) => {
   const [users, setUsers] = useState<AuthUser[]>([]);
   const [loading, setLoading] = useState(true);
+  const [statusFilter, setStatusFilter] = useState<UserStatusFilter>('active');
 
   // Formulário de nova conta
   const [username, setUsername] = useState('');
@@ -73,6 +76,20 @@ export const UsersManagementHub: React.FC<UsersManagementHubProps> = ({
   }, [editingUser]);
 
   const supervisors = users.filter((u) => u.role === 'supervisor' && u.active);
+  const activeCount = users.filter((u) => u.active).length;
+  const inactiveCount = users.length - activeCount;
+  const filteredUsers = users.filter((u) => {
+    if (statusFilter === 'active') return u.active;
+    if (statusFilter === 'inactive') return !u.active;
+    return true;
+  });
+
+  const emptyStateMessage =
+    statusFilter === 'active'
+      ? 'Nenhuma conta ativa encontrada.'
+      : statusFilter === 'inactive'
+        ? 'Nenhuma conta inativada encontrada.'
+        : 'Nenhuma conta cadastrada.';
 
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -144,7 +161,7 @@ export const UsersManagementHub: React.FC<UsersManagementHubProps> = ({
 
   const handleToggleActive = async (u: AuthUser) => {
     if (u.id === currentUser.id) {
-      onNotify('Você não pode desativar sua própria conta.', 'error');
+      onNotify('Você não pode inativar sua própria conta.', 'error');
       return;
     }
     try {
@@ -153,7 +170,7 @@ export const UsersManagementHub: React.FC<UsersManagementHubProps> = ({
         body: { active: !u.active },
       });
       onNotify(
-        `Conta "${u.displayName}" ${!u.active ? 'ativada' : 'desativada'}.`,
+        `Conta "${u.displayName}" ${!u.active ? 'ativada' : 'inativada'}.`,
         'success'
       );
       await loadUsers();
@@ -328,10 +345,52 @@ export const UsersManagementHub: React.FC<UsersManagementHubProps> = ({
             <Users size={20} />
             Contas Cadastradas
           </h2>
+          <div className="users-status-filters" role="group" aria-label="Filtrar contas por status">
+            <button
+              type="button"
+              className={`users-filter-pill${statusFilter === 'active' ? ' active' : ''}`}
+              aria-pressed={statusFilter === 'active'}
+              onClick={() => setStatusFilter('active')}
+            >
+              Ativas
+              <span className="pill-count">{activeCount}</span>
+            </button>
+            <button
+              type="button"
+              className={`users-filter-pill${statusFilter === 'inactive' ? ' active' : ''}`}
+              aria-pressed={statusFilter === 'inactive'}
+              onClick={() => setStatusFilter('inactive')}
+            >
+              Inativadas
+              <span className="pill-count">{inactiveCount}</span>
+            </button>
+            <button
+              type="button"
+              className={`users-filter-pill${statusFilter === 'all' ? ' active' : ''}`}
+              aria-pressed={statusFilter === 'all'}
+              onClick={() => setStatusFilter('all')}
+            >
+              Ambas
+              <span className="pill-count">{users.length}</span>
+            </button>
+          </div>
         </div>
 
         {loading ? (
           <div className="formatter-field-sample">Carregando contas...</div>
+        ) : filteredUsers.length === 0 ? (
+          <div className="users-empty-state">
+            <p>{emptyStateMessage}</p>
+            {users.length > 0 && statusFilter !== 'all' && (
+              <Button
+                variant="secondary"
+                onClick={() => setStatusFilter('all')}
+                style={{ padding: '6px 14px', fontSize: '0.82rem' }}
+              >
+                Ver todas as contas
+              </Button>
+            )}
+          </div>
         ) : (
           <div className="users-table-scroll">
             <table className="users-table">
@@ -346,7 +405,7 @@ export const UsersManagementHub: React.FC<UsersManagementHubProps> = ({
                 </tr>
               </thead>
               <tbody>
-                {users.map((u) => {
+                {filteredUsers.map((u) => {
                   return (
                     <tr key={u.id}>
                       <td style={{ fontWeight: 600 }}>{u.displayName}</td>
@@ -367,9 +426,23 @@ export const UsersManagementHub: React.FC<UsersManagementHubProps> = ({
                       </td>
                       <td>
                         {u.active ? (
-                          <span className="badge badge-success">Ativo</span>
+                          <span
+                            className="users-status-badge users-status-badge--active"
+                            title="Ativo"
+                            aria-label="Ativo"
+                            style={{ padding: '6px' }}
+                          >
+                            <UserCheck size={16} aria-hidden="true" />
+                          </span>
                         ) : (
-                          <span className="badge badge-muted">Inativo</span>
+                          <span
+                            className="users-status-badge users-status-badge--inactive"
+                            title="Inativo"
+                            aria-label="Inativo"
+                            style={{ padding: '6px' }}
+                          >
+                            <UserX size={16} aria-hidden="true" />
+                          </span>
                         )}
                       </td>
                       <td className="users-col-actions">
@@ -381,18 +454,32 @@ export const UsersManagementHub: React.FC<UsersManagementHubProps> = ({
                             title="Editar dados da conta e redefinir senha"
                             style={{ padding: '6px 12px', fontSize: '0.8rem' }}
                           >
-                            Editar / Senha
+                            Editar
                           </Button>
                           {u.id !== currentUser.id && (
                             <>
                               <Button
                                 variant="secondary"
-                                icon={u.active ? <XCircle size={14} /> : <CheckCircle2 size={14} />}
+                                icon={
+                                  u.active ? (
+                                    <UserX
+                                      size={14}
+                                      className="users-action-icon--deactivate"
+                                      aria-hidden="true"
+                                    />
+                                  ) : (
+                                    <UserCheck
+                                      size={14}
+                                      className="users-action-icon--activate"
+                                      aria-hidden="true"
+                                    />
+                                  )
+                                }
                                 onClick={() => handleToggleActive(u)}
-                                title={u.active ? 'Desativar conta' : 'Ativar conta'}
+                                title={u.active ? 'Inativar conta' : 'Ativar conta'}
                                 style={{ padding: '6px 12px', fontSize: '0.8rem' }}
                               >
-                                {u.active ? 'Desativar' : 'Ativar'}
+                                {u.active ? 'Inativar' : 'Ativar'}
                               </Button>
                               <button
                                 type="button"
