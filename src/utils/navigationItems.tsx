@@ -17,7 +17,7 @@ import { canSeeTool, UserRole } from '../types/auth';
 export const getNavigationItems = (
   taskCount: number,
   savedReportsCount = 0,
-  role: UserRole = 'admin',
+  role: UserRole = 'operador',
   unreadNotesCount = 0
 ): NavigationItem[] => {
   const allItems: NavigationItem[] = [
@@ -40,8 +40,8 @@ export const getNavigationItems = (
       shortName: 'Escala',
       description: 'Sorteio diário das bases do Ativo entre os grupos dos supervisores.',
       category: 'automacoes',
-      badge: 'Novo',
-      badgeVariant: 'success',
+      badge: 'Admin',
+      badgeVariant: 'primary',
       isReady: true,
       icon: <Shuffle size={20} />,
     },
@@ -52,8 +52,8 @@ export const getNavigationItems = (
       shortName: 'URA',
       description: 'Relatório diário de produtividade da URA a partir das exportações do Argus e do Vanguard.',
       category: 'automacoes',
-      badge: 'Novo',
-      badgeVariant: 'success',
+      badge: 'Admin',
+      badgeVariant: 'primary',
       isReady: true,
       icon: <PhoneCall size={20} />,
     },
@@ -64,8 +64,8 @@ export const getNavigationItems = (
       shortName: 'Ranking',
       description: 'Ranking diário de contratos pagos com comentários, planilha e legenda do dia.',
       category: 'automacoes',
-      badge: 'Novo',
-      badgeVariant: 'success',
+      badge: 'Admin',
+      badgeVariant: 'primary',
       isReady: true,
       icon: <Trophy size={20} />,
     },

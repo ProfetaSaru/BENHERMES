@@ -453,12 +453,14 @@ export const App: React.FC = () => {
     return () => clearInterval(interval);
   }, [refreshUnreadNotes]);
 
-  const navItems = getNavigationItems(
-    tasks.length,
-    savedReports.length,
-    currentUser?.role || 'admin',
-    unreadNotesCount
-  );
+  const navItems = currentUser
+    ? getNavigationItems(
+        tasks.length,
+        savedReports.length,
+        currentUser.role,
+        unreadNotesCount
+      )
+    : [];
   const activeItem = navItems.find((item) => item.id === activeToolId) || navItems[0];
 
   const handleSaveReportQuick = (params: SaveReportParams) => {
@@ -640,7 +642,11 @@ export const App: React.FC = () => {
       <Sidebar
         items={navItems}
         activeToolId={activeToolId}
-        onSelectTool={setActiveToolId}
+        onSelectTool={(toolId) => {
+          if (canSeeTool(currentUser.role, toolId)) {
+            setActiveToolId(toolId);
+          }
+        }}
         isCollapsed={isSidebarCollapsed}
         onToggleCollapse={() => setIsSidebarCollapsed((prev) => !prev)}
         isMobileOpen={isMobileSidebarOpen}
@@ -651,13 +657,15 @@ export const App: React.FC = () => {
       />
 
       <div className="dashboard-main">
-        <TopNavbar
-          activeItem={activeItem}
-          onOpenMobileSidebar={() => setIsMobileSidebarOpen(true)}
-          taskCount={tasks.length}
-          currentUser={currentUser}
-          onLogout={handleLogout}
-        />
+        {activeItem && (
+          <TopNavbar
+            activeItem={activeItem}
+            onOpenMobileSidebar={() => setIsMobileSidebarOpen(true)}
+            taskCount={tasks.length}
+            currentUser={currentUser}
+            onLogout={handleLogout}
+          />
+        )}
 
         <div className="dashboard-content-area">
           {activeToolId === 'relatorios' || activeToolId === 'modelos' ? (
@@ -750,12 +758,12 @@ export const App: React.FC = () => {
                 <main className="container" style={{ maxWidth: '1480px', padding: '0 16px' }}>
                   <RankingHub onNotify={notify} usuario={currentUser.displayName || currentUser.username} />
                 </main>
-              ) : (
+              ) : activeItem ? (
                 <ToolPlaceholder
                   tool={activeItem}
                   onBackToReports={() => setActiveToolId('relatorios')}
                 />
-              )}
+              ) : null}
             </Suspense>
           )}
         </div>

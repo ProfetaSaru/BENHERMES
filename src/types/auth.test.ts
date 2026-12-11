@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  ADMIN_ONLY_TOOL_IDS,
   canSeeTool,
   canManageWhatsappMaintenance,
   canDeleteWhatsappItems,
@@ -61,6 +62,33 @@ describe('RBAC e Visibilidade de Abas por Perfil', () => {
     expect(ids).not.toContain('arquivos');
     expect(canManageWhatsappMaintenance('operador')).toBe(false);
     expect(canDeleteWhatsappItems('operador')).toBe(false);
+  });
+
+  it('restringe Escala, URA, Ranking e Usuários exclusivamente para Admin e padroniza os badges', () => {
+    expect(ADMIN_ONLY_TOOL_IDS).toEqual(['usuarios', 'escala', 'relatorio-ura', 'ranking']);
+
+    for (const toolId of ['escala', 'relatorio-ura', 'ranking'] as const) {
+      expect(canSeeTool('admin', toolId)).toBe(true);
+      expect(canSeeTool('gerente', toolId)).toBe(false);
+      expect(canSeeTool('supervisor', toolId)).toBe(false);
+      expect(canSeeTool('operador', toolId)).toBe(false);
+    }
+
+    const adminItems = getNavigationItems(0, 0, 'admin');
+    for (const toolId of ['escala', 'relatorio-ura', 'ranking'] as const) {
+      const item = adminItems.find((i) => i.id === toolId);
+      expect(item).toBeDefined();
+      expect(item?.badge).toBe('Admin');
+      expect(item?.badgeVariant).toBe('primary');
+    }
+  });
+
+  it('falha fechado (least privilege) quando getNavigationItems é chamado sem role explícito', () => {
+    const defaultIds = getNavigationItems(0, 0).map((i) => i.id);
+    expect(defaultIds).not.toContain('escala');
+    expect(defaultIds).not.toContain('relatorio-ura');
+    expect(defaultIds).not.toContain('ranking');
+    expect(defaultIds).not.toContain('usuarios');
   });
 
   it('restringe modelos de relatórios para operador exclusivamente para atividades e tma', () => {
