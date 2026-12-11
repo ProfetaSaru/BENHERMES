@@ -30,6 +30,7 @@ export interface SharedFolder {
   createdAt: string;
   updatedAt: string;
   canEdit?: boolean;
+  canShare?: boolean;
 }
 
 export interface SharedFile {

@@ -3,7 +3,8 @@ import { useTasks } from './hooks/useTasks';
 import { useTaskForm } from './hooks/useTaskForm';
 import { useNotification } from './hooks/useNotification';
 import { AvisoFlutuante, avisoFlutuanteNaTela } from './components/common/AvisoFlutuante';
-import { useTheme } from './hooks/useTheme';
+import { useTheme, ThemeMode } from './hooks/useTheme';
+import { extractShareTokenFromPathname } from './types/shareLinks';
 import {
   useSavedReports,
   getFormattedTime,
@@ -55,6 +56,9 @@ const NotesHub = lazy(() =>
 const FilesHub = lazy(() =>
   import('./components/files/FilesHub').then((m) => ({ default: m.FilesHub }))
 );
+const SharedResourcePage = lazy(() =>
+  import('./components/share/SharedResourcePage').then((m) => ({ default: m.SharedResourcePage }))
+);
 
 interface ServerUserDrafts {
   activeTemplateId: string;
@@ -64,8 +68,17 @@ interface ServerUserDrafts {
   theme?: 'light' | 'dark';
 }
 
-export const App: React.FC = () => {
-  const { theme, setTheme, toggleTheme } = useTheme();
+interface AuthenticatedDashboardProps {
+  theme: ThemeMode;
+  setTheme: (theme: ThemeMode) => void;
+  toggleTheme: () => void;
+}
+
+const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
+  theme,
+  setTheme,
+  toggleTheme,
+}) => {
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [authChecking, setAuthChecking] = useState<boolean>(true);
   const [draftsHydratedForUser, setDraftsHydratedForUser] = useState<string | null>(null);
@@ -796,6 +809,64 @@ export const App: React.FC = () => {
         onClearData={handleConfirmNewReportClearData}
       />
     </div>
+  );
+};
+
+export const App: React.FC = () => {
+  const { theme, setTheme, toggleTheme } = useTheme();
+  const [pathname, setPathname] = useState<string>(() =>
+    typeof window !== 'undefined' ? window.location.pathname : '/'
+  );
+
+  useEffect(() => {
+    const handlePopState = () => {
+      setPathname(window.location.pathname);
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  const shareToken = extractShareTokenFromPathname(pathname);
+
+  const handleGoHome = useCallback(() => {
+    window.history.pushState({}, '', '/');
+    setPathname('/');
+  }, []);
+
+  if (shareToken) {
+    return (
+      <Suspense
+        fallback={
+          <div
+            style={{
+              minHeight: '100vh',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              background: 'var(--bg-page)',
+              color: 'var(--muted)',
+            }}
+          >
+            Carregando conteúdo compartilhado...
+          </div>
+        }
+      >
+        <SharedResourcePage
+          token={shareToken}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          onGoHome={handleGoHome}
+        />
+      </Suspense>
+    );
+  }
+
+  return (
+    <AuthenticatedDashboard
+      theme={theme}
+      setTheme={setTheme}
+      toggleTheme={toggleTheme}
+    />
   );
 };
 

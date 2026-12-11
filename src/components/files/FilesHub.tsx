@@ -25,11 +25,14 @@ import {
   AlertTriangle,
   HardDrive,
   Loader2,
+  Share2,
 } from 'lucide-react';
 import { SharedFolder, SharedFile, SharedBreadcrumb, FolderStats } from '../../types/navigation';
 import { AuthUser, ROLE_LABELS } from '../../types/auth';
+import { getShareFilePreviewInfo } from '../../types/shareLinks';
 import { apiRequest, getStoredAuthToken } from '../../utils/apiClient';
-interface FilesHubProps {
+import { ShareLinkModal } from '../share/ShareLinkModal';
+export interface FilesHubProps {
   currentUser: AuthUser;
   onNotify: (message: string, type: 'success' | 'error' | '') => void;
 }
@@ -153,7 +156,7 @@ function getFileMeta(fileName: string, mimeType: string) {
     previewable: false,
   };
 }
-export const FilesHub: React.FC<FilesHubProps> = ({ currentUser: _currentUser, onNotify }) => {
+export const FilesHub: React.FC<FilesHubProps> = ({ currentUser, onNotify }) => {
   const [currentFolderId, setCurrentFolderId] = useState<string | null>(null);
   const [currentFolder, setCurrentFolder] = useState<SharedFolder | null>(null);
   const [breadcrumbs, setBreadcrumbs] = useState<SharedBreadcrumb[]>([{ id: null, name: 'Início' }]);
@@ -184,6 +187,34 @@ export const FilesHub: React.FC<FilesHubProps> = ({ currentUser: _currentUser, o
   } | null>(null);
   const [deletingFile, setDeletingFile] = useState<SharedFile | null>(null);
   const [previewFile, setPreviewFile] = useState<SharedFile | null>(null);
+  const [shareTarget, setShareTarget] = useState<{
+    resourceType: 'file' | 'folder';
+    resourceId: string;
+    resourceTitle: string;
+    resourcePreviewable?: boolean;
+  } | null>(null);
+
+  const canShareFolder = (folder: SharedFolder): boolean => {
+    if (typeof folder.canShare === 'boolean') return folder.canShare;
+    return currentUser.role === 'admin' || Boolean(folder.canEdit);
+  };
+
+  const openShareFolderModal = (folder: SharedFolder) => {
+    setShareTarget({
+      resourceType: 'folder',
+      resourceId: folder.id,
+      resourceTitle: folder.name,
+    });
+  };
+
+  const openShareFileModal = (file: SharedFile) => {
+    setShareTarget({
+      resourceType: 'file',
+      resourceId: file.id,
+      resourceTitle: file.name,
+      resourcePreviewable: getShareFilePreviewInfo(file.name, file.mimeType).previewable,
+    });
+  };
   // Carrega itens da pasta atual ou da busca
   const loadItems = useCallback(
     async (folderId: string | null, search = '') => {
@@ -513,6 +544,18 @@ export const FilesHub: React.FC<FilesHubProps> = ({ currentUser: _currentUser, o
             </React.Fragment>
           );
         })}
+        {currentFolder && canShareFolder(currentFolder) && (
+          <button
+            type="button"
+            className="btn-file-action btn-file-secondary"
+            style={{ marginLeft: 'auto', padding: '0.35rem 0.7rem', fontSize: '0.78rem' }}
+            title="Compartilhar pasta"
+            onClick={() => openShareFolderModal(currentFolder)}
+          >
+            <Share2 size={14} />
+            <span>Compartilhar pasta</span>
+          </button>
+        )}
       </nav>
       {/* Banner de Upload em Andamento */}
       {uploading && (
@@ -590,6 +633,16 @@ export const FilesHub: React.FC<FilesHubProps> = ({ currentUser: _currentUser, o
                         className="folder-card-actions"
                         onClick={(e) => e.stopPropagation()}
                       >
+                        {canShareFolder(folder) && (
+                          <button
+                            type="button"
+                            className="btn-icon-subtle"
+                            title="Compartilhar pasta"
+                            onClick={() => openShareFolderModal(folder)}
+                          >
+                            <Share2 size={14} />
+                          </button>
+                        )}
                         {folder.canEdit && (
                           <>
                             <button
@@ -680,6 +733,14 @@ export const FilesHub: React.FC<FilesHubProps> = ({ currentUser: _currentUser, o
                                 <button
                                   type="button"
                                   className="btn-icon-subtle"
+                                  title="Compartilhar Arquivo"
+                                  onClick={() => openShareFileModal(file)}
+                                >
+                                  <Share2 size={15} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn-icon-subtle"
                                   title="Renomear Arquivo"
                                   onClick={() =>
                                     handleStartRename({
@@ -742,30 +803,44 @@ export const FilesHub: React.FC<FilesHubProps> = ({ currentUser: _currentUser, o
                     <td>{folder.authorName}</td>
                     <td>{formatDateTime(folder.createdAt)}</td>
                     <td style={{ textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
-                      {folder.canEdit && (
+                      {(canShareFolder(folder) || folder.canEdit) && (
                         <div style={{ display: 'inline-flex', gap: '0.2rem' }}>
-                          <button
-                            type="button"
-                            className="btn-icon-subtle"
-                            title="Renomear"
-                            onClick={() =>
-                              handleStartRename({
-                                id: folder.id,
-                                type: 'folder',
-                                name: folder.name,
-                              })
-                            }
-                          >
-                            <Edit2 size={14} />
-                          </button>
-                          <button
-                            type="button"
-                            className="btn-icon-subtle btn-icon-danger"
-                            title="Excluir"
-                            onClick={() => void handleStartDeleteFolder(folder)}
-                          >
-                            <Trash2 size={14} />
-                          </button>
+                          {canShareFolder(folder) && (
+                            <button
+                              type="button"
+                              className="btn-icon-subtle"
+                              title="Compartilhar pasta"
+                              onClick={() => openShareFolderModal(folder)}
+                            >
+                              <Share2 size={14} />
+                            </button>
+                          )}
+                          {folder.canEdit && (
+                            <>
+                              <button
+                                type="button"
+                                className="btn-icon-subtle"
+                                title="Renomear"
+                                onClick={() =>
+                                  handleStartRename({
+                                    id: folder.id,
+                                    type: 'folder',
+                                    name: folder.name,
+                                  })
+                                }
+                              >
+                                <Edit2 size={14} />
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-icon-subtle btn-icon-danger"
+                                title="Excluir"
+                                onClick={() => void handleStartDeleteFolder(folder)}
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            </>
+                          )}
                         </div>
                       )}
                     </td>
@@ -807,6 +882,14 @@ export const FilesHub: React.FC<FilesHubProps> = ({ currentUser: _currentUser, o
                           </button>
                           {file.canEdit && (
                             <>
+                              <button
+                                type="button"
+                                className="btn-icon-subtle"
+                                title="Compartilhar"
+                                onClick={() => openShareFileModal(file)}
+                              >
+                                <Share2 size={15} />
+                              </button>
                               <button
                                 type="button"
                                 className="btn-icon-subtle"
@@ -1115,6 +1198,20 @@ export const FilesHub: React.FC<FilesHubProps> = ({ currentUser: _currentUser, o
                 {previewFile.name}
               </span>
               <div className="preview-modal-actions">
+                {previewFile.canEdit && (
+                  <button
+                    type="button"
+                    className="btn-file-action btn-file-secondary"
+                    onClick={() => {
+                      const target = previewFile;
+                      setPreviewFile(null);
+                      openShareFileModal(target);
+                    }}
+                  >
+                    <Share2 size={15} />
+                    Compartilhar
+                  </button>
+                )}
                 <button
                   type="button"
                   className="btn-file-action btn-file-primary"
@@ -1150,6 +1247,16 @@ export const FilesHub: React.FC<FilesHubProps> = ({ currentUser: _currentUser, o
           </div>
         </div>
       )}
+      {/* MODAL: COMPARTILHAMENTO DE ARQUIVO OU PASTA */}
+      <ShareLinkModal
+        isOpen={Boolean(shareTarget)}
+        resourceType={shareTarget?.resourceType || 'file'}
+        resourceId={shareTarget?.resourceId || ''}
+        resourceTitle={shareTarget?.resourceTitle || ''}
+        resourcePreviewable={shareTarget?.resourcePreviewable ?? false}
+        onClose={() => setShareTarget(null)}
+        onNotify={(msg, type) => onNotify(msg, type === 'info' ? '' : (type || ''))}
+      />
     </div>
   );
 };
