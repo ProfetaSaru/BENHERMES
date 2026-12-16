@@ -17,6 +17,8 @@ import './styles/senhas.css';
 import './styles/whatsapp.css';
 import './styles/files.css';
 import './styles/tasks.css';
+import './styles/gestao.css';
+import './styles/dashboard.css';
 import './styles/share.css';
 
 ReactDOM.createRoot(document.getElementById('root')!).render(

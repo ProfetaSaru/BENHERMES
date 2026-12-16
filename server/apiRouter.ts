@@ -11,6 +11,8 @@ import {
   type PublicUser,
   type StoredShareLinkRow,
 } from './db.ts';
+import { handleGestaoRoutes } from './gestaoRoutes.ts';
+import { buildDashboardSummary } from './dashboardService.ts';
 import {
   isValidTaskStatus,
   type TaskStatus,
@@ -65,6 +67,12 @@ import { chavesDoAmbiente, gerarComentarios, limparEntrada, provedoresDoAmbiente
 import type { ConfigRanking } from './ranking/tipos.ts';
 import { criarCofre, type Cofre } from './senhas/cripto.ts';
 import { ErroSenhas, SenhasServico } from './senhas/servico.ts';
+import {
+  NOVO_COLABORADOR_CATALOG_STATE_KEY,
+  getDefaultNovoColaboradorCatalog,
+  sanitizeNovoColaboradorCatalog,
+  validateNovoColaboradorCatalogPayload,
+} from '../src/utils/novoColaboradorItems.ts';
 
 const MAX_BODY_BYTES = 5 * 1024 * 1024; // 5 MB (para mapas/relatórios grandes)
 // O mapa do WhatsApp guarda 12 meses de histórico: com ~50 eventos por dia passa de 5 MB
@@ -1072,6 +1080,13 @@ export function createApiHandler(
         return true;
       }
 
+      // 4.08 Resumo do Dashboard Inicial (/api/dashboard/summary)
+      if (pathname === '/api/dashboard/summary' && method === 'GET') {
+        const summary = buildDashboardSummary(appDb, currentUser, integracao);
+        sendJson(res, 200, { summary });
+        return true;
+      }
+
       // 4.1 Auth: Alteração da Própria Senha
       if (pathname === '/api/auth/password' && method === 'PUT') {
         const body = await readJsonBody(req);
@@ -1563,6 +1578,36 @@ export function createApiHandler(
         return true;
       }
 
+      // 12a. Catálogo global de sistemas do relatório Novo Colaborador (/api/novo-colaborador/sistemas)
+      if (pathname === '/api/novo-colaborador/sistemas' && (method === 'GET' || method === 'PUT')) {
+        if (currentUser.role === 'operador') {
+          sendJson(res, 403, {
+            erro: 'Operadores não têm acesso ao catálogo de sistemas do Novo Colaborador.',
+          });
+          return true;
+        }
+
+        if (method === 'GET') {
+          const stored = appDb.getAppState<unknown>(NOVO_COLABORADOR_CATALOG_STATE_KEY, null);
+          const sistemas = Array.isArray(stored)
+            ? sanitizeNovoColaboradorCatalog(stored)
+            : getDefaultNovoColaboradorCatalog();
+          sendJson(res, 200, { sistemas });
+          return true;
+        }
+
+        const body = await readJsonBody(req);
+        const validation = validateNovoColaboradorCatalogPayload(body);
+        if (!validation.valid) {
+          sendJson(res, 400, { erro: validation.error });
+          return true;
+        }
+
+        appDb.setAppState(NOVO_COLABORADOR_CATALOG_STATE_KEY, validation.sistemas);
+        sendJson(res, 200, { sistemas: validation.sistemas });
+        return true;
+      }
+
       // 13. Anotações (/api/notes)
       if (pathname === '/api/notes' && method === 'GET') {
         const filterUserId = urlObj.searchParams.get('userId') || undefined;
@@ -1988,19 +2033,7 @@ export function createApiHandler(
       }
 
       if (pathname === '/api/tasks' && method === 'POST') {
-        const body = await readJsonBody(req);
-        try {
-          // createdById é sempre extraído da sessão autenticada (currentUser), nunca do body
-          const task = appDb.createAssignedTask(currentUser, {
-            title: body?.title,
-            description: body?.description,
-            durationMinutes: body?.durationMinutes,
-            assigneeId: body?.assigneeId,
-          });
-          sendJson(res, 201, { task });
-        } catch (err: any) {
-          sendJson(res, getErrorStatus(err, 400), { erro: err.message || 'Erro ao criar tarefa.' });
-        }
+        sendJson(res, 403, { erro: 'A criação de tarefas deve ser feita exclusivamente pela aba de Gestão.' });
         return true;
       }
 
@@ -2029,6 +2062,7 @@ export function createApiHandler(
                 if ('durationMinutes' in body) updates.durationMinutes = body.durationMinutes;
                 if ('assigneeId' in body) updates.assigneeId = body.assigneeId;
                 if ('status' in body) updates.status = body.status;
+                if ('kanbanColumn' in body) updates.kanbanColumn = body.kanbanColumn;
               }
               const task = appDb.updateAssignedTask(taskId, currentUser, updates);
               sendJson(res, 200, { task });
@@ -2402,6 +2436,20 @@ export function createApiHandler(
           sendJson(res, getErrorStatus(err, 400), { erro: err.message || 'Erro ao salvar crachá.' });
         }
         return true;
+      }
+
+      if (pathname === '/api/gestao' || pathname.startsWith('/api/gestao/')) {
+        return handleGestaoRoutes({
+          req,
+          res,
+          urlObj,
+          pathname,
+          method,
+          currentUser,
+          gestaoDb: appDb.gestao,
+          readJsonBody,
+          sendJson,
+        });
       }
 
       sendJson(res, 404, { erro: `Rota de API não encontrada: ${method} ${pathname}` });

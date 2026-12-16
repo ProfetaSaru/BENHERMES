@@ -26,6 +26,9 @@ import { renderTemplate } from './utils/markdownTemplateParser';
 import { apiRequest, setStoredAuthToken } from './utils/apiClient';
 
 // Lazy loading das ferramentas secundárias para otimização de bundle e code-splitting
+const DashboardHub = lazy(() =>
+  import('./components/dashboard/DashboardHub').then((m) => ({ default: m.DashboardHub }))
+);
 const ReportsHistoryHub = lazy(() =>
   import('./components/history/ReportsHistoryHub').then((m) => ({ default: m.ReportsHistoryHub }))
 );
@@ -61,6 +64,9 @@ const AssignedTasksHub = lazy(() =>
 );
 const BadgesHub = lazy(() =>
   import('./components/badges/BadgesHub').then((m) => ({ default: m.BadgesHub }))
+);
+const GestaoHub = lazy(() =>
+  import('./components/gestao/GestaoHub').then((m) => ({ default: m.GestaoHub }))
 );
 const SharedResourcePage = lazy(() =>
   import('./components/share/SharedResourcePage').then((m) => ({ default: m.SharedResourcePage }))
@@ -276,7 +282,7 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
   const [isClearModalOpen, setIsClearModalOpen] = useState(false);
 
   // Navegação e Layout
-  const [activeToolId, setActiveToolId] = useState<string>('relatorios');
+  const [activeToolId, setActiveToolId] = useState<string>('dashboard');
   const [filesInitialFolderId, setFilesInitialFolderId] = useState<string | null>(null);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
@@ -284,13 +290,17 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
   // Garante que a aba ativa seja permitida para o perfil logado
   useEffect(() => {
     if (currentUser && !canSeeTool(currentUser.role, activeToolId)) {
-      setActiveToolId('relatorios');
+      setActiveToolId('dashboard');
     }
   }, [currentUser, activeToolId]);
 
-  // Atualiza a lista de relatórios sempre que abrir a aba Histórico
+  // Atualiza a lista de relatórios sempre que abrir a aba Histórico ou Gestão (Calendário)
   useEffect(() => {
-    if (currentUser && activeToolId === 'historico') {
+    if (
+      currentUser &&
+      (activeToolId === 'historico' ||
+        (activeToolId === 'gestao' && canSeeTool(currentUser.role, 'gestao')))
+    ) {
       void refreshReports();
     }
   }, [currentUser, activeToolId, refreshReports]);
@@ -672,7 +682,7 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
         onLoginSuccess={(user) => {
           clearWorkingReportState();
           setCurrentUser(user);
-          setActiveToolId('relatorios');
+          setActiveToolId('dashboard');
         }}
         theme={theme}
         onToggleTheme={toggleTheme}
@@ -743,7 +753,21 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
                 </div>
               }
             >
-              {activeToolId === 'arquivos' && currentUser.role !== 'operador' ? (
+              {activeToolId === 'dashboard' ? (
+                <main className="container" style={{ maxWidth: '1480px', padding: '0 16px', boxSizing: 'border-box', width: '100%' }}>
+                  <DashboardHub
+                    currentUser={currentUser}
+                    onSelectTool={(toolId) => {
+                      if (canSeeTool(currentUser.role, toolId)) {
+                        setActiveToolId(toolId);
+                      }
+                    }}
+                    onNotify={notify}
+                    liveDraftTaskCount={tasks.length}
+                    liveTemplateTitle={templateControls.activeTemplate.title}
+                  />
+                </main>
+              ) : activeToolId === 'arquivos' && currentUser.role !== 'operador' ? (
                 <main className="container" style={{ maxWidth: '1480px', padding: '0 16px', boxSizing: 'border-box', width: '100%' }}>
                   <FilesHub
                     currentUser={currentUser}
@@ -771,6 +795,11 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
                     currentUser={currentUser}
                     onNotify={notify}
                     onPendingCountChanged={refreshPendingAssignedTasks}
+                    onNavigateToGestao={
+                      canSeeTool(currentUser.role, 'gestao')
+                        ? () => setActiveToolId('gestao')
+                        : undefined
+                    }
                   />
                 </main>
               ) : activeToolId === 'anotacoes' ? (
@@ -817,6 +846,15 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
               ) : activeToolId === 'bases' && currentUser.role === 'admin' ? (
                 <main className="container" style={{ maxWidth: '1480px', padding: '0 16px' }}>
                   <BasesHub onNotify={notify} />
+                </main>
+              ) : activeToolId === 'gestao' && canSeeTool(currentUser.role, 'gestao') ? (
+                <main className="container" style={{ maxWidth: '1480px', padding: '0 16px', boxSizing: 'border-box', width: '100%' }}>
+                  <GestaoHub
+                    currentUser={currentUser}
+                    savedReports={savedReports}
+                    onNotify={notify}
+                    onDemandsChanged={refreshPendingAssignedTasks}
+                  />
                 </main>
               ) : activeToolId === 'crachas' && currentUser.role === 'admin' ? (
                 <main className="container" style={{ maxWidth: '1480px', padding: '0 16px', boxSizing: 'border-box', width: '100%' }}>

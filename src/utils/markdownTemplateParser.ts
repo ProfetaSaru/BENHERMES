@@ -1,3 +1,7 @@
+import {
+  NovoColaboradorLoginItem,
+  resolveNovoColaboradorItems,
+} from './novoColaboradorItems';
 import { Task } from '../types/task';
 import {
   MarkdownTemplateMeta,
@@ -422,19 +426,27 @@ function hasFilledValue(value?: string): boolean {
   return typeof value === 'string' && value.trim().length > 0;
 }
 
-function resolveNovoColaboradorField(
-  fieldValues: Record<string, string>,
-  fieldId: string,
-  options?: { uppercase?: boolean; defaultValue?: string }
-): string {
-  const raw = fieldValues[fieldId];
-  if (raw !== undefined && raw !== '') {
-    return options?.uppercase ? raw.toUpperCase() : raw;
+function resolveNovoColaboradorSystemTitle(item: NovoColaboradorLoginItem): string {
+  switch (item.id) {
+    case 'vanguard':
+      return item.systemName === 'Vanguard'
+        ? 'SISTEMA VANGUARD (CORBAN)'
+        : item.systemName.trim().toUpperCase();
+    case 'argus':
+      return item.systemName === 'Argus'
+        ? 'SISTEMA ARGUS'
+        : item.systemName.trim().toUpperCase();
+    case 'benhub':
+      return item.systemName === 'BenHub'
+        ? 'E-MAIL & BENHUB'
+        : item.systemName.trim().toUpperCase();
+    case 'bencot':
+      return item.systemName === 'Bencot'
+        ? 'SISTEMA BENCOT'
+        : item.systemName.trim().toUpperCase();
+    default:
+      return (item.systemName || item.id).trim().toUpperCase();
   }
-  if (options?.defaultValue !== undefined) {
-    return options.defaultValue;
-  }
-  return `[${fieldId.toUpperCase()}]`;
 }
 
 function isNovoColaboradorTemplateBody(templateBody: string): boolean {
@@ -447,94 +459,99 @@ function isNovoColaboradorTemplateBody(templateBody: string): boolean {
 }
 
 export function renderNovoColaboradorReport(fieldValues: Record<string, string>): string {
-  const nomeCompleto = resolveNovoColaboradorField(fieldValues, 'nome_completo', {
-    uppercase: true,
-  });
-  const setor = resolveNovoColaboradorField(fieldValues, 'setor');
-  const periodo = resolveNovoColaboradorField(fieldValues, 'periodo', {
-    defaultValue: '08:00 - 17:00',
-  });
-  const equipe = resolveNovoColaboradorField(fieldValues, 'equipe');
+  const nomeCompleto = fieldValues.nome_completo?.trim()
+    ? fieldValues.nome_completo.trim().toUpperCase()
+    : 'NOVO COLABORADOR';
+  const setor = fieldValues.setor?.trim()
+    ? fieldValues.setor.trim().toUpperCase()
+    : '[NÃO DEFINIDO]';
+  const equipe = fieldValues.equipe?.trim()
+    ? fieldValues.equipe.trim().toUpperCase()
+    : '[NÃO DEFINIDO]';
+  const periodo = fieldValues.periodo?.trim() || 'hh:mm - hh:mm';
 
-  const hasVanguard =
-    hasFilledValue(fieldValues.login_vanguard) || hasFilledValue(fieldValues.senha_vanguard);
-  const hasArgus =
-    hasFilledValue(fieldValues.login_argus) || hasFilledValue(fieldValues.senha_argus);
-  const hasBenhub =
-    hasFilledValue(fieldValues.nome_benhub) ||
-    hasFilledValue(fieldValues.email_benhub) ||
-    hasFilledValue(fieldValues.senha_benhub);
-  const hasBencot =
-    hasFilledValue(fieldValues.login_bencot) || hasFilledValue(fieldValues.senha_bencot);
+  const items = resolveNovoColaboradorItems(fieldValues);
+  const activeItems = items.filter((item) => item.active);
 
-  const sections: string[] = [
-    [
-      `💙NOVO COLABORADOR(A): ${nomeCompleto} 💙`,
-      `SETOR - ${setor}`,
-      '',
-      `Período: ${periodo}`,
-    ].join('\n'),
-  ];
+  const isItemFilled = (item: NovoColaboradorLoginItem): boolean => {
+    const hasName =
+      item.includeNameField &&
+      hasFilledValue(item.benhubName ?? (item.id === 'benhub' ? fieldValues.nome_benhub : ''));
+    return hasName || hasFilledValue(item.login) || hasFilledValue(item.password);
+  };
 
-  const otherAccountSections: string[] = [];
+  const filledActiveItems = activeItems.filter(isItemFilled);
 
-  if (hasArgus) {
-    otherAccountSections.push(
-      [
-        'LOGIN ARGUS',
-        '',
-        `Login: ${resolveNovoColaboradorField(fieldValues, 'login_argus')}`,
-        `Senha: ${resolveNovoColaboradorField(fieldValues, 'senha_argus')}`,
-      ].join('\n')
-    );
+  const header = [
+    '============================================================',
+    `CREDENCIAIS DE ACESSO: ${nomeCompleto}`,
+    `SETOR: ${setor} | EQUIPE: ${equipe} | EXPEDIENTE: ${periodo}`,
+    '============================================================',
+  ].join('\n');
+
+  if (filledActiveItems.length === 0) {
+    return header;
   }
 
-  if (hasBenhub) {
-    otherAccountSections.push(
-      [
-        'LOGIN BENHUB',
-        '',
-        resolveNovoColaboradorField(fieldValues, 'nome_benhub'),
-        `| ${resolveNovoColaboradorField(fieldValues, 'email_benhub')}`,
-        `| ${resolveNovoColaboradorField(fieldValues, 'senha_benhub')}`,
-      ].join('\n')
-    );
-  }
+  const orderedItems = filledActiveItems;
 
-  if (hasBencot) {
-    otherAccountSections.push(
-      [
-        'LOGIN BENCOT',
-        '',
-        `Login: ${resolveNovoColaboradorField(fieldValues, 'login_bencot')}`,
-        `Senha: ${resolveNovoColaboradorField(fieldValues, 'senha_bencot')}`,
-      ].join('\n')
-    );
-  }
+  const formatAccountSection = (
+    item: NovoColaboradorLoginItem
+  ): { text: string; compactSeparatorAfter: boolean } => {
+    const title = resolveNovoColaboradorSystemTitle(item);
+    const linkVal = item.hasLink ? (item.link || item.defaultLink || '').trim() : '';
+    const hasResolvedLink = hasFilledValue(linkVal);
 
-  if (hasVanguard) {
-    sections.push(
-      [
-        'LOGIN VANGUARD',
-        '',
-        `Login: ${resolveNovoColaboradorField(fieldValues, 'login_vanguard')}`,
-        `Senha: ${resolveNovoColaboradorField(fieldValues, 'senha_vanguard')}`,
-        '',
-        `Link:${resolveNovoColaboradorField(fieldValues, 'link_vanguard', {
-          defaultValue: 'https://gestao.sistemacorban.com.br/index.php/',
-        })}`,
-      ].join('\n')
-    );
+    const userLabelText =
+      item.userFieldLabel === 'email'
+        ? 'EMAIL:'
+        : item.userFieldLabel === 'usuario'
+        ? 'USUÁRIO:'
+        : 'LOGIN:';
 
-    if (otherAccountSections.length > 0) {
-      sections.push('===============================');
+    const loginVal = item.login.trim() || '[NÃO DEFINIDO]';
+    const senhaVal = item.password.trim() || '[NÃO DEFINIDO]';
+    // O chat do BenHub consome 1 quebra de linha imediatamente antes e depois de endereços de e-mail
+    // ao auto-linkar (mailto:). Compensamos com 1 linha extra em cada lado quando há um e-mail real.
+    const shouldCompensateEmail =
+      Boolean(item.emailChatLineCompensation) && loginVal.includes('@');
+
+    const lines: string[] = [`>>> ${title}`];
+    if (item.includeNameField) {
+      const cardName =
+        (item.benhubName ?? (item.id === 'benhub' ? fieldValues.nome_benhub : '') ?? '').trim() ||
+        fieldValues.nome_completo?.trim() ||
+        'NOVO COLABORADOR';
+      lines.push('NOME:', cardName, '');
     }
+
+    lines.push(
+      userLabelText,
+      ...(shouldCompensateEmail ? ['', loginVal, '', ''] : [loginVal, '']),
+      'SENHA:',
+      senhaVal
+    );
+
+    if (hasResolvedLink) {
+      lines.push('', 'LINK :', linkVal);
+    }
+
+    const compactSeparatorAfter =
+      hasResolvedLink ||
+      shouldCompensateEmail ||
+      (item.userFieldLabel === 'email' && item.includeNameField);
+
+    return { text: lines.join('\n'), compactSeparatorAfter };
+  };
+
+  const formattedBlocks = orderedItems.map(formatAccountSection);
+  let body = formattedBlocks[0].text;
+  for (let i = 1; i < formattedBlocks.length; i += 1) {
+    const separator = formattedBlocks[i - 1].compactSeparatorAfter ? '\n' : '\n\n';
+    body += `${separator}${formattedBlocks[i].text}`;
   }
 
-  sections.push(...otherAccountSections);
-  sections.push(`EQUIPE: ${equipe}.`);
-
-  return sections.join('\n\n');
+  return `${header}\n${body}`;
 }
 
 export function renderTemplate(

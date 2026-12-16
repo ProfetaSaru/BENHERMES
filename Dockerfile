@@ -19,6 +19,7 @@ RUN npm ci --omit=dev
 
 COPY --from=builder /app/dist ./dist
 COPY server ./server
+COPY src ./src
 COPY ecosystem.config.cjs ./ecosystem.config.cjs
 
 RUN mkdir -p /app/data

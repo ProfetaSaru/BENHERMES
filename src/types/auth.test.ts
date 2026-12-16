@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   ADMIN_ONLY_TOOL_IDS,
+  canAccessGestao,
   canSeeTool,
   canCreateTasks,
   canManageWhatsappMaintenance,
@@ -23,10 +24,20 @@ describe('RBAC e Visibilidade de Abas por Perfil', () => {
     }
   });
 
+  it('libera a aba Início (dashboard) para todos os perfis', () => {
+    for (const role of ['admin', 'gerente', 'supervisor', 'operador'] as const) {
+      expect(canSeeTool(role, 'dashboard')).toBe(true);
+      const ids = getNavigationItems(0, 0, role).map((i) => i.id);
+      expect(ids[0]).toBe('dashboard');
+    }
+  });
+
   it('Admin vê todas as abas (incluindo Tarefas, Gestão de Contas e Arquivos) e tem acesso total no WhatsApp Baias', () => {
     const ids = getNavigationItems(0, 0, 'admin').map((i) => i.id);
     expect(ids).toEqual([
+      'dashboard',
       'relatorios',
+      'gestao',
       'escala',
       'relatorio-ura',
       'ranking',
@@ -41,6 +52,7 @@ describe('RBAC e Visibilidade de Abas por Perfil', () => {
       'usuarios',
       'configuracoes',
     ]);
+    expect(canSeeTool('admin', 'gestao')).toBe(true);
     expect(canSeeTool('admin', 'bases')).toBe(true);
     expect(canSeeTool('gerente', 'bases')).toBe(false);
     expect(canSeeTool('supervisor', 'bases')).toBe(false);
@@ -61,7 +73,8 @@ describe('RBAC e Visibilidade de Abas por Perfil', () => {
   it('Supervisor e Gerente veem Central de Relatórios, WhatsApp Baias, Tarefas, Anotações, Arquivos, Histórico e Configurações, sem manutenção ou exclusão', () => {
     for (const role of ['supervisor', 'gerente'] as const) {
       const ids = getNavigationItems(0, 0, role).map((i) => i.id);
-      expect(ids).toEqual(['relatorios', 'whatsapp', 'tarefas', 'anotacoes', 'arquivos', 'historico', 'configuracoes']);
+      expect(ids).toEqual(['dashboard', 'relatorios', 'gestao', 'whatsapp', 'tarefas', 'anotacoes', 'arquivos', 'historico', 'configuracoes']);
+      expect(canSeeTool(role, 'gestao')).toBe(true);
       expect(canSeeTool(role, 'tarefas')).toBe(true);
       expect(canCreateTasks(role)).toBe(true);
       expect(canManageWhatsappMaintenance(role)).toBe(false);
@@ -72,9 +85,19 @@ describe('RBAC e Visibilidade de Abas por Perfil', () => {
     }
   });
 
-  it('Operador vê apenas Central de Relatórios, Tarefas, Anotações, Histórico e Configurações (sem Arquivos e sem criar tarefas)', () => {
+  it('controla acesso ao módulo Gestão via canAccessGestao para os 4 perfis', () => {
+    expect(canAccessGestao('admin')).toBe(true);
+    expect(canAccessGestao('gerente')).toBe(true);
+    expect(canAccessGestao('supervisor')).toBe(true);
+    expect(canAccessGestao('operador')).toBe(false);
+  });
+
+  it('Operador vê apenas Central de Relatórios, Tarefas, Anotações, Histórico e Configurações (sem Gestão, Arquivos e sem criar tarefas)', () => {
     const ids = getNavigationItems(0, 0, 'operador').map((i) => i.id);
-    expect(ids).toEqual(['relatorios', 'tarefas', 'anotacoes', 'historico', 'configuracoes']);
+    expect(ids).toEqual(['dashboard', 'relatorios', 'tarefas', 'anotacoes', 'historico', 'configuracoes']);
+    expect(canSeeTool('operador', 'gestao')).toBe(false);
+    expect(canAccessGestao('operador')).toBe(false);
+    expect(ids).not.toContain('gestao');
     expect(ids).not.toContain('arquivos');
     expect(canSeeTool('operador', 'tarefas')).toBe(true);
     expect(canCreateTasks('operador')).toBe(false);
@@ -103,6 +126,7 @@ describe('RBAC e Visibilidade de Abas por Perfil', () => {
 
   it('falha fechado (least privilege) quando getNavigationItems é chamado sem role explícito', () => {
     const defaultIds = getNavigationItems(0, 0).map((i) => i.id);
+    expect(defaultIds).not.toContain('gestao');
     expect(defaultIds).not.toContain('escala');
     expect(defaultIds).not.toContain('relatorio-ura');
     expect(defaultIds).not.toContain('ranking');

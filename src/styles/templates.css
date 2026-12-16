@@ -1394,5 +1394,788 @@
   border-color: var(--yellow);
 }
 
+/* ==========================================================================
+   NOVO COLABORADOR: EDITOR DINÂMICO DE SISTEMAS E LOGINS
+   ========================================================================== */
+
+.nc-systems-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 4px 0 6px;
+}
+
+.nc-systems-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.nc-systems-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.nc-systems-title {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--ink);
+  letter-spacing: 0.01em;
+}
+
+.nc-systems-count-pill {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+
+.nc-systems-sync-pill {
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
+.nc-add-system-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px dashed var(--blue);
+  background: var(--blue-soft);
+  color: var(--blue);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.nc-add-system-btn:hover {
+  background: var(--blue);
+  color: #ffffff;
+  border-style: solid;
+}
+
+.nc-add-system-card {
+  background: var(--paper-surface);
+  border: 1px solid var(--blue);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.nc-add-system-title {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--blue);
+}
+
+.nc-add-system-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.nc-add-system-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.nc-mini-btn {
+  padding: 6px 12px !important;
+  font-size: 0.78rem !important;
+}
+
+.nc-empty-systems {
+  padding: 16px;
+  text-align: center;
+  font-size: 0.82rem;
+  color: var(--muted);
+  background: var(--paper-surface);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-md);
+}
+
+.nc-systems-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.nc-system-card {
+  background: var(--paper-surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transition: border-color var(--transition-fast), opacity var(--transition-fast), background var(--transition-fast);
+}
+
+.nc-system-card.is-active {
+  border-left: 3px solid var(--blue);
+}
+
+.nc-system-card.is-inactive {
+  opacity: 0.68;
+  border-style: dashed;
+  background: var(--paper);
+}
+
+.nc-system-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.nc-system-card-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.nc-status-badge {
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  padding: 2px 7px;
+  border-radius: var(--radius-full);
+}
+
+.nc-status-badge.active {
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.nc-status-badge.inactive {
+  background: var(--line);
+  color: var(--muted);
+}
+
+.nc-system-name {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.nc-preserved-pill {
+  font-size: 0.7rem;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: var(--radius-full);
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
+.nc-system-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.nc-icon-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink-secondary);
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.nc-icon-action-btn:hover {
+  border-color: var(--blue);
+  color: var(--blue);
+}
+
+.nc-icon-action-btn.activate {
+  border-color: var(--green);
+  color: var(--green);
+  background: var(--green-soft);
+}
+
+.nc-icon-action-btn.config.open {
+  border-color: var(--blue);
+  color: var(--blue);
+  background: var(--blue-soft);
+}
+
+.nc-icon-action-btn.danger:hover {
+  border-color: var(--red);
+  color: var(--red);
+  background: var(--red-soft);
+}
+
+.nc-system-config-panel {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.nc-config-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.nc-toggle-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--ink-secondary);
+  cursor: pointer;
+}
+
+.nc-toggle-label input[type="checkbox"] {
+  accent-color: var(--blue);
+  width: 15px;
+  height: 15px;
+  cursor: pointer;
+}
+
+.nc-config-footer {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.nc-inline-error {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--red);
+}
+
+.nc-system-card-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+
+.nc-system-card-fields .runner-form-group {
+  margin-bottom: 0;
+}
+
+.nc-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.nc-toolbar-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink-secondary);
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.nc-toolbar-btn:hover:not(:disabled) {
+  border-color: var(--blue);
+  color: var(--blue);
+  background: var(--blue-soft);
+}
+
+.nc-toolbar-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.nc-toolbar-btn-accent {
+  border-color: var(--blue);
+  color: var(--blue);
+  background: var(--blue-soft);
+}
+
+.nc-toolbar-btn-accent:hover:not(:disabled) {
+  background: var(--blue);
+  color: #ffffff;
+}
+
+.nc-undo-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--blue-soft);
+  border: 1px solid rgba(37, 99, 235, 0.35);
+  font-size: 0.78rem;
+  color: var(--ink);
+}
+
+.nc-undo-banner-text {
+  font-weight: 600;
+}
+
+.nc-undo-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.nc-undo-banner-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--blue);
+  background: var(--blue);
+  color: #ffffff;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity var(--transition-fast);
+}
+
+.nc-undo-banner-btn:hover {
+  opacity: 0.9;
+}
+
+.nc-undo-banner-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 3px;
+  border-radius: 4px;
+}
+
+.nc-undo-banner-close:hover {
+  color: var(--ink);
+  background: rgba(15, 23, 42, 0.08);
+}
+
+.nc-drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  cursor: grab;
+  padding: 3px 2px;
+  border-radius: 4px;
+  transition: color var(--transition-fast), background var(--transition-fast);
+}
+
+.nc-drag-handle:hover {
+  color: var(--ink);
+  background: var(--paper);
+}
+
+.nc-drag-handle:active {
+  cursor: grabbing;
+}
+
+.nc-system-card.is-dragging {
+  opacity: 0.5;
+  border-style: dashed;
+}
+
+.nc-system-card.is-drag-over {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.2);
+}
+
+.nc-order-btns {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.nc-order-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 14px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--paper);
+  color: var(--ink-secondary);
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.nc-order-btn:hover:not(:disabled) {
+  border-color: var(--blue);
+  color: var(--blue);
+}
+
+.nc-order-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.nc-card-collapse-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--paper);
+  color: var(--ink-secondary);
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.nc-card-collapse-btn:hover {
+  border-color: var(--blue);
+  color: var(--blue);
+}
+
+.nc-collapsed-fill-pill {
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: var(--radius-full);
+}
+
+.nc-collapsed-fill-pill.filled {
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.nc-collapsed-fill-pill.empty {
+  background: var(--line);
+  color: var(--muted);
+}
+
+.nc-config-subsection {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--paper-surface);
+}
+
+.nc-config-subsection-title {
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--muted);
+}
+
+.nc-config-row-2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+  align-items: end;
+}
+
+.nc-config-checkbox-cell {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+}
+
+.nc-config-preview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--blue-soft);
+  border: 1px dashed rgba(37, 99, 235, 0.35);
+  font-size: 0.76rem;
+  color: var(--ink);
+}
+
+.nc-config-preview-label {
+  font-weight: 700;
+  color: var(--blue);
+}
+
+.nc-config-preview-values {
+  color: var(--ink-secondary);
+  word-break: break-word;
+}
+
+.nc-resync-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 9px;
+  border-radius: 6px;
+  background: var(--amber-soft);
+  font-size: 0.74rem;
+}
+
+.nc-resync-hint {
+  color: var(--amber);
+  font-weight: 600;
+}
+
+.nc-resync-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--amber);
+  background: var(--paper);
+  color: var(--amber);
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.nc-resync-btn:hover {
+  background: var(--amber);
+  color: #ffffff;
+}
+
+.nc-password-input-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+}
+
+.nc-password-input {
+  width: 100%;
+  padding-right: 36px !important;
+}
+
+.nc-password-eye-btn {
+  position: absolute;
+  right: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  border-radius: 4px;
+  transition: color var(--transition-fast);
+}
+
+.nc-password-eye-btn:hover {
+  color: var(--ink);
+}
+
+.nc-preview-empty {
+  padding: 20px;
+  text-align: center;
+  font-size: 0.85rem;
+  color: var(--muted);
+  background: var(--paper-surface);
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.card-custom {
+  border-top: 3px solid #8b5cf6;
+}
+
+.system-icon-custom {
+  color: #8b5cf6;
+}
+
+/* Dark theme overrides for Novo Colaborador dynamic editor */
+:root[data-theme="dark"] .nc-systems-count-pill {
+  background: var(--yellow-soft);
+  color: var(--yellow);
+}
+
+:root[data-theme="dark"] .nc-add-system-btn {
+  border-color: var(--yellow);
+  background: var(--yellow-soft);
+  color: var(--yellow);
+}
+
+:root[data-theme="dark"] .nc-add-system-btn:hover {
+  background: var(--yellow);
+  color: #000000;
+}
+
+:root[data-theme="dark"] .nc-add-system-card {
+  background: var(--paper-surface);
+  border-color: var(--yellow);
+}
+
+:root[data-theme="dark"] .nc-add-system-title {
+  color: var(--yellow);
+}
+
+:root[data-theme="dark"] .nc-system-card {
+  background: var(--paper-surface);
+  border-color: var(--line);
+}
+
+:root[data-theme="dark"] .nc-system-card.is-active {
+  border-left-color: var(--yellow);
+}
+
+:root[data-theme="dark"] .nc-system-card.is-inactive {
+  background: var(--paper);
+}
+
+:root[data-theme="dark"] .nc-icon-action-btn {
+  background: var(--paper);
+  border-color: var(--line);
+  color: var(--ink-secondary);
+}
+
+:root[data-theme="dark"] .nc-icon-action-btn:hover,
+:root[data-theme="dark"] .nc-icon-action-btn.config.open {
+  border-color: var(--yellow);
+  color: var(--yellow);
+  background: var(--yellow-soft);
+}
+
+:root[data-theme="dark"] .nc-system-config-panel {
+  background: var(--paper);
+  border-color: var(--line);
+}
+
+:root[data-theme="dark"] .nc-toggle-label input[type="checkbox"] {
+  accent-color: var(--yellow);
+}
+
+:root[data-theme="dark"] .card-custom {
+  border-top-color: var(--yellow);
+}
+
+:root[data-theme="dark"] .system-icon-custom {
+  color: var(--yellow);
+}
+
+:root[data-theme="dark"] .nc-toolbar-btn {
+  background: var(--paper);
+  border-color: var(--line);
+  color: var(--ink-secondary);
+}
+
+:root[data-theme="dark"] .nc-toolbar-btn:hover:not(:disabled) {
+  border-color: var(--yellow);
+  color: var(--yellow);
+  background: var(--yellow-soft);
+}
+
+:root[data-theme="dark"] .nc-toolbar-btn-accent {
+  border-color: var(--yellow);
+  color: var(--yellow);
+  background: var(--yellow-soft);
+}
+
+:root[data-theme="dark"] .nc-toolbar-btn-accent:hover:not(:disabled) {
+  background: var(--yellow);
+  color: #000000;
+}
+
+:root[data-theme="dark"] .nc-undo-banner {
+  background: var(--yellow-soft);
+  border-color: rgba(234, 179, 8, 0.4);
+  color: var(--ink);
+}
+
+:root[data-theme="dark"] .nc-undo-banner-btn {
+  border-color: var(--yellow);
+  background: var(--yellow);
+  color: #000000;
+}
+
+:root[data-theme="dark"] .nc-undo-banner-close:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+:root[data-theme="dark"] .nc-system-card.is-drag-over {
+  border-color: var(--yellow);
+  box-shadow: 0 0 0 2px rgba(234, 179, 8, 0.25);
+}
+
+:root[data-theme="dark"] .nc-order-btn,
+:root[data-theme="dark"] .nc-card-collapse-btn {
+  background: var(--paper);
+  border-color: var(--line);
+  color: var(--ink-secondary);
+}
+
+:root[data-theme="dark"] .nc-order-btn:hover:not(:disabled),
+:root[data-theme="dark"] .nc-card-collapse-btn:hover {
+  border-color: var(--yellow);
+  color: var(--yellow);
+}
+
+:root[data-theme="dark"] .nc-config-subsection {
+  background: var(--paper-surface);
+  border-color: var(--line);
+}
+
+:root[data-theme="dark"] .nc-config-preview {
+  background: var(--yellow-soft);
+  border-color: rgba(234, 179, 8, 0.35);
+}
+
+:root[data-theme="dark"] .nc-config-preview-label {
+  color: var(--yellow);
+}
+
+:root[data-theme="dark"] .nc-resync-btn {
+  background: var(--paper);
+}
+
+:root[data-theme="dark"] .nc-resync-btn:hover {
+  background: var(--amber);
+  color: #000000;
+}
+
+
 
 

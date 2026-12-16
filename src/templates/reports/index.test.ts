@@ -1,7 +1,17 @@
 import { describe, it, expect } from 'vitest';
 import { BUILTIN_TEMPLATES } from './index';
-import { renderTemplate } from '../../utils/markdownTemplateParser';
-import { buildNewCollaboratorText } from '../../utils/templateHelpers';
+import { renderTemplate, renderNovoColaboradorReport } from '../../utils/markdownTemplateParser';
+import { NOVO_COLABORADOR_ITEMS_KEY } from '../../utils/novoColaboradorItems';
+import {
+  applyFullNameAutoFillToItems,
+  buildNewCollaboratorText,
+  formatCollaboratorNameForCard,
+  generateUserLoginForCard,
+} from '../../utils/templateHelpers';
+import {
+  createLoginItemsFromCatalog,
+  getDefaultNovoColaboradorCatalog,
+} from '../../utils/novoColaboradorItems';
 
 describe('Modelos Nativos em TypeScript (BUILTIN_TEMPLATES)', () => {
   it('possui os 7 modelos nativos adaptados sem dependência de arquivos .md', () => {
@@ -61,14 +71,47 @@ describe('Modelos Nativos em TypeScript (BUILTIN_TEMPLATES)', () => {
       },
       []
     );
-    expect(colabText).toContain('💙NOVO COLABORADOR(A): CARLOS SOUZA 💙');
-    expect(colabText).toContain('SETOR - Ativo');
-    expect(colabText).toContain('LOGIN BENCOT');
-    expect(colabText).toContain('Login: carlos.bencot');
-    expect(colabText).toContain('Senha: Bencot@99');
-    expect(colabText).toContain('EQUIPE: OP1.');
-    expect(colabText.indexOf('LOGIN BENCOT')).toBeGreaterThan(colabText.indexOf('LOGIN BENHUB'));
-    expect(colabText.indexOf('EQUIPE: OP1.')).toBeGreaterThan(colabText.indexOf('LOGIN BENCOT'));
+    expect(colabText).toBe(
+      [
+        '============================================================',
+        'CREDENCIAIS DE ACESSO: CARLOS SOUZA',
+        'SETOR: ATIVO | EQUIPE: OP1 | EXPEDIENTE: hh:mm - hh:mm',
+        '============================================================',
+        '>>> SISTEMA VANGUARD (CORBAN)',
+        'LOGIN:',
+        'carlos.souza',
+        '',
+        'SENHA:',
+        '1234',
+        '',
+        'LINK :',
+        'https://gestao.sistemacorban.com.br/index.php/',
+        '>>> SISTEMA ARGUS',
+        'LOGIN:',
+        'csouza',
+        '',
+        'SENHA:',
+        '5678',
+        '',
+        '>>> E-MAIL & BENHUB',
+        'NOME:',
+        'Carlos Souza',
+        '',
+        'EMAIL:',
+        '',
+        'carlos.souza@benhub.com',
+        '',
+        '',
+        'SENHA:',
+        'abcd',
+        '>>> SISTEMA BENCOT',
+        'LOGIN:',
+        'carlos.bencot',
+        '',
+        'SENHA:',
+        'Bencot@99',
+      ].join('\n')
+    );
   });
 
   it('renderiza corretamente o modelo de Relatório de Atividades Padrão com novo formato', () => {
@@ -112,17 +155,15 @@ describe('Modelos Nativos em TypeScript (BUILTIN_TEMPLATES)', () => {
         'novo-colaborador'
       );
 
-      expect(text).not.toContain('LOGIN VANGUARD');
+      expect(text).not.toContain('SISTEMA VANGUARD (CORBAN)');
       expect(text).not.toContain('gestao.sistemacorban.com.br');
-      expect(text).not.toContain('===============================');
-      expect(text).toContain('LOGIN ARGUS');
-      expect(text).toContain('Login: ana.paula');
-      expect(text).not.toContain('LOGIN BENHUB');
-      expect(text).not.toContain('LOGIN BENCOT');
+      expect(text).toContain('>>> SISTEMA ARGUS\nLOGIN:\nana.paula\n\nSENHA:\nArgus@1');
+      expect(text).not.toContain('E-MAIL & BENHUB');
+      expect(text).not.toContain('SISTEMA BENCOT');
       expect(text).not.toContain('\n\n\n');
     });
 
-    it('mantém Vanguard e omite separador quando apenas Vanguard possui dados', () => {
+    it('mantém Vanguard quando apenas Vanguard possui dados', () => {
       const text = renderTemplate(
         novoColab.templateBody!,
         {
@@ -136,14 +177,14 @@ describe('Modelos Nativos em TypeScript (BUILTIN_TEMPLATES)', () => {
         'novo-colaborador'
       );
 
-      expect(text).toContain('LOGIN VANGUARD');
-      expect(text).toContain('Login: lucas.lima');
-      expect(text).toContain('Link:https://gestao.sistemacorban.com.br/index.php/');
-      expect(text).not.toContain('===============================');
-      expect(text).not.toContain('LOGIN ARGUS');
-      expect(text).not.toContain('LOGIN BENHUB');
-      expect(text).not.toContain('LOGIN BENCOT');
-      expect(text).toContain('EQUIPE: OP3.');
+      expect(text).toContain('CREDENCIAIS DE ACESSO: LUCAS LIMA');
+      expect(text).toContain('SETOR: COMERCIAL | EQUIPE: OP3 | EXPEDIENTE: hh:mm - hh:mm');
+      expect(text).toContain(
+        '>>> SISTEMA VANGUARD (CORBAN)\nLOGIN:\nlucas.lima\n\nSENHA:\nVang@123\n\nLINK :\nhttps://gestao.sistemacorban.com.br/index.php/'
+      );
+      expect(text).not.toContain('SISTEMA ARGUS');
+      expect(text).not.toContain('E-MAIL & BENHUB');
+      expect(text).not.toContain('SISTEMA BENCOT');
       expect(text).not.toContain('\n\n\n');
     });
 
@@ -164,12 +205,14 @@ describe('Modelos Nativos em TypeScript (BUILTIN_TEMPLATES)', () => {
         'novo-colaborador'
       );
 
-      expect(semArgusEBencot).toContain('LOGIN VANGUARD');
-      expect(semArgusEBencot).toContain('===============================');
-      expect(semArgusEBencot).not.toContain('LOGIN ARGUS');
-      expect(semArgusEBencot).toContain('LOGIN BENHUB');
-      expect(semArgusEBencot).not.toContain('LOGIN BENCOT');
-      expect(semArgusEBencot).not.toContain('\n\n\n');
+      expect(semArgusEBencot).toContain('>>> SISTEMA VANGUARD (CORBAN)');
+      expect(semArgusEBencot).toContain(
+        'LINK :\nhttps://gestao.sistemacorban.com.br/index.php/\n>>> E-MAIL & BENHUB'
+      );
+      expect(semArgusEBencot).not.toContain('SISTEMA ARGUS');
+      expect(semArgusEBencot).not.toContain('SISTEMA BENCOT');
+      expect(semArgusEBencot).toContain('EMAIL:\n\nmariana.costa@benconsig.com\n\n\nSENHA:');
+      expect(semArgusEBencot).not.toContain('\n\n\n\n');
 
       const semBenhub = renderTemplate(
         novoColab.templateBody!,
@@ -189,15 +232,15 @@ describe('Modelos Nativos em TypeScript (BUILTIN_TEMPLATES)', () => {
         'novo-colaborador'
       );
 
-      expect(semBenhub).not.toContain('LOGIN VANGUARD');
-      expect(semBenhub).not.toContain('===============================');
-      expect(semBenhub).toContain('LOGIN ARGUS');
-      expect(semBenhub).not.toContain('LOGIN BENHUB');
-      expect(semBenhub).toContain('LOGIN BENCOT');
+      expect(semBenhub).not.toContain('SISTEMA VANGUARD (CORBAN)');
+      expect(semBenhub).toContain('>>> SISTEMA ARGUS');
+      expect(semBenhub).not.toContain('E-MAIL & BENHUB');
+      expect(semBenhub).toContain('>>> SISTEMA BENCOT');
+      expect(semBenhub).toContain('SENHA:\nArg@1\n\n>>> SISTEMA BENCOT');
       expect(semBenhub).not.toContain('\n\n\n');
     });
 
-    it('mantém uma conta quando apenas um de seus campos foi preenchido', () => {
+    it('mantém uma conta quando apenas um de seus campos foi preenchido e usa [NÃO DEFINIDO] nos faltantes', () => {
       const text = renderTemplate(
         novoColab.templateBody!,
         {
@@ -211,34 +254,45 @@ describe('Modelos Nativos em TypeScript (BUILTIN_TEMPLATES)', () => {
         'novo-colaborador'
       );
 
-      expect(text).not.toContain('LOGIN VANGUARD');
-      expect(text).not.toContain('LOGIN ARGUS');
-      expect(text).toContain('LOGIN BENHUB');
-      expect(text).toContain('| pedro.rocha@benconsig.com');
-      expect(text).toContain('LOGIN BENCOT');
-      expect(text).toContain('Login: pedro.bencot');
+      expect(text).not.toContain('SISTEMA VANGUARD (CORBAN)');
+      expect(text).not.toContain('SISTEMA ARGUS');
+      expect(text).toContain(
+        '>>> E-MAIL & BENHUB\nNOME:\nPedro Rocha\n\nEMAIL:\n\npedro.rocha@benconsig.com\n\n\nSENHA:\n[NÃO DEFINIDO]\n>>> SISTEMA BENCOT'
+      );
+      expect(text).toContain(
+        '>>> SISTEMA BENCOT\nLOGIN:\npedro.bencot\n\nSENHA:\n[NÃO DEFINIDO]'
+      );
     });
 
-    it('gera apenas cabeçalho e equipe quando nenhuma das 4 contas possui dados', () => {
-      const text = renderTemplate(
+    it('gera apenas cabeçalho padrão quando nenhuma conta possui dados e aplica fallbacks em branco', () => {
+      const preenchido = renderTemplate(
         novoColab.templateBody!,
         {
           nome_completo: 'João Silva',
           setor: 'RH',
           equipe: 'Matriz',
+          periodo: '09:00 - 18:00',
         },
         [],
         'novo-colaborador'
       );
 
-      expect(text).toBe(
+      expect(preenchido).toBe(
         [
-          '💙NOVO COLABORADOR(A): JOÃO SILVA 💙',
-          'SETOR - RH',
-          '',
-          'Período: 08:00 - 17:00',
-          '',
-          'EQUIPE: Matriz.',
+          '============================================================',
+          'CREDENCIAIS DE ACESSO: JOÃO SILVA',
+          'SETOR: RH | EQUIPE: MATRIZ | EXPEDIENTE: 09:00 - 18:00',
+          '============================================================',
+        ].join('\n')
+      );
+
+      const emBranco = renderTemplate(novoColab.templateBody!, {}, [], 'novo-colaborador');
+      expect(emBranco).toBe(
+        [
+          '============================================================',
+          'CREDENCIAIS DE ACESSO: NOVO COLABORADOR',
+          'SETOR: [NÃO DEFINIDO] | EQUIPE: [NÃO DEFINIDO] | EXPEDIENTE: hh:mm - hh:mm',
+          '============================================================',
         ].join('\n')
       );
     });
@@ -267,6 +321,151 @@ describe('Modelos Nativos em TypeScript (BUILTIN_TEMPLATES)', () => {
       expect(text).not.toContain('LOGIN BENHUB');
       expect(text).not.toContain('LOGIN BENCOT');
       expect(text).toContain('EQUIPE: FIN.');
+    });
+
+    it('omite itens desativados e renderiza sistemas personalizados com link opcional', () => {
+      const text = renderNovoColaboradorReport({
+        nome_completo: 'Fernanda Alves',
+        setor: 'Comercial',
+        equipe: 'OP4',
+        nome_benhub: 'Fernanda Alves',
+        [NOVO_COLABORADOR_ITEMS_KEY]: JSON.stringify([
+          {
+            id: 'vanguard',
+            systemName: 'Vanguard',
+            active: false,
+            allowGeneratePassword: true,
+            hasLink: true,
+            defaultLink: 'https://gestao.sistemacorban.com.br/index.php/',
+            login: 'fernanda.v',
+            password: 'Secret@1',
+            link: 'https://gestao.sistemacorban.com.br/index.php/',
+          },
+          {
+            id: 'benhub',
+            systemName: 'BenHub',
+            active: false,
+            allowGeneratePassword: true,
+            hasLink: false,
+            defaultLink: '',
+            benhubName: 'Fernanda Alves',
+            login: 'fernanda.alves@benconsig.com',
+            password: 'Ben@1',
+            link: '',
+          },
+          {
+            id: 'crm_vendas',
+            systemName: 'CRM Vendas',
+            active: true,
+            allowGeneratePassword: true,
+            hasLink: true,
+            defaultLink: 'https://crm.empresa.com',
+            login: 'fernanda.crm',
+            password: 'Crm@99',
+            link: 'https://crm.empresa.com/login',
+          },
+        ]),
+      });
+
+      expect(text).not.toContain('SISTEMA VANGUARD (CORBAN)');
+      expect(text).not.toContain('fernanda.v');
+      expect(text).not.toContain('E-MAIL & BENHUB');
+      expect(text).not.toContain('fernanda.alves@benconsig.com');
+      expect(text).toContain('SETOR: COMERCIAL | EQUIPE: OP4 | EXPEDIENTE: hh:mm - hh:mm');
+      expect(text).toContain(
+        '>>> CRM VENDAS\nLOGIN:\nfernanda.crm\n\nSENHA:\nCrm@99\n\nLINK :\nhttps://crm.empresa.com/login'
+      );
+    });
+
+    it('respeita a ordem customizada dos cards sem forçar Vanguard no topo', () => {
+      const text = renderNovoColaboradorReport({
+        nome_completo: 'Lucas Mendes',
+        setor: 'TI',
+        equipe: 'Infra',
+        [NOVO_COLABORADOR_ITEMS_KEY]: JSON.stringify([
+          {
+            id: 'argus',
+            systemName: 'Argus',
+            active: true,
+            allowGeneratePassword: false,
+            hasLink: false,
+            defaultLink: '',
+            login: 'lucas.argus',
+            password: 'A1',
+            link: '',
+          },
+          {
+            id: 'vanguard',
+            systemName: 'Vanguard',
+            active: true,
+            allowGeneratePassword: true,
+            hasLink: true,
+            defaultLink: 'https://gestao.sistemacorban.com.br/index.php/',
+            login: 'lucas.vanguard',
+            password: 'V1',
+            link: 'https://gestao.sistemacorban.com.br/index.php/',
+          },
+        ]),
+      });
+
+      const argusPos = text.indexOf('>>> SISTEMA ARGUS');
+      const vanguardPos = text.indexOf('>>> SISTEMA VANGUARD (CORBAN)');
+      expect(argusPos).toBeGreaterThan(-1);
+      expect(vanguardPos).toBeGreaterThan(argusPos);
+    });
+
+    it('formata Nome do Colaborador e gera Usuário/Login/E-mail com rótulos configuráveis por card', () => {
+      expect(formatCollaboratorNameForCard('CARLOS EDUARDO DA SILVA', 'full', true)).toBe(
+        'Carlos Eduardo da Silva'
+      );
+      expect(formatCollaboratorNameForCard('CARLOS EDUARDO DA SILVA', 'first', true)).toBe('Carlos');
+      expect(formatCollaboratorNameForCard('CARLOS EDUARDO DA SILVA', 'last', true)).toBe('Silva');
+      expect(formatCollaboratorNameForCard('CARLOS EDUARDO DA SILVA', 'first_last', true)).toBe(
+        'Carlos Silva'
+      );
+      expect(formatCollaboratorNameForCard('CARLOS EDUARDO DA SILVA', 'first_last', false)).toBe(
+        'CARLOS SILVA'
+      );
+
+      expect(generateUserLoginForCard('João Pedro da Costa', 'first.last@domain', '@empresa.com.br')).toBe(
+        'joao.costa@empresa.com.br'
+      );
+      expect(generateUserLoginForCard('João Pedro da Costa', 'first.last')).toBe('joao.costa');
+      expect(generateUserLoginForCard('João Pedro da Costa', 'FIRST.LAST')).toBe('JOAO.COSTA');
+      expect(generateUserLoginForCard('João Pedro da Costa', 'none')).toBe('');
+
+      const catalog = getDefaultNovoColaboradorCatalog();
+      const baseItems = createLoginItemsFromCatalog([
+        ...catalog.slice(0, 1),
+        {
+          id: 'portal_rh',
+          systemName: 'Portal RH',
+          active: true,
+          allowGeneratePassword: true,
+          hasLink: false,
+          defaultLink: '',
+          includeNameField: true,
+          namePart: 'first_last',
+          nameFormatted: true,
+          userFieldLabel: 'usuario',
+          userAutoFillFormat: 'FIRST.LAST',
+          emailDomain: '',
+          emailChatLineCompensation: false,
+        },
+      ]);
+
+      const filled = applyFullNameAutoFillToItems(baseItems, 'CARLOS EDUARDO DA SILVA');
+      expect(filled[1].benhubName).toBe('Carlos Silva');
+      expect(filled[1].login).toBe('CARLOS.SILVA');
+
+      const rendered = renderNovoColaboradorReport({
+        nome_completo: 'CARLOS EDUARDO DA SILVA',
+        setor: 'RH',
+        equipe: 'Matriz',
+        [NOVO_COLABORADOR_ITEMS_KEY]: JSON.stringify(filled),
+      });
+
+      expect(rendered).toContain('>>> PORTAL RH\nNOME:\nCarlos Silva\n\nUSUÁRIO:\nCARLOS.SILVA\n\nSENHA:\n[NÃO DEFINIDO]');
     });
   });
 });

@@ -1,3 +1,5 @@
+import type { DemandStatus, KanbanColumnColor } from './gestao';
+
 export type TaskUserRole = 'admin' | 'gerente' | 'supervisor' | 'operador';
 
 export type TaskStatus = 'pendente' | 'em_execucao' | 'completo';
@@ -18,6 +20,7 @@ export const TASK_TITLE_MAX_LENGTH = 120;
 export const TASK_DESCRIPTION_MAX_LENGTH = 2000;
 export const TASK_DURATION_MIN_MINUTES = 1;
 export const TASK_DURATION_MAX_MINUTES = 1440;
+export const DEFAULT_SYNCED_TASK_DURATION_MINUTES = 30;
 
 export interface TaskUserLike {
   id: string;
@@ -25,6 +28,22 @@ export interface TaskUserLike {
   supervisorId?: string | null;
   active?: boolean;
   displayName?: string;
+}
+
+export interface AssignedTaskKanbanColumnOption {
+  id: string;
+  title: string;
+  mappedStatus: DemandStatus;
+  color: KanbanColumnColor | null;
+  orderIndex: number;
+}
+
+export interface AssignedTaskKanbanMeta {
+  boardId: string;
+  boardTitle: string;
+  columnId: string;
+  columnTitle: string;
+  columns: AssignedTaskKanbanColumnOption[];
 }
 
 export interface AssignedTask {
@@ -43,6 +62,8 @@ export interface AssignedTask {
   createdAt: string;
   updatedAt: string;
   completedAt: string | null;
+  demandId?: string | null;
+  kanban?: AssignedTaskKanbanMeta | null;
 }
 
 export interface CreateAssignedTaskInput {
@@ -58,6 +79,7 @@ export interface UpdateAssignedTaskInput {
   durationMinutes?: number;
   assigneeId?: string;
   status?: TaskStatus;
+  kanbanColumn?: string;
 }
 
 export interface SanitizedTaskPayload {
@@ -66,6 +88,7 @@ export interface SanitizedTaskPayload {
   durationMinutes?: number;
   assigneeId?: string;
   status?: TaskStatus;
+  kanbanColumn?: string;
 }
 
 export type TaskPayloadValidationResult =
@@ -218,6 +241,24 @@ export function canEditOrDeleteAssignedTask(
 }
 
 /**
+ * Permite alterar a coluna Kanban de uma tarefa vinculada ao quadro:
+ * - admin, criador ou responsável pela tarefa (inclusive Operador),
+ *   desde que o ator esteja ativo e tenha visibilidade sobre a tarefa.
+ */
+export function canChangeTaskKanbanColumn(
+  actor: TaskUserLike,
+  task: Pick<AssignedTask, 'createdById' | 'assigneeId' | 'assigneeRole' | 'assigneeSupervisorId'>
+): boolean {
+  if (!actor || !task || actor.active === false) return false;
+  if (!canViewAssignedTask(actor, task)) return false;
+  return (
+    actor.role === 'admin' ||
+    actor.id === task.createdById ||
+    actor.id === task.assigneeId
+  );
+}
+
+/**
  * Valida e sanitiza o payload de criação ou atualização de uma tarefa atribuível.
  */
 export function validateAssignedTaskPayload(
@@ -295,6 +336,16 @@ export function validateAssignedTaskPayload(
       };
     }
     sanitized.status = input.status;
+  }
+
+  if (input.kanbanColumn !== undefined) {
+    if (typeof input.kanbanColumn !== 'string' || input.kanbanColumn.trim().length === 0) {
+      return {
+        valid: false,
+        error: 'Coluna Kanban inválida.',
+      };
+    }
+    sanitized.kanbanColumn = input.kanbanColumn.trim();
   }
 
   return { valid: true, sanitized };

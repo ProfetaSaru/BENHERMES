@@ -1,4 +1,5 @@
 import {
+  LayoutDashboard,
   FileText,
   Shuffle,
   PhoneCall,
@@ -13,6 +14,7 @@ import {
   CheckSquare,
   Database,
   IdCard,
+  Layers,
 } from 'lucide-react';
 import { NavigationItem } from '../types/navigation';
 import { canSeeTool, UserRole } from '../types/auth';
@@ -26,6 +28,16 @@ export const getNavigationItems = (
 ): NavigationItem[] => {
   const allItems: NavigationItem[] = [
     {
+      id: 'dashboard',
+      name: 'Início',
+      fullName: 'Visão Geral',
+      shortName: 'Início',
+      description: 'Painel operacional com resumo de pendências, alertas e atalhos rápidos.',
+      category: 'automacoes',
+      isReady: true,
+      icon: <LayoutDashboard size={20} />,
+    },
+    {
       id: 'relatorios',
       name: 'Relatórios',
       fullName: 'Central de Relatórios',
@@ -36,6 +48,18 @@ export const getNavigationItems = (
       badgeVariant: taskCount > 0 ? 'primary' : 'success',
       isReady: true,
       icon: <FileText size={20} />,
+    },
+    {
+      id: 'gestao',
+      name: 'Gestão',
+      fullName: 'Gestão & Produtividade',
+      shortName: 'Gestão',
+      description: 'Demandas priorizadas, Kanban de tarefas complexas, POPs & fluxos, cronograma diário qualificado e calendário de relatórios.',
+      category: 'automacoes',
+      badge: 'Novo',
+      badgeVariant: 'success',
+      isReady: true,
+      icon: <Layers size={20} />,
     },
     {
       id: 'escala',
