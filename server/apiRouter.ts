@@ -1095,7 +1095,7 @@ export function createApiHandler(
       // 5. Proxy do Argus (restrito a Admin)
       if (pathname === '/api/argus') {
         if (currentUser.role !== 'admin') {
-          sendJson(res, 403, { erro: 'Apenas o Admin tem acesso ao Relatório URA / API Argus.' });
+          sendJson(res, 403, { erro: 'Apenas o Admin tem acesso à Produtividade da Discadora / API Argus.' });
           return true;
         }
         await atenderArgus(req, res);
@@ -1538,7 +1538,7 @@ export function createApiHandler(
       // 12. Relatório da URA (/api/relatorio-ura)
       if (pathname === '/api/relatorio-ura' && method === 'GET') {
         if (currentUser.role !== 'admin') {
-          sendJson(res, 403, { erro: 'Apenas o Admin tem acesso ao Relatório da URA.' });
+          sendJson(res, 403, { erro: 'Apenas o Admin tem acesso à Produtividade da Discadora.' });
           return true;
         }
         const dados = appDb.getAppState<any | null>('relatorio_ura', null);
@@ -1549,7 +1549,7 @@ export function createApiHandler(
 
       if (pathname === '/api/relatorio-ura' && method === 'PUT') {
         if (currentUser.role !== 'admin') {
-          sendJson(res, 403, { erro: 'Apenas o Admin pode alterar o Relatório da URA.' });
+          sendJson(res, 403, { erro: 'Apenas o Admin pode alterar a Produtividade da Discadora.' });
           return true;
         }
         const body = await readJsonBody(req);

@@ -33,14 +33,14 @@ export const NOMES_DOS_TIPOS: Record<TipoExportacao, string> = {
   operadores: 'Operadores Argus',
   tarifacao: 'Tarifação Argus',
   desempenho: 'Desempenho Argus (TMA/TME)',
-  leads: 'Leads URA Argus',
+  leads: 'Leads atendidos Argus',
 };
 
 /** Nome do indicador na planilha de metas -> chave da coluna no relatório */
-export const INDICADORES: { titulo: string; chave: ChaveIndicador; sentido: Meta['sentido'] }[] = [
+export const INDICADORES: { titulo: string; chave: ChaveIndicador; sentido: Meta['sentido']; nomesAntigos?: string[] }[] = [
   { titulo: 'TMA', chave: 'tma', sentido: 'menor' },
   { titulo: 'TMO', chave: 'tmo', sentido: 'menor' },
-  { titulo: 'LEADS ATENDIDOS/URA', chave: 'leads', sentido: 'maior' },
+  { titulo: 'LEADS ATENDIDOS', chave: 'leads', sentido: 'maior', nomesAntigos: ['LEADS ATENDIDOS/URA'] },
   { titulo: 'CUSTO TOTAL', chave: 'custo', sentido: 'menor' },
   { titulo: 'VENDAS GERAL', chave: 'vendas', sentido: 'maior' },
   { titulo: 'CLIENTE EFETIVADOS', chave: 'clientes', sentido: 'maior' },
@@ -308,7 +308,7 @@ export const importarMetasBenzaiten = (livro: XLSX.WorkBook): Metas => {
     raw: true,
   });
   for (const [indicador, sentido, verde, vermelho] of linhas.slice(1)) {
-    const item = INDICADORES.find((i) => normalizarNome(i.titulo) === normalizarNome(indicador));
+    const item = INDICADORES.find((i) => [i.titulo, ...(i.nomesAntigos ?? [])].some((t) => normalizarNome(t) === normalizarNome(indicador)));
     if (!item) continue;
     metas[item.chave] = {
       sentido: normalizarNome(sentido) === 'MENOR' ? 'menor' : 'maior',
