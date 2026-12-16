@@ -29,6 +29,7 @@ export function canAccessGestao(role: UserRole): boolean {
  */
 export function canSeeTool(role: UserRole, toolId: string): boolean {
   if (toolId === 'formatador') return false;
+  if (toolId === 'dashboard') return true;
   if ((ADMIN_ONLY_TOOL_IDS as readonly string[]).includes(toolId)) return role === 'admin';
   if (toolId === 'anotacoes') return true;
   if (toolId === 'tarefas') return true;

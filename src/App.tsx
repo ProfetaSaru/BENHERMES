@@ -26,6 +26,9 @@ import { renderTemplate } from './utils/markdownTemplateParser';
 import { apiRequest, setStoredAuthToken } from './utils/apiClient';
 
 // Lazy loading das ferramentas secundárias para otimização de bundle e code-splitting
+const DashboardHub = lazy(() =>
+  import('./components/dashboard/DashboardHub').then((m) => ({ default: m.DashboardHub }))
+);
 const ReportsHistoryHub = lazy(() =>
   import('./components/history/ReportsHistoryHub').then((m) => ({ default: m.ReportsHistoryHub }))
 );
@@ -279,7 +282,7 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
   const [isClearModalOpen, setIsClearModalOpen] = useState(false);
 
   // Navegação e Layout
-  const [activeToolId, setActiveToolId] = useState<string>('relatorios');
+  const [activeToolId, setActiveToolId] = useState<string>('dashboard');
   const [filesInitialFolderId, setFilesInitialFolderId] = useState<string | null>(null);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
@@ -287,7 +290,7 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
   // Garante que a aba ativa seja permitida para o perfil logado
   useEffect(() => {
     if (currentUser && !canSeeTool(currentUser.role, activeToolId)) {
-      setActiveToolId('relatorios');
+      setActiveToolId('dashboard');
     }
   }, [currentUser, activeToolId]);
 
@@ -679,7 +682,7 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
         onLoginSuccess={(user) => {
           clearWorkingReportState();
           setCurrentUser(user);
-          setActiveToolId('relatorios');
+          setActiveToolId('dashboard');
         }}
         theme={theme}
         onToggleTheme={toggleTheme}
@@ -750,7 +753,21 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
                 </div>
               }
             >
-              {activeToolId === 'arquivos' && currentUser.role !== 'operador' ? (
+              {activeToolId === 'dashboard' ? (
+                <main className="container" style={{ maxWidth: '1480px', padding: '0 16px', boxSizing: 'border-box', width: '100%' }}>
+                  <DashboardHub
+                    currentUser={currentUser}
+                    onSelectTool={(toolId) => {
+                      if (canSeeTool(currentUser.role, toolId)) {
+                        setActiveToolId(toolId);
+                      }
+                    }}
+                    onNotify={notify}
+                    liveDraftTaskCount={tasks.length}
+                    liveTemplateTitle={templateControls.activeTemplate.title}
+                  />
+                </main>
+              ) : activeToolId === 'arquivos' && currentUser.role !== 'operador' ? (
                 <main className="container" style={{ maxWidth: '1480px', padding: '0 16px', boxSizing: 'border-box', width: '100%' }}>
                   <FilesHub
                     currentUser={currentUser}

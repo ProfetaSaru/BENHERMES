@@ -1,4 +1,5 @@
 import {
+  LayoutDashboard,
   FileText,
   Shuffle,
   PhoneCall,
@@ -26,6 +27,16 @@ export const getNavigationItems = (
   pendingAssignedTasksCount = 0
 ): NavigationItem[] => {
   const allItems: NavigationItem[] = [
+    {
+      id: 'dashboard',
+      name: 'Início',
+      fullName: 'Visão Geral',
+      shortName: 'Início',
+      description: 'Painel operacional com resumo de pendências, alertas e atalhos rápidos.',
+      category: 'automacoes',
+      isReady: true,
+      icon: <LayoutDashboard size={20} />,
+    },
     {
       id: 'relatorios',
       name: 'Relatórios',

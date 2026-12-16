@@ -24,9 +24,18 @@ describe('RBAC e Visibilidade de Abas por Perfil', () => {
     }
   });
 
+  it('libera a aba Início (dashboard) para todos os perfis', () => {
+    for (const role of ['admin', 'gerente', 'supervisor', 'operador'] as const) {
+      expect(canSeeTool(role, 'dashboard')).toBe(true);
+      const ids = getNavigationItems(0, 0, role).map((i) => i.id);
+      expect(ids[0]).toBe('dashboard');
+    }
+  });
+
   it('Admin vê todas as abas (incluindo Tarefas, Gestão de Contas e Arquivos) e tem acesso total no WhatsApp Baias', () => {
     const ids = getNavigationItems(0, 0, 'admin').map((i) => i.id);
     expect(ids).toEqual([
+      'dashboard',
       'relatorios',
       'gestao',
       'escala',
@@ -64,7 +73,7 @@ describe('RBAC e Visibilidade de Abas por Perfil', () => {
   it('Supervisor e Gerente veem Central de Relatórios, WhatsApp Baias, Tarefas, Anotações, Arquivos, Histórico e Configurações, sem manutenção ou exclusão', () => {
     for (const role of ['supervisor', 'gerente'] as const) {
       const ids = getNavigationItems(0, 0, role).map((i) => i.id);
-      expect(ids).toEqual(['relatorios', 'gestao', 'whatsapp', 'tarefas', 'anotacoes', 'arquivos', 'historico', 'configuracoes']);
+      expect(ids).toEqual(['dashboard', 'relatorios', 'gestao', 'whatsapp', 'tarefas', 'anotacoes', 'arquivos', 'historico', 'configuracoes']);
       expect(canSeeTool(role, 'gestao')).toBe(true);
       expect(canSeeTool(role, 'tarefas')).toBe(true);
       expect(canCreateTasks(role)).toBe(true);
@@ -85,7 +94,7 @@ describe('RBAC e Visibilidade de Abas por Perfil', () => {
 
   it('Operador vê apenas Central de Relatórios, Tarefas, Anotações, Histórico e Configurações (sem Gestão, Arquivos e sem criar tarefas)', () => {
     const ids = getNavigationItems(0, 0, 'operador').map((i) => i.id);
-    expect(ids).toEqual(['relatorios', 'tarefas', 'anotacoes', 'historico', 'configuracoes']);
+    expect(ids).toEqual(['dashboard', 'relatorios', 'tarefas', 'anotacoes', 'historico', 'configuracoes']);
     expect(canSeeTool('operador', 'gestao')).toBe(false);
     expect(canAccessGestao('operador')).toBe(false);
     expect(ids).not.toContain('gestao');

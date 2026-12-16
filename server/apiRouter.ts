@@ -12,6 +12,7 @@ import {
   type StoredShareLinkRow,
 } from './db.ts';
 import { handleGestaoRoutes } from './gestaoRoutes.ts';
+import { buildDashboardSummary } from './dashboardService.ts';
 import {
   isValidTaskStatus,
   type TaskStatus,
@@ -1076,6 +1077,13 @@ export function createApiHandler(
       const currentUser = getAuthenticatedUser(req, appDb, urlObj);
       if (!currentUser) {
         sendJson(res, 401, { erro: 'Sessão expirada ou não autenticada. Faça login novamente.' });
+        return true;
+      }
+
+      // 4.08 Resumo do Dashboard Inicial (/api/dashboard/summary)
+      if (pathname === '/api/dashboard/summary' && method === 'GET') {
+        const summary = buildDashboardSummary(appDb, currentUser, integracao);
+        sendJson(res, 200, { summary });
         return true;
       }
 
