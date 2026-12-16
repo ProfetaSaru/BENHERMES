@@ -13,6 +13,7 @@ import {
   CheckSquare,
   Database,
   IdCard,
+  Layers,
 } from 'lucide-react';
 import { NavigationItem } from '../types/navigation';
 import { canSeeTool, UserRole } from '../types/auth';
@@ -36,6 +37,18 @@ export const getNavigationItems = (
       badgeVariant: taskCount > 0 ? 'primary' : 'success',
       isReady: true,
       icon: <FileText size={20} />,
+    },
+    {
+      id: 'gestao',
+      name: 'Gestão',
+      fullName: 'Gestão & Produtividade',
+      shortName: 'Gestão',
+      description: 'Demandas priorizadas, Kanban de tarefas complexas, POPs & fluxos, cronograma diário qualificado e calendário de relatórios.',
+      category: 'automacoes',
+      badge: 'Novo',
+      badgeVariant: 'success',
+      isReady: true,
+      icon: <Layers size={20} />,
     },
     {
       id: 'escala',

@@ -1,0 +1,4959 @@
+/* ==========================================================================
+   BENHERMES — HUB DE GESTÃO & PRODUTIVIDADE (Light & Dark Theme Native)
+   ========================================================================== */
+
+.gestao-hub {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 12px 0 36px;
+  color: var(--ink);
+}
+
+/* Override global full-width .btn-primary & improve dark-mode button contrast inside Gestão */
+.gestao-hub .btn,
+.gestao-modal-overlay .btn {
+  width: auto;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.gestao-hub .btn-secondary,
+.gestao-modal-overlay .btn-secondary {
+  border: 1px solid var(--line-strong);
+}
+
+:root[data-theme="dark"] .gestao-hub .btn-secondary,
+:root[data-theme="dark"] .gestao-modal-overlay .btn-secondary,
+:root[data-theme="dark"] .gestao-hub .btn-action-edit,
+:root[data-theme="dark"] .gestao-modal-overlay .btn-action-edit {
+  color: #93c5fd;
+  background: rgba(59, 130, 246, 0.16);
+  border: 1px solid rgba(96, 165, 250, 0.35);
+}
+
+:root[data-theme="dark"] .gestao-hub .btn-secondary:hover:not(:disabled),
+:root[data-theme="dark"] .gestao-modal-overlay .btn-secondary:hover:not(:disabled),
+:root[data-theme="dark"] .gestao-hub .btn-action-edit:hover:not(:disabled),
+:root[data-theme="dark"] .gestao-modal-overlay .btn-action-edit:hover:not(:disabled) {
+  background: rgba(59, 130, 246, 0.28);
+  color: #dbeafe;
+  border-color: var(--blue);
+}
+
+:root[data-theme="dark"] .gestao-hub .btn-danger:hover:not(:disabled),
+:root[data-theme="dark"] .gestao-modal-overlay .btn-danger:hover:not(:disabled),
+:root[data-theme="dark"] .gestao-hub .btn-action-delete:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.24);
+  color: #fecaca;
+}
+
+.gestao-hub input[type="checkbox"],
+.gestao-modal-overlay input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  min-width: 16px;
+  margin: 0;
+  padding: 0;
+  flex-shrink: 0;
+  accent-color: var(--blue);
+  cursor: pointer;
+}
+
+/* Header & Controls */
+.gestao-hub-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px 24px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+
+.gestao-hub-title-block {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.gestao-hub-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: var(--radius-md);
+  background: var(--blue-soft);
+  color: var(--blue);
+  border: 1px solid var(--line);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.gestao-kicker {
+  margin: 0 0 2px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--blue);
+}
+
+.gestao-hub-title {
+  margin: 0;
+  font-size: 1.45rem;
+  font-weight: 800;
+  color: var(--ink);
+  line-height: 1.2;
+}
+
+.gestao-hub-subtitle {
+  margin: 4px 0 0;
+  font-size: 0.88rem;
+  color: var(--muted);
+}
+
+.gestao-hub-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.gestao-team-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--paper-surface);
+  border: 1px solid var(--line);
+  color: var(--ink-secondary);
+  font-size: 0.85rem;
+}
+
+.gestao-team-filter-label {
+  font-weight: 600;
+  color: var(--muted);
+}
+
+/* Hub KPI Strip */
+.gestao-hub-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.gestao-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+  gap: 10px;
+}
+
+.gestao-hub-kpi,
+.gestao-kpi-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 12px 14px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+  text-align: left;
+  min-width: 0;
+  transition: border-color var(--transition-fast), transform var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.gestao-hub-kpi {
+  cursor: pointer;
+}
+
+.gestao-hub-kpi:hover {
+  border-color: var(--blue);
+  transform: translateY(-1px);
+  box-shadow: var(--shadow);
+}
+
+.gestao-hub-kpi.is-active {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+}
+
+.gestao-hub-kpi-label,
+.gestao-kpi-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.gestao-hub-kpi-value,
+.gestao-kpi-value {
+  font-size: 1.45rem;
+  font-weight: 800;
+  color: var(--ink);
+  line-height: 1.15;
+}
+
+.gestao-hub-kpi-meta,
+.gestao-kpi-meta {
+  font-size: 0.75rem;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+/* Sub-tabs */
+.gestao-subtabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+
+.gestao-subtab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-weight: 600;
+  font-size: 0.82rem;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: all var(--transition-fast);
+}
+
+.gestao-subtab-btn:hover {
+  background: var(--paper-surface);
+  color: var(--ink);
+}
+
+.gestao-subtab-btn.is-active {
+  background: var(--blue);
+  color: #ffffff;
+  box-shadow: var(--shadow-sm);
+}
+
+.gestao-subtab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  padding: 1px 7px;
+  border-radius: var(--radius-full);
+  font-size: 0.74rem;
+  font-weight: 700;
+  background: rgba(15, 23, 42, 0.08);
+  color: inherit;
+}
+
+.gestao-subtab-btn.is-active .gestao-subtab-count {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+.gestao-error-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: var(--radius-md);
+  background: var(--red-soft);
+  border: 1px solid var(--red);
+  color: var(--red);
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+
+.gestao-loading-box {
+  padding: 48px 20px;
+  text-align: center;
+  color: var(--muted);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+
+.gestao-spin {
+  animation: gestaoSpin 1s linear infinite;
+}
+
+@keyframes gestaoSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+/* Shared Section, Card & Toolbar Primitives */
+.gestao-section,
+.gestao-pops-view,
+.gestao-cronograma-view,
+.gestao-calendario-view {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.gestao-card {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: 16px 18px;
+  box-shadow: var(--shadow-sm);
+}
+
+.gestao-toolbar,
+.gestao-cronograma-toolbar,
+.gestao-calendar-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
+  box-shadow: var(--shadow-sm);
+}
+
+.gestao-cronograma-toolbar,
+.gestao-calendar-toolbar {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.gestao-toolbar-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.gestao-toolbar-title,
+.gestao-section-title {
+  margin: 0;
+  font-size: 1.1rem;
+  font-weight: 800;
+  color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.gestao-toolbar-subtitle,
+.gestao-section-subtitle,
+.gestao-muted-text,
+.gestao-muted-inline {
+  margin: 2px 0 0;
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+
+.gestao-toolbar-actions,
+.gestao-cronograma-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.gestao-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.gestao-subsection-title {
+  margin: 0 0 8px;
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Buttons & Inputs */
+.gestao-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--paper-surface);
+  color: var(--ink);
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+  white-space: nowrap;
+}
+
+.gestao-btn:hover:not(:disabled) {
+  border-color: var(--line-strong);
+  filter: brightness(0.98);
+}
+
+.gestao-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.gestao-btn-primary {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: #ffffff;
+}
+
+.gestao-btn-primary:hover:not(:disabled) {
+  background: var(--blue-hover);
+  border-color: var(--blue-hover);
+}
+
+.gestao-btn-secondary {
+  background: var(--paper-surface);
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+
+.gestao-btn-secondary:hover:not(:disabled) {
+  border-color: var(--blue);
+  color: var(--blue);
+}
+
+.gestao-btn-ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--ink-secondary);
+}
+
+.gestao-btn-ghost:hover:not(:disabled) {
+  background: var(--paper-surface);
+  color: var(--ink);
+}
+
+.gestao-btn-danger {
+  background: var(--red-soft);
+  border-color: var(--red);
+  color: var(--red);
+}
+
+.gestao-btn-danger:hover:not(:disabled) {
+  background: var(--red);
+  color: #ffffff;
+}
+
+.gestao-btn-sm {
+  padding: 5px 10px;
+  font-size: 0.78rem;
+}
+
+.gestao-icon-btn,
+.gestao-hub .gestao-icon-btn,
+.gestao-modal-overlay .gestao-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
+  padding: 0;
+  flex-shrink: 0;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--paper-surface);
+  color: var(--ink-secondary);
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.gestao-icon-btn:hover:not(:disabled) {
+  border-color: var(--blue);
+  color: var(--blue);
+}
+
+.gestao-icon-btn-danger:hover:not(:disabled) {
+  border-color: var(--red);
+  color: var(--red);
+  background: var(--red-soft);
+}
+
+.gestao-icon-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.gestao-select,
+.gestao-search-input,
+.gestao-date-input,
+.gestao-inline-select,
+.gestao-field input:not([type="checkbox"]),
+.gestao-field select,
+.gestao-field textarea,
+.gestao-form-field input:not([type="checkbox"]),
+.gestao-form-field select,
+.gestao-form-field textarea,
+.gestao-quick-create-form input:not([type="checkbox"]),
+.gestao-quick-create-form select,
+.gestao-daily-report-form textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--paper-surface);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 0.86rem;
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.gestao-select:focus,
+.gestao-search-input:focus,
+.gestao-date-input:focus,
+.gestao-field input:focus,
+.gestao-field select:focus,
+.gestao-field textarea:focus,
+.gestao-form-field input:focus,
+.gestao-form-field select:focus,
+.gestao-form-field textarea:focus,
+.gestao-daily-report-form textarea:focus {
+  outline: none;
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px var(--blue-soft);
+}
+
+.gestao-inline-select {
+  width: auto;
+  min-width: 130px;
+  padding: 5px 8px;
+  font-size: 0.8rem;
+}
+
+.gestao-search-box,
+.gestao-search-wrapper {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 200px;
+}
+
+.gestao-search-icon {
+  position: absolute;
+  left: 10px;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.gestao-search-box input,
+.gestao-search-wrapper input {
+  padding-left: 32px;
+}
+
+/* Filters */
+.gestao-filters-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 10px;
+  align-items: end;
+}
+
+.gestao-filter-field,
+.gestao-field,
+.gestao-form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.gestao-filter-field label,
+.gestao-field label,
+.gestao-form-field label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--ink-secondary);
+}
+
+.gestao-filter-search {
+  grid-column: span 2;
+}
+
+.gestao-filters-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.gestao-sort-row {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.gestao-sort-row select {
+  flex: 1;
+  min-width: 0;
+}
+
+.gestao-filter-checkbox,
+.gestao-checkbox-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  cursor: pointer;
+}
+
+.gestao-results-count,
+.gestao-filter-hint {
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+/* Badges (Difficulty, Priority, Status, POP, Qualification, Mood) */
+.gestao-badge,
+.gestao-difficulty-badge,
+.gestao-priority-badge,
+.gestao-status-badge,
+.gestao-qual-badge,
+.gestao-mood-badge,
+.gestao-delegation-badge,
+.gestao-executor-badge,
+.gestao-demand-link-badge,
+.gestao-deadline-badge,
+.gestao-role-pill,
+.gestao-tag,
+.gestao-meta-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border-radius: var(--radius-full);
+  font-size: 0.74rem;
+  font-weight: 700;
+  border: 1px solid var(--line);
+  background: var(--paper-surface);
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.gestao-badge-group,
+.gestao-demand-badges,
+.gestao-tags-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Difficulty & Priority Color Scale */
+.gestao-badge-diff-simples,
+.gestao-badge-prio-procrastinar,
+.gestao-badge--priority-procrastinar {
+  background: var(--paper-surface);
+  color: var(--muted);
+  border-color: var(--line-strong);
+}
+
+.gestao-badge-diff-facil,
+.gestao-badge-prio-baixa,
+.gestao-badge--priority-baixa {
+  background: var(--green-soft);
+  color: var(--green);
+  border-color: var(--green);
+}
+
+.gestao-badge-diff-medio,
+.gestao-badge-prio-medio,
+.gestao-badge--priority-medio {
+  background: var(--blue-soft);
+  color: var(--blue);
+  border-color: var(--blue);
+}
+
+.gestao-badge-diff-alta,
+.gestao-badge-prio-alta,
+.gestao-badge--priority-alta {
+  background: var(--amber-soft);
+  color: var(--amber);
+  border-color: var(--amber);
+}
+
+.gestao-badge-diff-critica,
+.gestao-badge-prio-critica,
+.gestao-badge--priority-critica {
+  background: var(--red-soft);
+  color: var(--red);
+  border-color: var(--red);
+}
+
+/* Statuses */
+.gestao-badge-status-aberta,
+.gestao-badge--status-aberta,
+.gestao-badge-status-pendente {
+  background: var(--paper-surface);
+  color: var(--ink-secondary);
+  border-color: var(--line-strong);
+}
+
+.gestao-badge-status-em_andamento,
+.gestao-badge--status-em_andamento {
+  background: var(--blue-soft);
+  color: var(--blue);
+  border-color: var(--blue);
+}
+
+.gestao-badge-status-em_revisao,
+.gestao-badge--status-em_revisao,
+.gestao-badge-status-parcial,
+.gestao-badge-status-reagendada {
+  background: var(--amber-soft);
+  color: var(--amber);
+  border-color: var(--amber);
+}
+
+.gestao-badge-status-bloqueada,
+.gestao-badge--status-bloqueada,
+.gestao-badge-status-cancelada,
+.gestao-badge--status-cancelada {
+  background: var(--red-soft);
+  color: var(--red);
+  border-color: var(--red);
+}
+
+.gestao-badge-status-concluida,
+.gestao-badge--status-concluida {
+  background: var(--green-soft);
+  color: var(--green);
+  border-color: var(--green);
+}
+
+.gestao-badge-kanban,
+.gestao-kanban-badge,
+.gestao-badge-pop,
+.gestao-demand-link-badge {
+  background: var(--blue-soft);
+  color: var(--blue);
+  border-color: var(--blue);
+}
+
+.gestao-badge-delegation,
+.gestao-delegation-badge {
+  background: var(--yellow-soft);
+  color: var(--amber);
+  border-color: var(--yellow);
+}
+
+.gestao-deadline-badge.is-overdue {
+  background: var(--red-soft);
+  color: var(--red);
+  border-color: var(--red);
+}
+
+.gestao-deadline-badge.is-today {
+  background: var(--amber-soft);
+  color: var(--amber);
+  border-color: var(--amber);
+}
+
+/* POP Statuses & Steps */
+.gestao-badge--pop-ativo { background: var(--green-soft); color: var(--green); border-color: var(--green); }
+.gestao-badge--pop-rascunho { background: var(--paper-surface); color: var(--muted); border-color: var(--line-strong); }
+.gestao-badge--pop-revisao { background: var(--amber-soft); color: var(--amber); border-color: var(--amber); }
+.gestao-badge--pop-arquivado { background: var(--red-soft); color: var(--red); border-color: var(--red); }
+
+.gestao-badge--step-inicio { background: var(--green-soft); color: var(--green); border-color: var(--green); }
+.gestao-badge--step-acao { background: var(--blue-soft); color: var(--blue); border-color: var(--blue); }
+.gestao-badge--step-decisao { background: var(--amber-soft); color: var(--amber); border-color: var(--amber); }
+.gestao-badge--step-espera { background: rgba(124, 58, 237, 0.12); color: #7c3aed; border-color: #7c3aed; }
+.gestao-badge--step-alerta { background: var(--red-soft); color: var(--red); border-color: var(--red); }
+.gestao-badge--step-documento { background: rgba(8, 145, 178, 0.12); color: #0891b2; border-color: #0891b2; }
+.gestao-badge--step-subpop { background: rgba(79, 70, 229, 0.12); color: #4f46e5; border-color: #4f46e5; }
+.gestao-badge--step-fim { background: var(--yellow-soft); color: var(--amber); border-color: var(--yellow); }
+
+:root[data-theme="dark"] .gestao-badge--step-espera { background: rgba(167, 139, 250, 0.16); color: #c4b5fd; border-color: #a78bfa; }
+:root[data-theme="dark"] .gestao-badge--step-documento { background: rgba(34, 211, 238, 0.16); color: #67e8f9; border-color: #22d3ee; }
+:root[data-theme="dark"] .gestao-badge--step-subpop { background: rgba(129, 140, 248, 0.18); color: #a5b4fc; border-color: #818cf8; }
+
+/* Qualification & Mood Badges */
+.gestao-qual-badge.qual-excelente,
+.gestao-mood-badge.mood-otimo {
+  background: var(--green-soft);
+  color: var(--green);
+  border-color: var(--green);
+}
+
+.gestao-qual-badge.qual-adequada,
+.gestao-mood-badge.mood-estavel {
+  background: var(--blue-soft);
+  color: var(--blue);
+  border-color: var(--blue);
+}
+
+.gestao-qual-badge.qual-parcial,
+.gestao-mood-badge.mood-atencao {
+  background: var(--amber-soft);
+  color: var(--amber);
+  border-color: var(--amber);
+}
+
+.gestao-qual-badge.qual-nao_atendida,
+.gestao-mood-badge.mood-critico {
+  background: var(--red-soft);
+  color: var(--red);
+  border-color: var(--red);
+}
+
+/* ==========================================================================
+   1. DEMANDAS VIEW
+   ========================================================================== */
+.gestao-demands-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.gestao-demand-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--blue);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.gestao-demand-card:hover {
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow);
+}
+
+.gestao-demand-card.is-overdue {
+  border-left-color: var(--red);
+}
+
+.gestao-demand-card.is-done {
+  border-left-color: var(--green);
+  opacity: 0.88;
+}
+
+.gestao-demand-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.gestao-demand-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1;
+  min-width: 220px;
+}
+
+.gestao-demand-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.gestao-demand-desc {
+  margin: 0;
+  font-size: 0.86rem;
+  color: var(--ink-secondary);
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+
+.gestao-demand-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.gestao-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.gestao-demand-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+/* ==========================================================================
+   2. KANBAN VIEW
+   ========================================================================== */
+.gestao-kanban-board {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(248px, 1fr));
+  gap: 12px;
+  align-items: stretch;
+}
+
+.gestao-kanban-col {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 300px;
+  padding: 10px;
+  background: var(--paper-surface);
+  border: 1px solid var(--line);
+  border-top: 3px solid var(--kcolor, var(--line-strong));
+  border-radius: var(--radius-md);
+  transition: border-color var(--transition-fast), background var(--transition-fast);
+}
+
+.gestao-kanban-col.is-drag-over {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+}
+
+.gestao-kanban-col-header {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.gestao-kanban-col-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.gestao-kanban-col-title {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.gestao-kanban-col-count {
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--ink-secondary);
+}
+
+.gestao-kanban-col-desc {
+  margin: 0;
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+.gestao-kanban-col-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1;
+}
+
+.gestao-kanban-col-empty {
+  padding: 24px 12px;
+  text-align: center;
+  font-size: 0.8rem;
+  color: var(--muted);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-sm);
+}
+
+.gestao-kanban-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-sm);
+  cursor: grab;
+  transition: transform var(--transition-fast), box-shadow var(--transition-fast), border-color var(--transition-fast);
+}
+
+.gestao-kanban-card:hover {
+  border-color: var(--blue);
+  box-shadow: var(--shadow);
+}
+
+.gestao-kanban-card.is-dragging {
+  opacity: 0.55;
+  transform: scale(0.98);
+}
+
+.gestao-kanban-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.gestao-kanban-card-title {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.3;
+}
+
+.gestao-kanban-card-desc {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.gestao-kanban-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+.gestao-kanban-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.gestao-kanban-card-actions .btn,
+.gestao-kanban-card-actions .gestao-btn {
+  padding: 4px 8px;
+  font-size: 0.74rem;
+}
+
+.gestao-kanban-card-actions .gestao-btn-ghost {
+  border-color: var(--line-strong);
+  background: var(--paper-surface);
+}
+
+.gestao-kanban-move-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Kanban Subtask Checklist */
+.gestao-checklist-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.gestao-checklist-progress-header {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+.gestao-checklist-progress-track,
+.gestao-progress-track {
+  width: 100%;
+  height: 7px;
+  border-radius: var(--radius-full);
+  background: var(--line);
+  overflow: hidden;
+}
+
+.gestao-checklist-progress-bar,
+.gestao-progress-fill {
+  height: 100%;
+  background: var(--green);
+  border-radius: var(--radius-full);
+  transition: width 0.25s ease;
+}
+
+.gestao-checklist-toggle {
+  background: transparent;
+  border: none;
+  padding: 2px 0;
+  color: var(--blue);
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.gestao-checklist-panel,
+.gestao-checklist-inline {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: var(--radius-sm);
+  background: var(--paper-surface);
+  border: 1px solid var(--line);
+}
+
+.gestao-checklist-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gestao-checklist-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.78rem;
+}
+
+.gestao-checklist-label {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 7px;
+  cursor: pointer;
+  color: var(--ink);
+  flex: 1;
+  min-width: 0;
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.gestao-checklist-label.is-done {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+
+.gestao-checklist-add {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.gestao-checklist-add input,
+.gestao-checklist-add .input-control {
+  flex: 1;
+  min-width: 120px;
+  width: 100%;
+  padding: 5px 8px;
+  font-size: 0.76rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.gestao-checklist-empty {
+  margin: 0;
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+/* ==========================================================================
+   3. POPS & FLUXOS VIEW + FLOW DIAGRAM
+   ========================================================================== */
+.gestao-pops-split {
+  display: grid;
+  grid-template-columns: 330px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.gestao-pops-sidebar,
+.gestao-pops-main {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: 16px;
+  box-shadow: var(--shadow-sm);
+}
+
+.gestao-pops-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.gestao-pops-sidebar-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.gestao-pops-sidebar-header h3 {
+  margin: 0;
+  font-size: 0.98rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.gestao-pops-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gestao-pops-filter-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.gestao-pops-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 620px;
+  overflow-y: auto;
+}
+
+.gestao-pop-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--paper-surface);
+  text-align: left;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.gestao-pop-card:hover {
+  border-color: var(--blue);
+}
+
+.gestao-pop-card--active {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+}
+
+.gestao-pop-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.gestao-pop-code {
+  font-size: 0.74rem;
+  font-weight: 800;
+  color: var(--blue);
+  letter-spacing: 0.04em;
+}
+
+.gestao-pop-card-title {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.gestao-pop-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 5px;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.gestao-pop-card-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.gestao-pop-card-visibility {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.gestao-pop-detail,
+.gestao-pop-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.gestao-pop-detail-header,
+.gestao-pop-editor-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.gestao-pop-detail-title {
+  margin: 4px 0 6px;
+  font-size: 1.2rem;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.gestao-pop-detail-badges,
+.gestao-pop-detail-actions,
+.gestao-pop-editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.gestao-pop-detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.gestao-pop-objective {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--paper-surface);
+  border: 1px solid var(--line);
+  font-size: 0.88rem;
+  color: var(--ink-secondary);
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.gestao-pop-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.gestao-pop-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.gestao-field--span-2,
+.gestao-form-field-full {
+  grid-column: 1 / -1;
+}
+
+.gestao-pop-steps-builder {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.gestao-pop-steps-builder-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.gestao-pop-add-step-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.gestao-pop-add-step-buttons .btn {
+  padding: 5px 10px;
+  font-size: 0.78rem;
+}
+
+.gestao-pop-step-editor-list,
+.gestao-pop-steps-list,
+.gestao-linked-demands-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.gestao-step-editor-card,
+.gestao-pop-step-item,
+.gestao-linked-demand-item {
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--paper-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.gestao-step-editor-card.is-focused,
+.gestao-pop-step-item.is-focused {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px var(--blue-soft);
+}
+
+.gestao-step-editor-card--inicio,
+.gestao-pop-step-item--inicio { border-left: 4px solid var(--green); }
+.gestao-step-editor-card--acao,
+.gestao-pop-step-item--acao { border-left: 4px solid var(--blue); }
+.gestao-step-editor-card--decisao,
+.gestao-pop-step-item--decisao { border-left: 4px solid var(--amber); }
+.gestao-step-editor-card--espera,
+.gestao-pop-step-item--espera { border-left: 4px solid #7c3aed; }
+.gestao-step-editor-card--alerta,
+.gestao-pop-step-item--alerta { border-left: 4px solid var(--red); }
+.gestao-step-editor-card--documento,
+.gestao-pop-step-item--documento { border-left: 4px solid #0891b2; }
+.gestao-step-editor-card--subpop,
+.gestao-pop-step-item--subpop { border-left: 4px solid #4f46e5; }
+.gestao-step-editor-card--fim,
+.gestao-pop-step-item--fim { border-left: 4px solid var(--yellow); }
+
+:root[data-theme="dark"] .gestao-step-editor-card--espera,
+:root[data-theme="dark"] .gestao-pop-step-item--espera { border-left-color: #a78bfa; }
+:root[data-theme="dark"] .gestao-step-editor-card--documento,
+:root[data-theme="dark"] .gestao-pop-step-item--documento { border-left-color: #22d3ee; }
+:root[data-theme="dark"] .gestao-step-editor-card--subpop,
+:root[data-theme="dark"] .gestao-pop-step-item--subpop { border-left-color: #818cf8; }
+
+.gestao-step-editor-header,
+.gestao-pop-step-item-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.gestao-step-editor-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.gestao-step-editor-grid,
+.gestao-step-decision-inputs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.gestao-pop-step-index {
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--blue);
+}
+
+.gestao-pop-step-title {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.gestao-pop-step-desc {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--ink-secondary);
+}
+
+.gestao-pop-step-meta,
+.gestao-pop-step-branches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.gestao-pop-branch-yes { color: var(--green); font-weight: 700; }
+.gestao-pop-branch-no { color: var(--red); font-weight: 700; }
+.gestao-pop-step-jump { font-weight: 700; color: var(--blue); }
+.gestao-pop-step-jump.is-loop { color: var(--amber); }
+
+.gestao-linked-demand-item {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+}
+
+/* Flow Diagram */
+.gestao-flow-diagram {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: var(--radius-md);
+  background: var(--paper-surface);
+  border: 1px solid var(--line);
+}
+
+.gestao-flow-diagram.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  border-radius: 0;
+  background: var(--paper);
+  padding: 20px 24px;
+  overflow: auto;
+}
+
+.gestao-flow-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.gestao-flow-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.gestao-flow-title-icon {
+  color: var(--blue);
+}
+
+.gestao-flow-title {
+  margin: 0;
+  font-size: 0.96rem;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.gestao-flow-subtitle {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.gestao-flow-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.gestao-flow-metric {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: var(--radius-full);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--ink-secondary);
+}
+
+/* Flow Toolbar */
+.gestao-flow-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  border: 1px solid var(--line);
+}
+
+.gestao-flow-toolbar-group,
+.gestao-flow-zoom-controls {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.gestao-flow-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--paper-surface);
+  color: var(--ink-secondary);
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all var(--transition-fast);
+}
+
+.gestao-flow-tool-btn:hover:not(:disabled) {
+  border-color: var(--blue);
+  color: var(--blue);
+}
+
+.gestao-flow-tool-btn.is-active {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: #ffffff;
+}
+
+.gestao-flow-tool-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Validation Banner */
+.gestao-flow-validation {
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--amber);
+  background: var(--amber-soft);
+  overflow: hidden;
+}
+
+.gestao-flow-validation-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border: none;
+  background: transparent;
+  color: var(--amber);
+  font-size: 0.82rem;
+  cursor: pointer;
+  text-align: left;
+}
+
+:root[data-theme="light"] .gestao-flow-validation-toggle {
+  color: #92400e;
+}
+
+.gestao-flow-validation-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.gestao-flow-validation-list {
+  margin: 0;
+  padding: 0 12px 10px 30px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.78rem;
+  color: var(--ink-secondary);
+}
+
+.gestao-flow-validation-item--info {
+  color: var(--ink-secondary);
+}
+
+.gestao-flow-validation-link {
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.gestao-flow-validation-link:hover {
+  color: var(--blue);
+}
+
+/* Simulator & Runbook Bars */
+.gestao-flow-simulator-bar,
+.gestao-flow-runbook-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  border: 1px solid var(--blue);
+}
+
+.gestao-flow-simulator-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  font-size: 0.8rem;
+  color: var(--ink-secondary);
+}
+
+.gestao-flow-sim-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.gestao-flow-sim-stat strong {
+  color: var(--ink);
+}
+
+.gestao-flow-sim-status {
+  padding: 2px 9px;
+  border-radius: var(--radius-full);
+  font-size: 0.73rem;
+  font-weight: 800;
+  border: 1px solid var(--line);
+}
+
+.gestao-flow-sim-status.is-complete {
+  background: var(--green-soft);
+  border-color: var(--green);
+  color: var(--green);
+}
+
+.gestao-flow-sim-status.is-loop {
+  background: var(--red-soft);
+  border-color: var(--red);
+  color: var(--red);
+}
+
+.gestao-flow-sim-status.is-incomplete {
+  background: var(--amber-soft);
+  border-color: var(--amber);
+  color: var(--amber);
+}
+
+.gestao-flow-runbook-info {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1 1 240px;
+}
+
+.gestao-flow-runbook-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.82rem;
+  color: var(--ink);
+}
+
+.gestao-flow-runbook-progress {
+  width: 100%;
+  height: 8px;
+  border-radius: var(--radius-full);
+  background: var(--line);
+  overflow: hidden;
+}
+
+.gestao-flow-runbook-progress-fill {
+  height: 100%;
+  border-radius: var(--radius-full);
+  background: var(--green);
+  transition: width var(--transition-normal);
+}
+
+/* Flow Canvas, Zoom & Stage */
+.gestao-flow-canvas {
+  display: flex;
+  justify-content: flex-start;
+  overflow: auto;
+  padding: 12px 6px;
+}
+
+.gestao-flow-zoom-wrap {
+  width: 100%;
+  min-width: max-content;
+  display: flex;
+  justify-content: center;
+}
+
+.gestao-flow-stage {
+  position: relative;
+  margin: 0 auto;
+  box-sizing: border-box;
+}
+
+.gestao-flow-stage--horizontal {
+  margin: 0;
+}
+
+.gestao-flow-rails-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.gestao-flow-rails-svg {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+}
+
+.gestao-flow-rail-path {
+  transition: opacity var(--transition-fast), stroke-width var(--transition-fast);
+}
+
+.gestao-flow-rail-path.is-dimmed {
+  opacity: 0.25;
+}
+
+.gestao-flow-rail-badge {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  padding: 2px 7px;
+  border-radius: var(--radius-full);
+  font-size: 0.68rem;
+  font-weight: 800;
+  white-space: nowrap;
+  background: var(--paper);
+  border: 1px solid var(--blue);
+  color: var(--blue);
+  box-shadow: var(--shadow-sm);
+}
+
+.gestao-flow-rail-badge--loop {
+  border-color: var(--amber);
+  color: var(--amber);
+}
+
+.gestao-flow-rail-badge--branch-yes {
+  border-color: var(--green);
+  color: var(--green);
+}
+
+.gestao-flow-rail-badge--branch-no {
+  border-color: var(--red);
+  color: var(--red);
+}
+
+.gestao-flow-rail-badge.is-active-path {
+  box-shadow: 0 0 0 2px var(--green-soft);
+}
+
+.gestao-flow-rail-badge.is-dimmed {
+  opacity: 0.35;
+}
+
+.gestao-flow-track {
+  position: relative;
+  z-index: 2;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 480px;
+  max-width: 100%;
+}
+
+.gestao-flow-track--horizontal {
+  flex-direction: row;
+  align-items: center;
+  width: max-content;
+  max-width: none;
+}
+
+.gestao-flow-node-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+}
+
+.gestao-flow-node-group--horizontal {
+  flex-direction: row;
+  align-items: center;
+  width: auto;
+}
+
+.gestao-flow-node {
+  width: 100%;
+  padding: 12px 16px;
+  background: var(--paper);
+  border: 2px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast), opacity var(--transition-fast);
+}
+
+.gestao-flow-node-group--horizontal .gestao-flow-node {
+  width: 280px;
+  min-width: 260px;
+}
+
+.gestao-flow-node-group--horizontal .gestao-flow-node.is-compact {
+  width: 220px;
+  min-width: 210px;
+}
+
+.gestao-flow-node.is-compact {
+  padding: 9px 13px;
+  gap: 4px;
+}
+
+.gestao-flow-node[role="button"] {
+  cursor: pointer;
+}
+
+.gestao-flow-node[role="button"]:hover {
+  border-color: var(--blue);
+}
+
+.gestao-flow-node.is-selected {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px var(--blue-soft), var(--shadow);
+}
+
+.gestao-flow-node.is-active-path {
+  border-color: var(--green);
+  box-shadow: 0 0 0 3px var(--green-soft), var(--shadow);
+}
+
+.gestao-flow-node.is-dimmed {
+  opacity: 0.4;
+  filter: grayscale(0.25);
+}
+
+.gestao-flow-node.is-runbook-done {
+  border-color: var(--green);
+  background: var(--green-soft);
+}
+
+.gestao-flow-node.is-runbook-current {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px var(--blue-soft), var(--shadow);
+}
+
+.gestao-flow-node--inicio {
+  max-width: 440px;
+  border-radius: var(--radius-full);
+  border-color: var(--green);
+  background: var(--green-soft);
+  text-align: center;
+  align-items: center;
+}
+
+.gestao-flow-node--acao {
+  border-color: var(--blue);
+}
+
+.gestao-flow-node--decisao {
+  border-color: var(--amber);
+  background: var(--amber-soft);
+}
+
+.gestao-flow-node--espera {
+  border-color: #7c3aed;
+  background: rgba(124, 58, 237, 0.08);
+}
+
+.gestao-flow-node--alerta {
+  border-color: var(--red);
+  background: var(--red-soft);
+}
+
+.gestao-flow-node--documento {
+  border-color: #0891b2;
+  background: rgba(8, 145, 178, 0.08);
+}
+
+.gestao-flow-node--subpop {
+  border-color: #4f46e5;
+  background: rgba(79, 70, 229, 0.08);
+}
+
+.gestao-flow-node--fim {
+  max-width: 440px;
+  border-radius: var(--radius-full);
+  border-color: var(--yellow);
+  background: var(--yellow-soft);
+  text-align: center;
+  align-items: center;
+}
+
+:root[data-theme="dark"] .gestao-flow-node--espera {
+  border-color: #a78bfa;
+  background: rgba(139, 92, 246, 0.14);
+}
+
+:root[data-theme="dark"] .gestao-flow-node--documento {
+  border-color: #22d3ee;
+  background: rgba(6, 182, 212, 0.14);
+}
+
+:root[data-theme="dark"] .gestao-flow-node--subpop {
+  border-color: #818cf8;
+  background: rgba(99, 102, 241, 0.16);
+}
+
+.gestao-flow-node-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+
+.gestao-flow-node--inicio .gestao-flow-node-top,
+.gestao-flow-node--fim .gestao-flow-node-top {
+  justify-content: center;
+}
+
+.gestao-flow-step-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: var(--radius-full);
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.gestao-flow-decision-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.gestao-flow-decision-diamond {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--amber);
+  font-size: 0.95rem;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.gestao-flow-step-badge--inicio { background: var(--green); color: #ffffff; }
+:root[data-theme="dark"] .gestao-flow-step-badge--inicio { color: #052e16; }
+.gestao-flow-step-badge--acao { background: var(--blue); color: #ffffff; }
+.gestao-flow-step-badge--decisao { background: var(--amber); color: #0f172a; }
+.gestao-flow-step-badge--espera { background: #7c3aed; color: #ffffff; }
+:root[data-theme="dark"] .gestao-flow-step-badge--espera { background: #a78bfa; color: #1e1b4b; }
+.gestao-flow-step-badge--alerta { background: var(--red); color: #ffffff; }
+:root[data-theme="dark"] .gestao-flow-step-badge--alerta { color: #450a0a; }
+.gestao-flow-step-badge--documento { background: #0891b2; color: #ffffff; }
+:root[data-theme="dark"] .gestao-flow-step-badge--documento { background: #22d3ee; color: #083344; }
+.gestao-flow-step-badge--subpop { background: #4f46e5; color: #ffffff; }
+:root[data-theme="dark"] .gestao-flow-step-badge--subpop { background: #818cf8; color: #1e1b4b; }
+.gestao-flow-step-badge--fim { background: var(--yellow); color: #0f172a; }
+
+.gestao-flow-node-title {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.gestao-flow-node-desc {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--ink-secondary);
+}
+
+.gestao-flow-node-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.gestao-flow-meta-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+.gestao-flow-runbook-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--line-strong);
+  background: var(--paper-surface);
+  color: var(--ink-secondary);
+  font-size: 0.73rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.gestao-flow-runbook-toggle:hover {
+  border-color: var(--green);
+  color: var(--green);
+}
+
+.gestao-flow-runbook-toggle.is-done {
+  background: var(--green);
+  border-color: var(--green);
+  color: #ffffff;
+}
+
+:root[data-theme="dark"] .gestao-flow-runbook-toggle.is-done {
+  color: #052e16;
+}
+
+.gestao-flow-subpop-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid #4f46e5;
+  background: var(--paper);
+  color: #4f46e5;
+  font-size: 0.77rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.gestao-flow-subpop-link:hover {
+  background: #4f46e5;
+  color: #ffffff;
+}
+
+:root[data-theme="dark"] .gestao-flow-subpop-link {
+  border-color: #818cf8;
+  color: #a5b4fc;
+}
+
+:root[data-theme="dark"] .gestao-flow-subpop-link:hover {
+  background: #818cf8;
+  color: #1e1b4b;
+}
+
+.gestao-flow-subpop-warning {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  align-self: flex-start;
+  padding: 4px 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--amber);
+  background: var(--amber-soft);
+  color: var(--amber);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.gestao-flow-branches {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.gestao-flow-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 11px;
+  border-radius: var(--radius-sm);
+  font-size: 0.78rem;
+  font-weight: 700;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  text-align: left;
+}
+
+.gestao-flow-branch--yes { border-color: var(--green); color: var(--green); }
+.gestao-flow-branch--no { border-color: var(--red); color: var(--red); }
+
+.gestao-flow-branch-btn {
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.gestao-flow-branch-btn.gestao-flow-branch--yes.is-chosen {
+  background: var(--green-soft);
+  box-shadow: 0 0 0 2px var(--green-soft);
+}
+
+.gestao-flow-branch-btn.gestao-flow-branch--no.is-chosen {
+  background: var(--red-soft);
+  box-shadow: 0 0 0 2px var(--red-soft);
+}
+
+.gestao-flow-node-targets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.gestao-flow-target-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  font-size: 0.72rem;
+  font-weight: 700;
+  border: 1px solid var(--blue);
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+
+.gestao-flow-target-chip--loop {
+  border-color: var(--amber);
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
+.gestao-flow-target-chip--branch-yes {
+  border-color: var(--green);
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.gestao-flow-target-chip--branch-no {
+  border-color: var(--red);
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+.gestao-flow-connector {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  padding: 2px 0;
+  color: var(--muted);
+}
+
+.gestao-flow-connector--horizontal {
+  flex-direction: row;
+  min-height: auto;
+  min-width: 38px;
+  padding: 0 2px;
+}
+
+.gestao-flow-connector--gap {
+  min-height: 22px;
+}
+
+.gestao-flow-connector--horizontal.gestao-flow-connector--gap {
+  min-width: 24px;
+  min-height: auto;
+}
+
+.gestao-flow-connector--no-arrow {
+  min-height: 26px;
+}
+
+.gestao-flow-connector.is-dimmed {
+  opacity: 0.35;
+}
+
+.gestao-flow-connector-arrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.gestao-flow-connector-tag {
+  padding: 1px 6px;
+  border-radius: var(--radius-full);
+  font-size: 0.68rem;
+  font-weight: 800;
+}
+
+.gestao-flow-connector-tag--yes {
+  background: var(--green-soft);
+  border: 1px solid var(--green);
+  color: var(--green);
+}
+
+.gestao-flow-insert-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px solid var(--line-strong);
+  background: var(--paper);
+  color: var(--blue);
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+  transition: all var(--transition-fast);
+}
+
+.gestao-flow-insert-btn:hover {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: #ffffff;
+  transform: scale(1.08);
+}
+
+/* Swimlanes Layout */
+.gestao-flow-swimlanes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+  width: 100%;
+  align-items: start;
+}
+
+.gestao-flow-swimlane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background: var(--paper);
+  border: 1px solid var(--line);
+}
+
+.gestao-flow-swimlane-header {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.gestao-flow-swimlane-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.88rem;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.gestao-flow-swimlane-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.75rem;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.gestao-flow-swimlane-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.gestao-flow-swimlane-item .gestao-flow-node {
+  max-width: none;
+  border-radius: var(--radius-md);
+  text-align: left;
+  align-items: stretch;
+}
+
+.gestao-flow-swimlane-item .gestao-flow-node--inicio .gestao-flow-node-top,
+.gestao-flow-swimlane-item .gestao-flow-node--fim .gestao-flow-node-top {
+  justify-content: space-between;
+}
+
+.gestao-flow-empty {
+  padding: 28px 16px;
+  text-align: center;
+  color: var(--muted);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-sm);
+}
+
+.gestao-flow-empty-title {
+  margin: 0 0 4px;
+  font-weight: 700;
+  color: var(--ink-secondary);
+}
+
+.gestao-flow-empty-hint {
+  margin: 0;
+  font-size: 0.82rem;
+}
+
+/* ==========================================================================
+   4. CRONOGRAMA DIÁRIO VIEW
+   ========================================================================== */
+.gestao-date-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.gestao-date-picker-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.gestao-date-picker-icon {
+  position: absolute;
+  left: 10px;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.gestao-date-picker-wrap .gestao-date-input {
+  padding-left: 32px;
+  width: auto;
+}
+
+.gestao-date-readable {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.gestao-today-pill {
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  background: var(--blue-soft);
+  color: var(--blue);
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+
+.gestao-schedule-progress-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.gestao-schedule-progress-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.gestao-progress-title {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.gestao-progress-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.gestao-metric-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: var(--radius-full);
+  background: var(--paper-surface);
+  border: 1px solid var(--line);
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--ink-secondary);
+}
+
+.gestao-quick-create-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.gestao-quick-create-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.gestao-quick-create-grid {
+  display: grid;
+  grid-template-columns: minmax(220px, 2fr) repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  align-items: end;
+}
+
+.gestao-quick-create-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.gestao-quick-create-footer .gestao-field-grow {
+  flex: 1;
+  min-width: 240px;
+}
+
+.gestao-schedule-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.gestao-schedule-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--blue);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+}
+
+.gestao-schedule-item.status-concluida {
+  border-left-color: var(--green);
+}
+
+.gestao-schedule-item.status-parcial,
+.gestao-schedule-item.status-reagendada {
+  border-left-color: var(--amber);
+}
+
+.gestao-schedule-item.status-cancelada {
+  border-left-color: var(--red);
+  opacity: 0.78;
+}
+
+.gestao-schedule-item-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  flex: 1;
+  min-width: 240px;
+}
+
+.gestao-check-btn {
+  margin-top: 2px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.gestao-check-btn.is-done {
+  color: var(--green);
+}
+
+.gestao-schedule-item-content {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1;
+}
+
+.gestao-schedule-item-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.gestao-schedule-item-title {
+  margin: 0;
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.gestao-schedule-item.status-concluida .gestao-schedule-item-title {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+
+.gestao-schedule-item-notes,
+.gestao-qual-notes-preview {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--ink-secondary);
+}
+
+.gestao-schedule-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.gestao-time-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: var(--radius-full);
+  background: var(--paper-surface);
+  border: 1px solid var(--line);
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.gestao-schedule-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.gestao-stars-inline,
+.gestao-star-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.gestao-star-filled {
+  color: var(--yellow);
+  fill: var(--yellow);
+}
+
+.gestao-star-empty {
+  color: var(--line-strong);
+}
+
+.gestao-star-btn {
+  border: none;
+  background: transparent;
+  padding: 2px;
+  cursor: pointer;
+  display: inline-flex;
+  color: var(--line-strong);
+  transition: transform var(--transition-fast), color var(--transition-fast);
+}
+
+.gestao-star-btn:hover {
+  transform: scale(1.12);
+  color: var(--yellow);
+}
+
+.gestao-star-btn.is-filled,
+.gestao-star-btn.is-filled svg {
+  color: var(--yellow);
+  fill: var(--yellow);
+}
+
+.gestao-star-score-label,
+.gestao-star-picker-text {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--ink-secondary);
+  margin-left: 4px;
+}
+
+.gestao-qualification-box {
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  background: var(--paper-surface);
+  border: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.gestao-qual-pills,
+.gestao-mood-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.gestao-qual-pill,
+.gestao-mood-pill,
+.gestao-chip-btn {
+  padding: 6px 12px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--line-strong);
+  background: var(--paper);
+  color: var(--ink-secondary);
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.gestao-qual-pill.is-active,
+.gestao-mood-pill.is-active {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: #ffffff;
+}
+
+.gestao-time-grid,
+.gestao-form-row-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.gestao-field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.gestao-inline-shortcuts {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.gestao-duration-preview {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--blue);
+}
+
+.gestao-import-demand-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.gestao-import-demand-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--paper-surface);
+}
+
+.gestao-import-demand-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+}
+
+.gestao-import-demand-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.gestao-import-demand-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+/* ==========================================================================
+   5. CALENDÁRIO & RELATÓRIOS DIÁRIOS VIEW
+   ========================================================================== */
+.gestao-month-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.gestao-month-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 800;
+  color: var(--ink);
+  min-width: 160px;
+  text-align: center;
+}
+
+.gestao-month-title::first-letter {
+  text-transform: uppercase;
+}
+
+.gestao-calendar-legend-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.gestao-calendar-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.gestao-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.gestao-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.gestao-dot-schedule { background: var(--blue); }
+.gestao-dot-daily { background: var(--green); }
+.gestao-dot-saved { background: var(--yellow); }
+
+.gestao-calendar-layout {
+  display: grid;
+  grid-template-columns: minmax(600px, 1.35fr) minmax(420px, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.gestao-calendar-grid-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.gestao-calendar-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.gestao-calendar-weekday {
+  text-align: center;
+  font-size: 0.76rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding: 4px 0;
+}
+
+.gestao-calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.gestao-calendar-cell {
+  min-width: 0;
+  min-height: 88px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--paper-surface);
+  color: var(--ink);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: stretch;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  transition: all var(--transition-fast);
+}
+
+.gestao-calendar-cell:hover {
+  border-color: var(--blue);
+  background: var(--paper);
+}
+
+.gestao-calendar-cell.is-outside {
+  opacity: 0.42;
+}
+
+.gestao-calendar-cell.is-today {
+  border-color: var(--yellow);
+  box-shadow: inset 0 0 0 1px var(--yellow);
+}
+
+.gestao-calendar-cell.is-selected {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+  box-shadow: 0 0 0 2px var(--blue-soft);
+}
+
+.gestao-calendar-cell-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.gestao-calendar-day-num {
+  font-size: 0.86rem;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.gestao-calendar-indicators,
+.gestao-cell-dots {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.gestao-cell-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: var(--radius-full);
+  font-size: 0.7rem;
+  font-weight: 700;
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gestao-cell-schedule { background: var(--blue-soft); color: var(--blue); }
+.gestao-cell-daily { background: var(--green-soft); color: var(--green); }
+.gestao-cell-saved { background: var(--yellow-soft); color: var(--amber); }
+
+.gestao-day-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.gestao-day-panel-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.gestao-day-panel-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.gestao-day-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.gestao-day-section:first-of-type {
+  padding-top: 0;
+  border-top: none;
+}
+
+.gestao-day-schedule-list,
+.gestao-saved-reports-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gestao-day-schedule-row,
+.gestao-saved-report-card {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--paper-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gestao-day-schedule-row-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+}
+
+.gestao-saved-report-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.gestao-day-schedule-title {
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.gestao-day-schedule-row-meta,
+.gestao-saved-report-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+.gestao-daily-report-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.gestao-daily-report-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+}
+
+.gestao-daily-report-actions-left,
+.gestao-saved-report-actions,
+.gestao-team-preview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.gestao-team-reports-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--paper-surface);
+  border: 1px solid var(--line);
+}
+
+.gestao-team-reports-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.gestao-team-report-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.gestao-team-report-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--line-strong);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.gestao-team-report-tab.is-active {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+
+.gestao-team-report-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  border: 1px solid var(--line);
+}
+
+.gestao-team-preview-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.gestao-team-preview-block {
+  font-size: 0.82rem;
+  color: var(--ink-secondary);
+}
+
+.gestao-team-preview-text,
+.gestao-pre-compact {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  font-family: inherit;
+  font-size: 0.8rem;
+  color: var(--ink-secondary);
+  background: var(--paper-surface);
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+/* Modals & Empty States */
+.gestao-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background: rgba(9, 14, 26, 0.62);
+  backdrop-filter: blur(3px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.gestao-modal-card {
+  width: 100%;
+  max-width: 660px;
+  max-height: min(88vh, 760px);
+  overflow-y: auto;
+  background: var(--paper);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  padding: 0 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.gestao-modal-wide {
+  max-width: 780px;
+}
+
+.gestao-modal-header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--paper);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 0 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.gestao-modal-title {
+  margin: 0;
+  font-size: 1.08rem;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.gestao-modal-close {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 4px;
+  border-radius: var(--radius-sm);
+}
+
+.gestao-modal-close:hover {
+  background: var(--paper-surface);
+  color: var(--ink);
+}
+
+.gestao-form,
+.gestao-modal-body-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.gestao-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.gestao-form-error {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--red-soft);
+  border: 1px solid var(--red);
+  color: var(--red);
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
+.gestao-modal-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  background: var(--paper);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 0 16px;
+  border-top: 1px solid var(--line);
+}
+
+.gestao-empty-state {
+  padding: 36px 20px;
+  text-align: center;
+  background: var(--paper);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-md);
+  color: var(--muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.gestao-empty-state--compact,
+.gestao-empty-inline {
+  padding: 16px;
+  font-size: 0.84rem;
+  color: var(--muted);
+  text-align: center;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-sm);
+}
+
+/* Responsive Breakpoints */
+@media (max-width: 1380px) {
+  .gestao-calendar-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 1024px) {
+  .gestao-hub-kpi-strip {
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  }
+  .gestao-pops-split {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 768px) {
+  .gestao-hub-header {
+    padding: 16px;
+  }
+  .gestao-filter-search,
+  .gestao-field-grow {
+    grid-column: span 1;
+  }
+  .gestao-form-grid,
+  .gestao-pop-form-grid,
+  .gestao-time-grid,
+  .gestao-form-row-2,
+  .gestao-step-editor-grid,
+  .gestao-step-decision-inputs,
+  .gestao-flow-branches {
+    grid-template-columns: 1fr;
+  }
+  .gestao-calendar-cell {
+    min-height: 62px;
+    padding: 5px;
+  }
+}
+
+/* ==========================================================================
+   KANBAN MULTI-BOARD: boards bar, dynamic columns, color accents, modals
+   ========================================================================== */
+.gestao-kcolor-slate { --kcolor: #64748b; }
+.gestao-kcolor-blue { --kcolor: #3b82f6; }
+.gestao-kcolor-amber { --kcolor: #f59e0b; }
+.gestao-kcolor-purple { --kcolor: #8b5cf6; }
+.gestao-kcolor-emerald { --kcolor: #10b981; }
+.gestao-kcolor-rose { --kcolor: #f43f5e; }
+.gestao-kcolor-cyan { --kcolor: #06b6d4; }
+.gestao-kcolor-indigo { --kcolor: #6366f1; }
+
+.gestao-kanban-boards-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 10px 12px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+
+.gestao-kanban-board-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 320px;
+}
+
+.gestao-kanban-board-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 240px;
+  padding: 6px 12px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--line);
+  background: var(--paper-surface);
+  color: var(--ink-secondary);
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.gestao-kanban-board-tab > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gestao-kanban-board-tab:hover {
+  border-color: var(--blue);
+  color: var(--blue);
+}
+
+.gestao-kanban-board-tab.is-active {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: #ffffff;
+  box-shadow: 0 1px 4px rgba(29, 78, 216, 0.3);
+}
+
+.gestao-kanban-board-tab-count {
+  padding: 0 7px;
+  border-radius: var(--radius-full);
+  background: rgba(100, 116, 139, 0.16);
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+
+.gestao-kanban-board-tab.is-active .gestao-kanban-board-tab-count {
+  background: rgba(255, 255, 255, 0.24);
+}
+
+.gestao-board-private-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: var(--radius-full);
+  background: rgba(245, 158, 11, 0.16);
+  color: #b45309;
+  font-size: 0.66rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.gestao-kanban-board-tab.is-active .gestao-board-private-tag {
+  background: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+}
+
+.gestao-kanban-board-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.gestao-kanban-board-meta {
+  margin: 0;
+  flex-basis: 100%;
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+.gestao-kanban-col-title-main {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.gestao-kanban-col-dot {
+  flex: 0 0 auto;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--kcolor, var(--line-strong));
+}
+
+.gestao-kanban-col-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gestao-kanban-col-status-pill {
+  align-self: flex-start;
+  padding: 1px 8px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--line-strong);
+  background: var(--paper);
+  color: var(--muted);
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
+.gestao-kanban-col-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-top: 4px;
+}
+
+.gestao-kanban-col-actions .gestao-icon-btn {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+}
+
+.gestao-kanban-add-col-card {
+  width: 100%;
+  min-width: 0;
+  min-height: 120px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 18px 12px;
+  background: transparent;
+  border: 2px dashed var(--line-strong);
+  border-radius: var(--radius-md);
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.gestao-kanban-add-col-card:hover:not(:disabled) {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+
+/* Color swatch picker */
+.gestao-color-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.gestao-color-swatch {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  background: var(--kcolor, var(--line-strong));
+  cursor: pointer;
+  box-shadow: 0 0 0 1px var(--line-strong);
+  transition: transform var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.gestao-color-swatch:hover {
+  transform: scale(1.1);
+}
+
+.gestao-color-swatch:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.gestao-color-swatch.is-selected {
+  border-color: var(--paper);
+  box-shadow: 0 0 0 2px var(--kcolor, var(--blue));
+}
+
+.gestao-color-swatches--compact .gestao-color-swatch {
+  width: 20px;
+  height: 20px;
+}
+
+/* Initial columns editor (board modal) */
+.gestao-columns-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gestao-columns-editor-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  background: var(--paper-surface);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--kcolor, var(--line-strong));
+  border-radius: var(--radius-sm);
+}
+
+.gestao-columns-editor-row input,
+.gestao-columns-editor-row select {
+  width: 100%;
+  min-width: 0;
+}
+
+.gestao-radio-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gestao-radio-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--paper-surface);
+  font-size: 0.85rem;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.gestao-radio-option.is-selected {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+}
+
+.gestao-radio-option input {
+  margin-top: 3px;
+}
+
+.gestao-radio-option small {
+  display: block;
+  color: var(--muted);
+  font-size: 0.76rem;
+}
+
+.gestao-modal-note {
+  margin: 0;
+  font-size: 0.86rem;
+  color: var(--ink-secondary);
+  line-height: 1.45;
+}
+
+.gestao-modal-note strong {
+  color: var(--ink);
+}
+
+.gestao-modal-narrow {
+  max-width: 520px;
+}
+
+@media (max-width: 768px) {
+  .gestao-columns-editor-row {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+/* ==========================================================================
+   FLOW STUDIO 2D, REACT FLOW CANVAS, CUSTOM NODES & LATERAL INSPECTOR
+   ========================================================================== */
+.gestao-pop-metadata-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border-radius: var(--radius-md);
+  background: var(--paper-surface);
+  border: 1px solid var(--line);
+}
+
+.gestao-pop-metadata-panel-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.gestao-pop-metadata-panel-title {
+  font-size: 0.82rem;
+  font-weight: 800;
+  color: var(--ink-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.gestao-pop-metadata-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--paper-surface);
+  border: 1px solid var(--line);
+}
+
+.gestao-pop-metadata-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.gestao-pop-metadata-summary-title {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.gestao-pop-metadata-chip {
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.gestao-pop-metadata-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--paper);
+  color: var(--ink-secondary);
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.gestao-pop-metadata-toggle:hover {
+  border-color: var(--blue);
+  color: var(--blue);
+}
+
+.gestao-pop-studio-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.gestao-pop-studio-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--paper-surface);
+  border: 1px solid var(--line);
+}
+
+.gestao-pop-editor-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.gestao-pop-studio-canvas-wrap {
+  width: 100%;
+}
+
+/* Toolbar Alert Pill & Export Dropdown */
+.gestao-flow-alert-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--amber);
+  background: var(--amber-soft);
+  color: #92400e;
+  font-size: 0.76rem;
+  font-weight: 800;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+:root[data-theme="dark"] .gestao-flow-alert-pill {
+  color: #fbbf24;
+}
+
+.gestao-flow-alert-pill.is-open,
+.gestao-flow-alert-pill:hover {
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.22);
+}
+
+.gestao-flow-export-dropdown {
+  position: relative;
+  display: inline-flex;
+}
+
+.gestao-flow-export-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  min-width: 176px;
+  padding: 6px;
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-lg, 0 12px 28px rgba(15, 23, 42, 0.16));
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.gestao-flow-export-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+
+.gestao-flow-export-item:hover {
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+
+/* Integrated Workspace Grid */
+.gestao-flow-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  align-items: stretch;
+}
+
+.gestao-flow-workspace.has-inspector {
+  grid-template-columns: minmax(0, 1fr) 340px;
+}
+
+.gestao-flow-canvas-viewport {
+  height: 560px;
+  min-height: 480px;
+  width: 100%;
+  position: relative;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background: var(--paper-surface);
+  overflow: hidden;
+}
+
+.gestao-flow-diagram.is-fullscreen .gestao-flow-canvas-viewport {
+  height: calc(100vh - 150px);
+  min-height: 480px;
+}
+
+.gestao-flow-ssr-stage {
+  overflow: auto;
+  padding: 12px 8px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background: var(--paper);
+}
+
+/* @xyflow/react Light & Dark Theme Overrides */
+.gestao-flow-canvas-viewport .react-flow {
+  --xy-background-color: var(--paper-surface);
+  --xy-background-pattern-dots-color: #cbd5e1;
+  --xy-edge-stroke: #64748b;
+  --xy-edge-stroke-selected: var(--blue);
+  --xy-connectionline-stroke: var(--blue);
+  --xy-connectionline-stroke-width: 2;
+  --xy-minimap-background-color: rgba(255, 255, 255, 0.92);
+  --xy-minimap-mask-background-color: rgba(15, 23, 42, 0.08);
+  --xy-minimap-node-background-color: #e2e8f0;
+}
+
+:root[data-theme="dark"] .gestao-flow-canvas-viewport .react-flow {
+  --xy-background-color: #070d1f;
+  --xy-background-pattern-dots-color: #1e3a8a;
+  --xy-edge-stroke: #94a3b8;
+  --xy-edge-stroke-selected: #60a5fa;
+  --xy-connectionline-stroke: #60a5fa;
+  --xy-minimap-background-color: rgba(11, 19, 41, 0.94);
+  --xy-minimap-mask-background-color: rgba(2, 6, 23, 0.58);
+  --xy-minimap-node-background-color: #172554;
+}
+
+.gestao-flow-canvas-viewport .react-flow__node-swimlaneBand {
+  pointer-events: none !important;
+}
+
+.gestao-flow-minimap {
+  border-radius: var(--radius-sm) !important;
+  border: 1px solid var(--line-strong) !important;
+  box-shadow: var(--shadow) !important;
+  overflow: hidden;
+}
+
+/* Floating Bottom-Right Control Bar */
+.gestao-flow-floating-bar {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 15;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: var(--radius-full);
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow, 0 6px 20px rgba(15, 23, 42, 0.12));
+  backdrop-filter: blur(8px);
+}
+
+:root[data-theme="dark"] .gestao-flow-floating-bar {
+  background: rgba(11, 19, 41, 0.92);
+}
+
+.gestao-flow-floating-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.gestao-flow-floating-divider {
+  width: 1px;
+  height: 18px;
+  background: var(--line);
+}
+
+.gestao-flow-floating-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all var(--transition-fast);
+}
+
+.gestao-flow-floating-btn:hover {
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+
+.gestao-flow-floating-btn.is-active {
+  background: var(--blue);
+  color: #ffffff;
+}
+
+.gestao-flow-floating-btn--pct {
+  min-width: 44px;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom React Flow Nodes */
+.gestao-rf-node {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  border-radius: 12px;
+  border: 1.5px solid var(--line-strong);
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+  cursor: pointer;
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast), opacity var(--transition-fast);
+}
+
+:root[data-theme="dark"] .gestao-rf-node {
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+}
+
+.gestao-rf-node:hover {
+  border-color: var(--blue);
+}
+
+.gestao-rf-node.is-selected {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px var(--blue-soft), 0 6px 16px rgba(29, 78, 216, 0.16);
+}
+
+.gestao-rf-node.is-active-path {
+  border-color: var(--green);
+  box-shadow: 0 0 0 3px var(--green-soft), 0 6px 16px rgba(16, 185, 129, 0.18);
+}
+
+.gestao-rf-node.is-active-decision {
+  box-shadow: 0 0 0 3px var(--amber-soft), 0 6px 16px rgba(245, 158, 11, 0.22);
+}
+
+.gestao-rf-node.is-dimmed {
+  opacity: 0.34;
+  filter: grayscale(0.3);
+}
+
+.gestao-rf-node.is-runbook-done {
+  border-color: var(--green);
+  background: var(--green-soft);
+}
+
+.gestao-rf-node.is-runbook-current {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px var(--blue-soft), 0 6px 16px rgba(29, 78, 216, 0.16);
+}
+
+/* Silhouettes */
+.gestao-rf-node--inicio {
+  border-radius: 9999px;
+  border: 2px solid var(--green);
+  background: var(--green-soft);
+}
+
+.gestao-rf-node--fim {
+  border-radius: 9999px;
+  border: 2px solid var(--yellow);
+  background: var(--yellow-soft);
+}
+
+.gestao-rf-node--decisao {
+  border-radius: 12px;
+  border: 2px solid var(--amber);
+  background: var(--amber-soft);
+}
+
+.gestao-rf-node--acao {
+  border-left: 4px solid var(--blue);
+}
+
+.gestao-rf-node--espera {
+  border-left: 4px solid #7c3aed;
+}
+
+.gestao-rf-node--alerta {
+  border-left: 4px solid var(--red);
+}
+
+.gestao-rf-node--documento {
+  border-left: 4px solid #0891b2;
+}
+
+.gestao-rf-node--subpop {
+  border-left: 4px solid #4f46e5;
+}
+
+:root[data-theme="dark"] .gestao-rf-node--espera { border-left-color: #a78bfa; }
+:root[data-theme="dark"] .gestao-rf-node--documento { border-left-color: #22d3ee; }
+:root[data-theme="dark"] .gestao-rf-node--subpop { border-left-color: #818cf8; }
+
+.gestao-rf-pill-body {
+  width: 100%;
+  height: 100%;
+  padding: 6px 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  box-sizing: border-box;
+}
+
+.gestao-rf-pill-main {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.gestao-rf-pill-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.gestao-rf-pill-icon--inicio { color: var(--green); }
+.gestao-rf-pill-icon--fim { color: #ca8a04; }
+:root[data-theme="dark"] .gestao-rf-pill-icon--fim { color: var(--yellow); }
+
+.gestao-rf-pill-num {
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.gestao-rf-pill-title {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gestao-rf-pill-runbook {
+  display: flex;
+  justify-content: center;
+}
+
+.gestao-rf-card-body,
+.gestao-rf-decision-body {
+  width: 100%;
+  height: 100%;
+  padding: 8px 11px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow: hidden;
+}
+
+.gestao-rf-node.is-compact .gestao-rf-card-body,
+.gestao-rf-node.is-compact .gestao-rf-decision-body {
+  padding: 6px 10px;
+  gap: 3px;
+}
+
+.gestao-rf-node-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 20px;
+}
+
+.gestao-rf-node-top .gestao-flow-step-badge {
+  padding: 2px 7px;
+  font-size: 0.66rem;
+  gap: 4px;
+}
+
+.gestao-rf-diamond {
+  font-size: 0.76rem;
+  line-height: 1;
+}
+
+.gestao-rf-node-title {
+  margin: 0;
+  font-size: 0.84rem;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--ink);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.gestao-rf-node-desc {
+  margin: 0;
+  font-size: 0.73rem;
+  line-height: 1.3;
+  color: var(--ink-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.gestao-rf-node-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  margin-top: auto;
+  min-width: 0;
+}
+
+.gestao-rf-meta-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 0.69rem;
+  font-weight: 600;
+  color: var(--muted);
+  min-width: 0;
+}
+
+.gestao-rf-meta-ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gestao-rf-subpop-row {
+  margin-top: auto;
+  display: flex;
+}
+
+.gestao-rf-subpop-pill {
+  padding: 2px 7px !important;
+  font-size: 0.69rem !important;
+  max-width: 100%;
+}
+
+.gestao-rf-decision-ports {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: auto;
+  padding-top: 2px;
+}
+
+.gestao-rf-port-tag {
+  padding: 1px 8px;
+  border-radius: var(--radius-full);
+  font-size: 0.66rem;
+  font-weight: 800;
+}
+
+.gestao-rf-port-tag--yes {
+  background: var(--green-soft);
+  border: 1px solid var(--green);
+  color: var(--green);
+}
+
+.gestao-rf-port-tag--no {
+  background: var(--red-soft);
+  border: 1px solid var(--red);
+  color: var(--red);
+}
+
+.gestao-rf-sim-toggles {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-top: auto;
+}
+
+.gestao-rf-sim-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 3px 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--paper);
+  font-size: 0.7rem;
+  font-weight: 800;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.gestao-rf-sim-btn--yes { color: var(--green); }
+.gestao-rf-sim-btn--no { color: var(--red); }
+
+.gestao-rf-sim-btn--yes.is-chosen {
+  background: var(--green);
+  border-color: var(--green);
+  color: #ffffff;
+}
+
+.gestao-rf-sim-btn--no.is-chosen {
+  background: var(--red);
+  border-color: var(--red);
+  color: #ffffff;
+}
+
+/* Custom Handles */
+.gestao-rf-handle {
+  width: 11px !important;
+  height: 11px !important;
+  border: 2px solid var(--paper) !important;
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.18);
+  transition: transform 0.15s ease;
+}
+
+.gestao-rf-handle:hover {
+  transform: scale(1.25);
+}
+
+.gestao-rf-handle--target {
+  background: var(--muted) !important;
+}
+
+.gestao-rf-handle--default {
+  background: var(--blue) !important;
+}
+
+.gestao-rf-handle--yes {
+  background: var(--green) !important;
+}
+
+.gestao-rf-handle--no {
+  background: var(--red) !important;
+}
+
+/* Quick Contextual Add Buttons */
+.gestao-rf-quick-add-group {
+  position: absolute;
+  display: inline-flex;
+  gap: 6px;
+  z-index: 20;
+}
+
+.gestao-rf-quick-add-group.is-vertical {
+  left: 50%;
+  bottom: -28px;
+  transform: translateX(-50%);
+}
+
+.gestao-rf-quick-add-group.is-horizontal {
+  top: 50%;
+  right: -76px;
+  transform: translateY(-50%);
+  flex-direction: column;
+}
+
+.gestao-rf-quick-add-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 8px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--blue);
+  background: var(--paper);
+  color: var(--blue);
+  font-size: 0.69rem;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.14);
+  transition: all var(--transition-fast);
+}
+
+.gestao-rf-quick-add-btn--default.is-vertical {
+  position: absolute;
+  left: 50%;
+  bottom: -28px;
+  transform: translateX(-50%);
+}
+
+.gestao-rf-quick-add-btn--default.is-horizontal {
+  position: absolute;
+  top: 50%;
+  right: -78px;
+  transform: translateY(-50%);
+}
+
+.gestao-rf-quick-add-btn:hover {
+  background: var(--blue);
+  color: #ffffff;
+}
+
+.gestao-rf-quick-add-btn--yes {
+  border-color: var(--green);
+  color: var(--green);
+}
+
+.gestao-rf-quick-add-btn--yes:hover {
+  background: var(--green);
+  color: #ffffff;
+}
+
+.gestao-rf-quick-add-btn--no {
+  border-color: var(--red);
+  color: var(--red);
+}
+
+.gestao-rf-quick-add-btn--no:hover {
+  background: var(--red);
+  color: #ffffff;
+}
+
+/* Swimlane Band Node */
+.gestao-rf-swimlane-band {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  border: 1.5px dashed var(--line-strong);
+  background: rgba(248, 250, 252, 0.65);
+  overflow: hidden;
+  pointer-events: none;
+}
+
+:root[data-theme="dark"] .gestao-rf-swimlane-band {
+  background: rgba(15, 27, 59, 0.42);
+}
+
+.gestao-rf-swimlane-header {
+  height: 56px;
+  padding: 8px 14px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  background: var(--blue-soft);
+  border-bottom: 1px solid var(--line);
+}
+
+.gestao-rf-swimlane-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.84rem;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.gestao-rf-swimlane-stats {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.gestao-rf-swimlane-body {
+  flex: 1;
+}
+
+/* Lateral Inspector Drawer */
+.gestao-flow-inspector {
+  width: 340px;
+  max-height: 560px;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background: var(--paper);
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+}
+
+.gestao-flow-diagram.is-fullscreen .gestao-flow-inspector {
+  max-height: calc(100vh - 150px);
+}
+
+.gestao-flow-inspector-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--paper-surface);
+  border-bottom: 1px solid var(--line);
+}
+
+.gestao-flow-inspector-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.gestao-flow-inspector-close:hover {
+  border-color: var(--line-strong);
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.gestao-flow-inspector-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.gestao-flow-inspector-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 800;
+  color: var(--ink);
+  line-height: 1.35;
+}
+
+.gestao-flow-inspector-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.gestao-flow-inspector-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gestao-flow-inspector-label {
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.gestao-flow-inspector-desc {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--paper-surface);
+  border: 1px solid var(--line);
+  font-size: 0.84rem;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+  white-space: pre-wrap;
+}
+
+.gestao-flow-inspector-empty {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+  font-style: italic;
+}
+
+.gestao-flow-inspector-branches {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gestao-flow-inspector-targets {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gestao-flow-target-chip--btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  text-align: left;
+  transition: filter var(--transition-fast);
+}
+
+.gestao-flow-target-chip--btn:hover {
+  filter: brightness(0.95);
+}
+
+.gestao-flow-inspector-target-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  opacity: 0.88;
+}
+
+.gestao-flow-inspector-sim-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.gestao-flow-inspector-runbook-btn {
+  justify-content: center;
+  padding: 8px 12px;
+  font-size: 0.82rem;
+}
+
+.gestao-flow-inspector-row-2,
+.gestao-flow-inspector-decision-fields {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+
+.gestao-flow-inspector-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 10px;
+  margin-top: 4px;
+  border-top: 1px solid var(--line);
+}
+
+.gestao-flow-inspector-order-btns {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.gestao-flow-inspector-action-btn {
+  padding: 6px 10px !important;
+  font-size: 0.76rem !important;
+}
+
+/* Fullscreen Studio Header Actions, Launcher & Right-Panel Tabs */
+.gestao-flow-header-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.gestao-flow-header-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.gestao-flow-edit-mode-btn.is-active {
+  background: var(--blue);
+  color: #ffffff;
+  border-color: var(--blue);
+}
+
+.gestao-pop-flow-launcher {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 20px;
+  border-radius: var(--radius-md);
+  background: var(--paper-surface);
+  border: 1px solid var(--line-strong);
+}
+
+.gestao-pop-flow-launcher-info {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  min-width: 260px;
+  flex: 1 1 320px;
+}
+
+.gestao-pop-flow-launcher-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-md);
+  background: var(--blue-soft, rgba(59, 130, 246, 0.14));
+  color: var(--blue);
+  flex-shrink: 0;
+}
+
+.gestao-pop-flow-launcher-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.gestao-pop-flow-launcher-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.gestao-flow-empty--studio {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 480px;
+  height: calc(100vh - 150px);
+}
+
+.gestao-flow-studio-sidebar {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+  width: 360px;
+}
+
+.gestao-flow-diagram.is-fullscreen .gestao-flow-studio-sidebar,
+.gestao-flow-diagram.is-fullscreen .gestao-flow-inspector {
+  max-height: calc(100vh - 150px);
+  height: calc(100vh - 150px);
+}
+
+.gestao-flow-studio-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 8px;
+  border-bottom: 1px solid var(--line);
+  background: var(--paper-surface);
+  flex-shrink: 0;
+}
+
+.gestao-flow-studio-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 7px 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gestao-flow-studio-tab:hover {
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.gestao-flow-studio-tab.is-active {
+  background: var(--paper);
+  color: var(--blue);
+  border-color: var(--blue);
+  box-shadow: var(--shadow-sm);
+}
+
+.gestao-flow-studio-error {
+  margin: 10px 12px 0;
+}
+
+.gestao-flow-studio-sidebar > .gestao-flow-inspector-body {
+  padding: 14px;
+  overflow-y: auto;
+  flex: 1 1 auto;
+}
+
+.gestao-flow-studio-step-wrap {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.gestao-flow-studio-step-wrap > .gestao-flow-inspector {
+  width: 100%;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  height: 100%;
+  max-height: none;
+  background: transparent;
+}
+
+.gestao-flow-card-palette {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.gestao-flow-palette-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  width: 100%;
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--paper-surface);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.12s ease, background 0.15s ease;
+}
+
+.gestao-flow-palette-btn:hover {
+  border-color: var(--blue);
+  background: var(--paper);
+  transform: translateY(-1px);
+}
+
+.gestao-flow-palette-desc {
+  font-size: 0.74rem;
+  color: var(--muted);
+  line-height: 1.3;
+}
+
+.gestao-flow-studio-step-pills {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.gestao-flow-studio-step-pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--paper-surface);
+  color: var(--ink);
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.gestao-flow-studio-step-pill:hover,
+.gestao-flow-studio-step-pill.is-selected {
+  border-color: var(--blue);
+  background: var(--paper);
+}
+
+.gestao-flow-studio-step-pill-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 1100px) {
+  .gestao-flow-workspace.has-inspector {
+    grid-template-columns: 1fr;
+  }
+
+  .gestao-flow-inspector,
+  .gestao-flow-studio-sidebar {
+    width: 100%;
+    max-height: none !important;
+    height: auto !important;
+  }
+}
+
+/* ==========================================================================
+   PRINT STYLES (POPs & Fluxograma)
+   ========================================================================== */
+@media print {
+  .app-sidebar,
+  .top-navbar,
+  .sidebar-backdrop,
+  .gestao-hub-header,
+  .gestao-hub-kpi-strip,
+  .gestao-subtabs,
+  .gestao-pops-sidebar,
+  .gestao-pop-detail-actions,
+  .gestao-pop-studio-toolbar,
+  .gestao-flow-toolbar,
+  .gestao-flow-floating-bar,
+  .gestao-flow-export-dropdown,
+  .gestao-flow-minimap,
+  .gestao-flow-insert-btn,
+  .gestao-flow-runbook-toggle,
+  .gestao-flow-validation-chevron,
+  .gestao-rf-quick-add-btn,
+  .gestao-rf-quick-add-group,
+  .gestao-flow-inspector-close,
+  .gestao-flow-inspector-footer,
+  .gestao-flow-header-actions,
+  .gestao-flow-studio-tabs,
+  .gestao-pop-flow-launcher-actions {
+    display: none !important;
+  }
+
+  .gestao-hub {
+    padding: 0;
+  }
+
+  .gestao-pops-split {
+    display: block !important;
+  }
+
+  .gestao-pops-main {
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  .gestao-flow-diagram {
+    border: none !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+  }
+
+  .gestao-flow-canvas {
+    overflow: visible !important;
+    padding: 4px 0 !important;
+  }
+
+  .gestao-flow-canvas-viewport {
+    border-color: #cbd5e1 !important;
+    background: #ffffff !important;
+  }
+
+  .gestao-flow-zoom-wrap {
+    transform: none !important;
+    min-width: 0 !important;
+  }
+
+  .gestao-flow-node,
+  .gestao-rf-node,
+  .gestao-pop-step-item {
+    break-inside: avoid;
+    page-break-inside: avoid;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    box-shadow: none !important;
+    border-color: #334155 !important;
+  }
+
+  .gestao-flow-node-title,
+  .gestao-rf-node-title,
+  .gestao-rf-pill-title,
+  .gestao-pop-step-title,
+  .gestao-pop-detail-title,
+  .gestao-flow-title {
+    color: #0f172a !important;
+  }
+
+  .gestao-flow-node-desc,
+  .gestao-rf-node-desc,
+  .gestao-pop-step-desc,
+  .gestao-pop-objective {
+    color: #334155 !important;
+  }
+}

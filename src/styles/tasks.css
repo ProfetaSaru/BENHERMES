@@ -418,6 +418,19 @@
   border: 1px solid var(--line);
 }
 
+.task-kanban-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  background: var(--blue-soft);
+  color: var(--blue);
+  border: 1px solid rgba(59, 130, 246, 0.35);
+}
+
 .assigned-task-title {
   margin: 0;
   font-size: 1.08rem;

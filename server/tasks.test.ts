@@ -4,6 +4,7 @@ import { createApiHandler } from './apiRouter';
 import { signAuthToken } from './auth';
 import {
   canAssignTask,
+  canChangeTaskKanbanColumn,
   canCreateAssignedTasks,
   canEditOrDeleteAssignedTask,
   canTransitionTaskStatus,
@@ -193,6 +194,16 @@ describe('Regras Puras do Módulo de Tarefas Atribuíveis (RBAC, Validação e E
     // Status inválido
     expect(validateAssignedTaskPayload({ status: 'invalido' }, 'update').valid).toBe(false);
     expect(validateAssignedTaskPayload({ status: 'em_execucao' }, 'update').valid).toBe(true);
+
+    // Coluna Kanban
+    expect(validateAssignedTaskPayload({ kanbanColumn: '' }, 'update').valid).toBe(false);
+    expect(validateAssignedTaskPayload({ kanbanColumn: '   ' }, 'update').valid).toBe(false);
+    expect(validateAssignedTaskPayload({ kanbanColumn: 123 }, 'update').valid).toBe(false);
+    const validKanban = validateAssignedTaskPayload({ kanbanColumn: '  col-custom  ' }, 'update');
+    expect(validKanban.valid).toBe(true);
+    if (validKanban.valid) {
+      expect(validKanban.sanitized.kanbanColumn).toBe('col-custom');
+    }
   });
 
   it('aplica a máquina de transições de estado corretamente por papel (canTransitionTaskStatus)', () => {
@@ -244,6 +255,15 @@ describe('Regras Puras do Módulo de Tarefas Atribuíveis (RBAC, Validação e E
     expect(canEditOrDeleteAssignedTask(supA, baseTask)).toBe(true);
     expect(canEditOrDeleteAssignedTask(adminA, baseTask)).toBe(true);
     expect(canEditOrDeleteAssignedTask(gerenteA, baseTask)).toBe(false);
+
+    // Alteração de coluna Kanban: Admin, criador e responsável (inclusive Operador)
+    expect(canChangeTaskKanbanColumn(adminA, baseTask)).toBe(true);
+    expect(canChangeTaskKanbanColumn(supA, baseTask)).toBe(true);
+    expect(canChangeTaskKanbanColumn(opA, baseTask)).toBe(true);
+    expect(canChangeTaskKanbanColumn(gerenteA, baseTask)).toBe(false);
+    expect(canChangeTaskKanbanColumn(opB, baseTask)).toBe(false);
+    expect(canChangeTaskKanbanColumn(supB, baseTask)).toBe(false);
+    expect(canChangeTaskKanbanColumn(opInativo, { ...baseTask, assigneeId: opInativo.id })).toBe(false);
   });
 
   it('formata durações em minutos de forma legível', () => {
@@ -365,175 +385,187 @@ describe('API REST /api/tasks: Autenticação, RBAC, Visibilidade, Estados e Int
     expect((await callApi(handler, { method: 'DELETE', url: '/api/tasks/abc' })).status).toBe(401);
   });
 
-  it('aplica RBAC estrito na criação (POST /api/tasks) e impede spoofing de createdById', async () => {
-    // 1. Admin pode atribuir para qualquer perfil, inclusive para si mesmo e outro admin
-    for (const targetId of [adminId, admin2Id, gerenteAId, supAId, opAId]) {
+  it('bloqueia criação direta em POST /api/tasks com HTTP 403 para todos os perfis autenticados e mantém 401 sem sessão', async () => {
+    for (const token of [adminToken, gerenteAToken, supAToken, opAToken]) {
       const res = await callApi(handler, {
         method: 'POST',
         url: '/api/tasks',
+        token,
+        body: {
+          title: 'Tentativa direta',
+          description: 'Bloqueada',
+          durationMinutes: 30,
+          assigneeId: opAId,
+        },
+      });
+      expect(res.status).toBe(403);
+      expect(res.data?.erro).toBe('A criação de tarefas deve ser feita exclusivamente pela aba de Gestão.');
+    }
+  });
+
+  it('aplica RBAC estrito na criação via Gestão (POST /api/gestao/demands) e em appDb.createAssignedTask', async () => {
+    // 1. Admin pode atribuir para qualquer perfil via Gestão, inclusive para si mesmo e outro admin, sem spoofing de ownerUserId
+    for (const targetId of [adminId, admin2Id, gerenteAId, supAId, opAId]) {
+      const res = await callApi(handler, {
+        method: 'POST',
+        url: '/api/gestao/demands',
         token: adminToken,
         body: {
           title: `Tarefa admin -> ${targetId}`,
           description: 'Descrição teste',
-          durationMinutes: 30,
-          assigneeId: targetId,
-          createdById: opAId, // tentativa de spoofing deve ser ignorada
+          assignedUserId: targetId,
+          ownerUserId: opAId, // tentativa de spoofing deve ser ignorada
         },
       });
       expect(res.status).toBe(201);
-      expect(res.data.task.status).toBe('pendente');
-      expect(res.data.task.completedAt).toBeNull();
-      expect(res.data.task.createdById).toBe(adminId);
-      expect(res.data.task.assigneeId).toBe(targetId);
+      expect(res.data.demand.ownerUserId).toBe(adminId);
+      expect(res.data.demand.assignedUserId).toBe(targetId);
+      const task = db.getAssignedTaskById(res.data.demand.taskId)!;
+      expect(task.status).toBe('pendente');
+      expect(task.completedAt).toBeNull();
+      expect(task.createdById).toBe(adminId);
+      expect(task.assigneeId).toBe(targetId);
     }
 
-    // 2. Gerente cria para supervisor e operador (201), mas é bloqueado (403) para admin, outro gerente e auto-atribuição
+    // 2. Gerente cria para supervisor e operador (201), mas é bloqueado (403) para admin e outro gerente
     expect(
       (
         await callApi(handler, {
           method: 'POST',
-          url: '/api/tasks',
+          url: '/api/gestao/demands',
           token: gerenteAToken,
-          body: { title: 'Para Sup A', durationMinutes: 45, assigneeId: supAId, createdById: adminId },
+          body: { title: 'Para Sup A', assignedUserId: supAId, ownerUserId: adminId },
         })
       ).status
     ).toBe(201);
 
     const gerenteToOp = await callApi(handler, {
       method: 'POST',
-      url: '/api/tasks',
+      url: '/api/gestao/demands',
       token: gerenteAToken,
-      body: { title: 'Para Op B', durationMinutes: 20, assigneeId: opBId, createdById: adminId },
+      body: { title: 'Para Op B', assignedUserId: opBId, ownerUserId: adminId },
     });
     expect(gerenteToOp.status).toBe(201);
-    expect(gerenteToOp.data.task.createdById).toBe(gerenteAId); // anti-spoofing
+    expect(gerenteToOp.data.demand.ownerUserId).toBe(gerenteAId); // anti-spoofing
 
-    for (const forbiddenTarget of [adminId, gerenteBId, gerenteAId]) {
+    for (const forbiddenTarget of [adminId, gerenteBId]) {
       const denied = await callApi(handler, {
         method: 'POST',
-        url: '/api/tasks',
+        url: '/api/gestao/demands',
         token: gerenteAToken,
-        body: { title: 'Proibido', durationMinutes: 30, assigneeId: forbiddenTarget },
+        body: { title: 'Proibido', assignedUserId: forbiddenTarget },
       });
       expect(denied.status).toBe(403);
     }
 
-    // 3. Supervisor A cria para seu operador (opA -> 201), bloqueado (403) para opB, opSemSup, supB, supA, gerente, admin
+    // 3. Supervisor A cria para seu operador (opA -> 201), bloqueado (403) para opB, opSemSup, supB, gerente, admin
     const supToOwnOp = await callApi(handler, {
       method: 'POST',
-      url: '/api/tasks',
+      url: '/api/gestao/demands',
       token: supAToken,
-      body: { title: 'Tarefa para meu operador', durationMinutes: 60, assigneeId: opAId },
+      body: { title: 'Tarefa para meu operador', assignedUserId: opAId },
     });
     expect(supToOwnOp.status).toBe(201);
-    expect(supToOwnOp.data.task.createdById).toBe(supAId);
+    expect(supToOwnOp.data.demand.ownerUserId).toBe(supAId);
 
-    for (const forbiddenTarget of [opBId, opSemSupId, supBId, supAId, gerenteAId, adminId]) {
+    for (const forbiddenTarget of [opBId, opSemSupId, supBId, gerenteAId, adminId]) {
       const denied = await callApi(handler, {
         method: 'POST',
-        url: '/api/tasks',
+        url: '/api/gestao/demands',
         token: supAToken,
-        body: { title: 'Fora do escopo', durationMinutes: 30, assigneeId: forbiddenTarget },
+        body: { title: 'Fora do escopo', assignedUserId: forbiddenTarget },
       });
       expect(denied.status).toBe(403);
     }
 
-    // 4. Operador nunca pode criar tarefas (403)
+    // 4. Operador nunca pode criar via Gestão (403)
     const opCreate = await callApi(handler, {
       method: 'POST',
-      url: '/api/tasks',
+      url: '/api/gestao/demands',
       token: opAToken,
-      body: { title: 'Tentativa operador', durationMinutes: 15, assigneeId: opAId },
+      body: { title: 'Tentativa operador', assignedUserId: opAId },
     });
     expect(opCreate.status).toBe(403);
 
-    // 5. Responsável inexistente (404) e usuário desativado (400)
+    // 5. Responsável inexistente (400) e usuário desativado (403 em Gestão; 404/400 em createAssignedTask)
     const notFoundTarget = await callApi(handler, {
       method: 'POST',
-      url: '/api/tasks',
+      url: '/api/gestao/demands',
       token: adminToken,
-      body: { title: 'Fantasma', durationMinutes: 15, assigneeId: 'id-inexistente' },
+      body: { title: 'Fantasma', assignedUserId: 'id-inexistente' },
     });
-    expect(notFoundTarget.status).toBe(404);
+    expect(notFoundTarget.status).toBe(400);
 
     db.updateUser(opSemSupId, { active: false });
     const inactiveTarget = await callApi(handler, {
       method: 'POST',
-      url: '/api/tasks',
+      url: '/api/gestao/demands',
       token: adminToken,
-      body: { title: 'Para inativo', durationMinutes: 15, assigneeId: opSemSupId },
+      body: { title: 'Para inativo', assignedUserId: opSemSupId },
     });
-    expect(inactiveTarget.status).toBe(400);
+    expect(inactiveTarget.status).toBe(403);
 
-    // 6. Validações de título e duração na rota HTTP (400)
+    // 6. Validações de título na rota Gestão (400) e duração em appDb.createAssignedTask
     expect(
       (
         await callApi(handler, {
           method: 'POST',
-          url: '/api/tasks',
+          url: '/api/gestao/demands',
           token: adminToken,
-          body: { title: '   ', durationMinutes: 30, assigneeId: opAId },
+          body: { title: '   ', assignedUserId: opAId },
         })
       ).status
     ).toBe(400);
-    expect(
-      (
-        await callApi(handler, {
-          method: 'POST',
-          url: '/api/tasks',
-          token: adminToken,
-          body: { title: 'Duração zero', durationMinutes: 0, assigneeId: opAId },
-        })
-      ).status
-    ).toBe(400);
-    expect(
-      (
-        await callApi(handler, {
-          method: 'POST',
-          url: '/api/tasks',
-          token: adminToken,
-          body: { title: 'Duração texto', durationMinutes: 'abc', assigneeId: opAId },
-        })
-      ).status
-    ).toBe(400);
+
+    const adminUser = db.getUserById(adminId)!;
+    expect(() =>
+      db.createAssignedTask(adminUser, { title: 'Duração zero', durationMinutes: 0, assigneeId: opAId })
+    ).toThrow();
+    expect(() =>
+      db.createAssignedTask(adminUser, { title: 'Duração texto', durationMinutes: 'abc' as any, assigneeId: opAId })
+    ).toThrow();
   });
 
   it('isola visibilidade por perfil, reflete transferência de operador e preserva histórico de usuário desativado', async () => {
-    const tAdminToAdmin = (
+    const dAdminToAdmin = (
       await callApi(handler, {
         method: 'POST',
-        url: '/api/tasks',
+        url: '/api/gestao/demands',
         token: adminToken,
-        body: { title: 'Interna Admin', durationMinutes: 30, assigneeId: admin2Id },
+        body: { title: 'Interna Admin', assignedUserId: admin2Id },
       })
-    ).data.task;
+    ).data.demand;
+    const tAdminToAdmin = db.getAssignedTaskById(dAdminToAdmin.taskId)!;
 
-    const tSupAToOpA = (
+    const dSupAToOpA = (
       await callApi(handler, {
         method: 'POST',
-        url: '/api/tasks',
+        url: '/api/gestao/demands',
         token: supAToken,
-        body: { title: 'Tarefa Op A', durationMinutes: 40, assigneeId: opAId },
+        body: { title: 'Tarefa Op A', assignedUserId: opAId },
       })
-    ).data.task;
+    ).data.demand;
+    const tSupAToOpA = db.getAssignedTaskById(dSupAToOpA.taskId)!;
 
-    const tSupBToOpB = (
+    const dSupBToOpB = (
       await callApi(handler, {
         method: 'POST',
-        url: '/api/tasks',
+        url: '/api/gestao/demands',
         token: supBToken,
-        body: { title: 'Tarefa Op B', durationMinutes: 50, assigneeId: opBId },
+        body: { title: 'Tarefa Op B', assignedUserId: opBId },
       })
-    ).data.task;
+    ).data.demand;
+    const tSupBToOpB = db.getAssignedTaskById(dSupBToOpB.taskId)!;
 
-    const tGerenteToSupA = (
+    const dGerenteToSupA = (
       await callApi(handler, {
         method: 'POST',
-        url: '/api/tasks',
+        url: '/api/gestao/demands',
         token: gerenteAToken,
-        body: { title: 'Tarefa para Sup A', durationMinutes: 60, assigneeId: supAId },
+        body: { title: 'Tarefa para Sup A', assignedUserId: supAId },
       })
-    ).data.task;
+    ).data.demand;
+    const tGerenteToSupA = db.getAssignedTaskById(dGerenteToSupA.taskId)!;
 
     // Operador A vê apenas sua tarefa; GET da tarefa de Op B retorna 404 (sem vazar existência)
     const opAList = await callApi(handler, { method: 'GET', url: '/api/tasks', token: opAToken });
@@ -604,22 +636,22 @@ describe('API REST /api/tasks: Autenticação, RBAC, Visibilidade, Estados e Int
   });
 
   it('executa fluxo ponta a ponta de transição de estado, completedAt e contagem de pendentes', async () => {
-    // 1. Supervisor A cria tarefa para Operador A
+    // 1. Supervisor A cria demanda/tarefa via Gestão para Operador A
     const createRes = await callApi(handler, {
       method: 'POST',
-      url: '/api/tasks',
+      url: '/api/gestao/demands',
       token: supAToken,
       body: {
         title: 'Auditar atendimentos',
         description: 'Verificar fila da manhã',
-        durationMinutes: 90,
-        assigneeId: opAId,
+        assignedUserId: opAId,
       },
     });
     expect(createRes.status).toBe(201);
-    const taskId = createRes.data.task.id;
-    expect(createRes.data.task.status).toBe('pendente');
-    expect(createRes.data.task.completedAt).toBeNull();
+    const taskId = createRes.data.demand.taskId;
+    const task = db.getAssignedTaskById(taskId)!;
+    expect(task.status).toBe('pendente');
+    expect(task.completedAt).toBeNull();
 
     // Contagem pendente do operador = 1
     const pendingBefore = await callApi(handler, {
@@ -742,19 +774,18 @@ describe('API REST /api/tasks: Autenticação, RBAC, Visibilidade, Estados e Int
   });
 
   it('controla permissões de edição, reatribuição e exclusão (PATCH/PUT/DELETE /api/tasks/:id)', async () => {
-    const created = (
-      await callApi(handler, {
-        method: 'POST',
-        url: '/api/tasks',
-        token: supAToken,
-        body: {
-          title: 'Título Original',
-          description: 'Descrição original',
-          durationMinutes: 30,
-          assigneeId: opAId,
-        },
-      })
-    ).data.task;
+    const demandRes = await callApi(handler, {
+      method: 'POST',
+      url: '/api/gestao/demands',
+      token: supAToken,
+      body: {
+        title: 'Título Original',
+        description: 'Descrição original',
+        assignedUserId: opAId,
+      },
+    });
+    expect(demandRes.status).toBe(201);
+    const created = db.getAssignedTaskById(demandRes.data.demand.taskId)!;
 
     // Operador (responsável) NÃO pode editar título, duração nem excluir (403)
     expect(
@@ -858,5 +889,284 @@ describe('API REST /api/tasks: Autenticação, RBAC, Visibilidade, Estados e Int
     expect(
       (await callApi(handler, { method: 'GET', url: `/api/tasks/${created.id}`, token: adminToken })).status
     ).toBe(404);
+  });
+
+  it('sincroniza mutações de /api/tasks com gestao_demands, incluindo conclusão pelo operador', async () => {
+    // 1. Supervisor cria demanda via /api/gestao/demands -> cria tarefa vinculada em /api/tasks
+    const createRes = await callApi(handler, {
+      method: 'POST',
+      url: '/api/gestao/demands',
+      token: supAToken,
+      body: {
+        title: 'Validar fila da tarde',
+        description: 'Revisar todos os protocolos',
+        assignedUserId: opAId,
+      },
+    });
+    expect(createRes.status).toBe(201);
+    const createdDemand = createRes.data.demand;
+    expect(createdDemand.taskId).toBeTruthy();
+
+    const taskGetRes = await callApi(handler, {
+      method: 'GET',
+      url: `/api/tasks/${createdDemand.taskId}`,
+      token: supAToken,
+    });
+    expect(taskGetRes.status).toBe(200);
+    const task = taskGetRes.data.task;
+    expect(task.demandId).toBe(createdDemand.id);
+
+    const demandsAfterCreate = await callApi(handler, {
+      method: 'GET',
+      url: '/api/gestao/demands',
+      token: supAToken,
+    });
+    expect(demandsAfterCreate.status).toBe(200);
+    expect(demandsAfterCreate.data.demands).toHaveLength(1);
+    const syncedDemand = demandsAfterCreate.data.demands[0];
+    expect(syncedDemand.id).toBe(task.demandId);
+    expect(syncedDemand.taskId).toBe(task.id);
+    expect(syncedDemand.status).toBe('aberta');
+    expect(syncedDemand.kanbanColumn).toBe('todo');
+    expect(syncedDemand.inKanban).toBe(false);
+
+    // 2. Operador inicia e conclui tarefa via /api/tasks -> demanda vai para concluida / done
+    expect(
+      (
+        await callApi(handler, {
+          method: 'PATCH',
+          url: `/api/tasks/${task.id}`,
+          token: opAToken,
+          body: { status: 'em_execucao' },
+        })
+      ).status
+    ).toBe(200);
+
+    const demandsInProgress = await callApi(handler, {
+      method: 'GET',
+      url: '/api/gestao/demands',
+      token: supAToken,
+    });
+    expect(demandsInProgress.data.demands[0].status).toBe('em_andamento');
+    expect(demandsInProgress.data.demands[0].kanbanColumn).toBe('in_progress');
+
+    const completeRes = await callApi(handler, {
+      method: 'PATCH',
+      url: `/api/tasks/${task.id}`,
+      token: opAToken,
+      body: { status: 'completo' },
+    });
+    expect(completeRes.status).toBe(200);
+
+    const demandsDone = await callApi(handler, {
+      method: 'GET',
+      url: '/api/gestao/demands',
+      token: supAToken,
+    });
+    expect(demandsDone.data.demands[0].status).toBe('concluida');
+    expect(demandsDone.data.demands[0].kanbanColumn).toBe('done');
+    expect(demandsDone.data.demands[0].completedAt).toBe(completeRes.data.task.completedAt);
+
+    // Operador continua bloqueado (403) ao tentar acessar /api/gestao/demands diretamente
+    expect(
+      (
+        await callApi(handler, {
+          method: 'GET',
+          url: '/api/gestao/demands',
+          token: opAToken,
+        })
+      ).status
+    ).toBe(403);
+
+    // 3. Supervisor exclui tarefa -> demanda vinculada também é removida
+    const delRes = await callApi(handler, {
+      method: 'DELETE',
+      url: `/api/tasks/${task.id}`,
+      token: supAToken,
+    });
+    expect(delRes.status).toBe(200);
+
+    const demandsAfterDelete = await callApi(handler, {
+      method: 'GET',
+      url: '/api/gestao/demands',
+      token: supAToken,
+    });
+    expect(demandsAfterDelete.data.demands).toHaveLength(0);
+  });
+
+  it('enriquece /api/tasks com colunas reais do Kanban e permite trocar coluna com RBAC e sincronização', async () => {
+    // 1. Cria quadro personalizado com múltiplas colunas (inclusive duas com mesmo mappedStatus)
+    const boardRes = await callApi(handler, {
+      method: 'POST',
+      url: '/api/gestao/kanban/boards',
+      token: supAToken,
+      body: {
+        title: 'Fluxo Atendimento',
+        isShared: true,
+        columns: [
+          { title: 'Caixa de Entrada', mappedStatus: 'aberta', color: 'slate' },
+          { title: 'Triagem', mappedStatus: 'aberta', color: 'blue' },
+          { title: 'Em Análise', mappedStatus: 'em_andamento', color: 'amber' },
+          { title: 'Entregue', mappedStatus: 'concluida', color: 'emerald' },
+        ],
+      },
+    });
+    expect(boardRes.status).toBe(201);
+    const customBoard = boardRes.data.board;
+    const [colEntrada, colTriagem, colAnalise, colEntregue] = customBoard.columns;
+
+    // 2. Cria demanda fora do Kanban, demanda no quadro padrão e demanda no quadro customizado
+    const offKanbanDemandRes = await callApi(handler, {
+      method: 'POST',
+      url: '/api/gestao/demands',
+      token: supAToken,
+      body: {
+        title: 'Tarefa fora do Kanban',
+        assignedUserId: opAId,
+        inKanban: false,
+      },
+    });
+    expect(offKanbanDemandRes.status).toBe(201);
+
+    const defaultBoardDemandRes = await callApi(handler, {
+      method: 'POST',
+      url: '/api/gestao/demands',
+      token: supAToken,
+      body: {
+        title: 'Tarefa quadro padrão',
+        assignedUserId: opAId,
+        inKanban: true,
+        kanbanBoardId: 'default',
+        kanbanColumn: 'todo',
+      },
+    });
+    expect(defaultBoardDemandRes.status).toBe(201);
+
+    const customBoardDemandRes = await callApi(handler, {
+      method: 'POST',
+      url: '/api/gestao/demands',
+      token: supAToken,
+      body: {
+        title: 'Tarefa quadro customizado',
+        assignedUserId: opAId,
+        inKanban: true,
+        kanbanBoardId: customBoard.id,
+        kanbanColumn: colEntrada.id,
+      },
+    });
+    expect(customBoardDemandRes.status).toBe(201);
+
+    // 3. Operador lista /api/tasks e recebe metadados exatos das colunas (sem acesso a /api/gestao)
+    const opListRes = await callApi(handler, {
+      method: 'GET',
+      url: '/api/tasks',
+      token: opAToken,
+    });
+    expect(opListRes.status).toBe(200);
+    expect(opListRes.data.tasks).toHaveLength(3);
+
+    const offTask = opListRes.data.tasks.find((t: any) => t.title === 'Tarefa fora do Kanban');
+    const defaultTask = opListRes.data.tasks.find((t: any) => t.title === 'Tarefa quadro padrão');
+    const customTask = opListRes.data.tasks.find((t: any) => t.title === 'Tarefa quadro customizado');
+
+    expect(offTask.kanban).toBeNull();
+
+    expect(defaultTask.kanban).toMatchObject({
+      boardId: 'default',
+      boardTitle: 'Quadro Padrão',
+      columnId: 'todo',
+      columnTitle: 'A Fazer',
+    });
+    expect(defaultTask.kanban.columns.map((c: any) => c.id)).toEqual([
+      'backlog',
+      'todo',
+      'in_progress',
+      'review',
+      'done',
+    ]);
+
+    expect(customTask.kanban).toMatchObject({
+      boardId: customBoard.id,
+      boardTitle: 'Fluxo Atendimento',
+      columnId: colEntrada.id,
+      columnTitle: 'Caixa de Entrada',
+    });
+    expect(customTask.kanban.columns.map((c: any) => c.title)).toEqual([
+      'Caixa de Entrada',
+      'Triagem',
+      'Em Análise',
+      'Entregue',
+    ]);
+
+    // 4. Operador move entre duas colunas com mesmo mappedStatus (Caixa de Entrada -> Triagem)
+    const moveSameStatusRes = await callApi(handler, {
+      method: 'PATCH',
+      url: `/api/tasks/${customTask.id}`,
+      token: opAToken,
+      body: { kanbanColumn: colTriagem.id },
+    });
+    expect(moveSameStatusRes.status).toBe(200);
+    expect(moveSameStatusRes.data.task.status).toBe('pendente');
+    expect(moveSameStatusRes.data.task.kanban.columnId).toBe(colTriagem.id);
+    expect(moveSameStatusRes.data.task.kanban.columnTitle).toBe('Triagem');
+
+    // 5. Operador move para Em Análise -> status em_execucao; depois Entregue -> completo + completedAt
+    const moveAnaliseRes = await callApi(handler, {
+      method: 'PATCH',
+      url: `/api/tasks/${customTask.id}`,
+      token: opAToken,
+      body: { kanbanColumn: colAnalise.id },
+    });
+    expect(moveAnaliseRes.status).toBe(200);
+    expect(moveAnaliseRes.data.task.status).toBe('em_execucao');
+    expect(moveAnaliseRes.data.task.completedAt).toBeNull();
+
+    const moveDoneRes = await callApi(handler, {
+      method: 'PATCH',
+      url: `/api/tasks/${customTask.id}`,
+      token: opAToken,
+      body: { kanbanColumn: colEntregue.id },
+    });
+    expect(moveDoneRes.status).toBe(200);
+    expect(moveDoneRes.data.task.status).toBe('completo');
+    expect(moveDoneRes.data.task.completedAt).toBeTruthy();
+
+    // 6. Criador (supA) ou Admin pode reabrir via coluna Kanban
+    const reopenViaColRes = await callApi(handler, {
+      method: 'PATCH',
+      url: `/api/tasks/${customTask.id}`,
+      token: supAToken,
+      body: { kanbanColumn: colEntrada.id },
+    });
+    expect(reopenViaColRes.status).toBe(200);
+    expect(reopenViaColRes.data.task.status).toBe('pendente');
+    expect(reopenViaColRes.data.task.completedAt).toBeNull();
+    expect(reopenViaColRes.data.task.kanban.columnId).toBe(colEntrada.id);
+
+    // 7. Usuário sem permissão (gerenteA, que vê a tarefa mas não é admin/criador/responsável) recebe 403
+    const forbiddenRes = await callApi(handler, {
+      method: 'PATCH',
+      url: `/api/tasks/${customTask.id}`,
+      token: gerenteAToken,
+      body: { kanbanColumn: colAnalise.id },
+    });
+    expect(forbiddenRes.status).toBe(403);
+
+    // 8. Coluna de outro quadro e tarefa fora do Kanban retornam 400
+    const wrongBoardColRes = await callApi(handler, {
+      method: 'PATCH',
+      url: `/api/tasks/${customTask.id}`,
+      token: adminToken,
+      body: { kanbanColumn: 'in_progress' },
+    });
+    expect(wrongBoardColRes.status).toBe(400);
+
+    const offKanbanPatchRes = await callApi(handler, {
+      method: 'PATCH',
+      url: `/api/tasks/${offTask.id}`,
+      token: adminToken,
+      body: { kanbanColumn: 'todo' },
+    });
+    expect(offKanbanPatchRes.status).toBe(400);
   });
 });

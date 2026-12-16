@@ -12,6 +12,8 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.8.0",
+    "@dagrejs/dagre": "^3.1.5",
+    "@xyflow/react": "^13.1.0",
     "exceljs": "^4.4.0",
     "lucide-react": "^0.475.0",
     "openai": "^7.55.0",

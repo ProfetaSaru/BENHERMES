@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   CheckSquare,
-  Plus,
   Search,
   RefreshCw,
   Clock,
@@ -16,9 +15,12 @@ import {
   Timer,
   X,
   ListChecks,
+  ArrowUpRight,
+  Kanban,
 } from 'lucide-react';
 import { AuthUser, ROLE_LABELS, canCreateTasks } from '../../types/auth';
 import { NotificationType } from '../../types/task';
+import { DEFAULT_KANBAN_BOARD_ID } from '../../types/gestao';
 import {
   AssignedTask,
   TaskStatus,
@@ -31,6 +33,7 @@ import {
   getAssignableTargets,
   canTransitionTaskStatus,
   canEditOrDeleteAssignedTask,
+  canChangeTaskKanbanColumn,
   validateAssignedTaskPayload,
   formatTaskDuration,
 } from '../../types/assignedTask';
@@ -41,6 +44,7 @@ interface AssignedTasksHubProps {
   currentUser: AuthUser;
   onNotify?: (message: string, type?: NotificationType) => void;
   onPendingCountChanged?: () => void;
+  onNavigateToGestao?: () => void;
 }
 
 type TaskScopeTab = 'all' | 'mine' | 'created';
@@ -77,6 +81,7 @@ export const AssignedTasksHub: React.FC<AssignedTasksHubProps> = ({
   currentUser,
   onNotify,
   onPendingCountChanged,
+  onNavigateToGestao,
 }) => {
   const userCanCreate = canCreateTasks(currentUser.role);
   const isOperator = currentUser.role === 'operador';
@@ -92,7 +97,7 @@ export const AssignedTasksHub: React.FC<AssignedTasksHubProps> = ({
   const [assigneeFilter, setAssigneeFilter] = useState<string>('all');
   const [searchTerm, setSearchTerm] = useState('');
 
-  // Modal de criação / edição
+  // Modal de edição
   const [isFormModalOpen, setIsFormModalOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<AssignedTask | null>(null);
   const [formTitle, setFormTitle] = useState('');
@@ -216,24 +221,14 @@ export const AssignedTasksHub: React.FC<AssignedTasksHubProps> = ({
       if (statusFilter !== 'all' && t.status !== statusFilter) return false;
       if (!isOperator && assigneeFilter !== 'all' && t.assigneeId !== assigneeFilter) return false;
       if (term) {
-        const hay = `${t.title} ${t.description} ${t.assigneeName} ${t.createdByName}`.toLowerCase();
+        const hay = `${t.title} ${t.description} ${t.assigneeName} ${t.createdByName} ${
+          t.kanban?.boardTitle ?? ''
+        } ${t.kanban?.columnTitle ?? ''}`.toLowerCase();
         if (!hay.includes(term)) return false;
       }
       return true;
     });
   }, [scopeTasks, statusFilter, assigneeFilter, searchTerm, isOperator]);
-
-  const handleOpenCreateModal = () => {
-    if (!userCanCreate) return;
-    setEditingTask(null);
-    setFormTitle('');
-    setFormDescription('');
-    setFormDuration('30');
-    setFormAssigneeId(assignableUsers[0]?.id || '');
-    setFormError(null);
-    setIsFormModalOpen(true);
-    void fetchUsers();
-  };
 
   const handleOpenEditModal = (task: AssignedTask) => {
     setEditingTask(task);
@@ -248,6 +243,7 @@ export const AssignedTasksHub: React.FC<AssignedTasksHubProps> = ({
 
   const handleSubmitForm = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!editingTask) return;
     const durationNum = Number(formDuration);
 
     const validation = validateAssignedTaskPayload(
@@ -269,37 +265,23 @@ export const AssignedTasksHub: React.FC<AssignedTasksHubProps> = ({
       setIsSubmitting(true);
       setFormError(null);
 
-      if (editingTask) {
-        const payload: Record<string, unknown> = {
-          title: validation.sanitized.title,
-          description: validation.sanitized.description,
-          durationMinutes: validation.sanitized.durationMinutes,
-        };
-        if (validation.sanitized.assigneeId !== editingTask.assigneeId) {
-          payload.assigneeId = validation.sanitized.assigneeId;
-        }
-        const res = await apiRequest<{ task: AssignedTask }>(
-          `/api/tasks/${encodeURIComponent(editingTask.id)}`,
-          {
-            method: 'PATCH',
-            body: payload,
-          }
-        );
-        setTasks((prev) => prev.map((t) => (t.id === editingTask.id ? res.task : t)));
-        onNotify?.('Tarefa atualizada com sucesso!', 'success');
-      } else {
-        const res = await apiRequest<{ task: AssignedTask }>('/api/tasks', {
-          method: 'POST',
-          body: {
-            title: validation.sanitized.title,
-            description: validation.sanitized.description,
-            durationMinutes: validation.sanitized.durationMinutes,
-            assigneeId: validation.sanitized.assigneeId,
-          },
-        });
-        setTasks((prev) => [res.task, ...prev]);
-        onNotify?.(`Tarefa "${res.task.title}" criada e atribuída a ${res.task.assigneeName}!`, 'success');
+      const payload: Record<string, unknown> = {
+        title: validation.sanitized.title,
+        description: validation.sanitized.description,
+        durationMinutes: validation.sanitized.durationMinutes,
+      };
+      if (validation.sanitized.assigneeId !== editingTask.assigneeId) {
+        payload.assigneeId = validation.sanitized.assigneeId;
       }
+      const res = await apiRequest<{ task: AssignedTask }>(
+        `/api/tasks/${encodeURIComponent(editingTask.id)}`,
+        {
+          method: 'PATCH',
+          body: payload,
+        }
+      );
+      setTasks((prev) => prev.map((t) => (t.id === editingTask.id ? res.task : t)));
+      onNotify?.('Tarefa atualizada com sucesso!', 'success');
 
       setIsFormModalOpen(false);
       onPendingCountChanged?.();
@@ -331,6 +313,33 @@ export const AssignedTasksHub: React.FC<AssignedTasksHubProps> = ({
       onPendingCountChanged?.();
     } catch (err: any) {
       onNotify?.(err.message || 'Erro ao atualizar estado da tarefa.', 'error');
+    } finally {
+      setUpdatingTaskId(null);
+    }
+  };
+
+  const handleKanbanColumnChange = async (task: AssignedTask, nextColumnId: string) => {
+    if (!task.kanban || task.kanban.columnId === nextColumnId) return;
+    if (!canChangeTaskKanbanColumn(currentUser, task)) {
+      onNotify?.('Você não tem permissão para alterar a coluna Kanban desta tarefa.', 'error');
+      return;
+    }
+    const targetCol = task.kanban.columns.find((c) => c.id === nextColumnId);
+    try {
+      setUpdatingTaskId(task.id);
+      const res = await apiRequest<{ task: AssignedTask }>(
+        `/api/tasks/${encodeURIComponent(task.id)}`,
+        {
+          method: 'PATCH',
+          body: { kanbanColumn: nextColumnId },
+        }
+      );
+      setTasks((prev) => prev.map((t) => (t.id === task.id ? res.task : t)));
+      const colLabel = res.task.kanban?.columnTitle || targetCol?.title || nextColumnId;
+      onNotify?.(`Coluna Kanban alterada para "${colLabel}".`, 'success');
+      onPendingCountChanged?.();
+    } catch (err: any) {
+      onNotify?.(err.message || 'Erro ao atualizar coluna Kanban da tarefa.', 'error');
     } finally {
       setUpdatingTaskId(null);
     }
@@ -380,19 +389,20 @@ export const AssignedTasksHub: React.FC<AssignedTasksHubProps> = ({
             <p className="tasks-hub-subtitle">
               {isOperator
                 ? 'Acompanhe e atualize o andamento das tarefas atribuídas a você.'
-                : 'Crie, atribua e acompanhe o andamento das tarefas da sua equipe.'}
+                : 'Acompanhe e gerencie o andamento das tarefas da sua equipe. Novas tarefas devem ser criadas na aba Gestão.'}
             </p>
           </div>
         </div>
 
-        {userCanCreate && (
+        {onNavigateToGestao && (
           <button
             type="button"
-            className="btn btn-primary tasks-hub-new-btn"
-            onClick={handleOpenCreateModal}
+            className="btn btn-secondary"
+            style={{ width: 'auto', cursor: 'pointer', whiteSpace: 'nowrap' }}
+            onClick={onNavigateToGestao}
           >
-            <Plus size={17} />
-            <span>Nova Tarefa</span>
+            <ArrowUpRight size={16} />
+            <span>Criar na aba Gestão</span>
           </button>
         )}
       </header>
@@ -582,11 +592,11 @@ export const AssignedTasksHub: React.FC<AssignedTasksHubProps> = ({
             <p>
               {searchTerm || statusFilter !== 'all' || assigneeFilter !== 'all'
                 ? 'Nenhuma tarefa corresponde aos filtros selecionados. Tente ajustar ou limpar os critérios.'
-                : userCanCreate
-                ? 'Ainda não há tarefas neste escopo. Clique em "Nova Tarefa" para atribuir uma atividade à equipe.'
+                : !isOperator
+                ? 'Ainda não há tarefas neste escopo. Novas tarefas devem ser criadas na aba Gestão.'
                 : 'Você ainda não possui tarefas atribuídas no momento.'}
             </p>
-            {(searchTerm || statusFilter !== 'all' || assigneeFilter !== 'all') && (
+            {(searchTerm || statusFilter !== 'all' || assigneeFilter !== 'all') ? (
               <button
                 type="button"
                 className="btn btn-secondary"
@@ -599,6 +609,18 @@ export const AssignedTasksHub: React.FC<AssignedTasksHubProps> = ({
               >
                 Limpar Filtros
               </button>
+            ) : (
+              onNavigateToGestao && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  style={{ width: 'auto', cursor: 'pointer', marginTop: '6px' }}
+                  onClick={onNavigateToGestao}
+                >
+                  <ArrowUpRight size={15} />
+                  <span>Criar na aba Gestão</span>
+                </button>
+              )
             )}
           </div>
         ) : (
@@ -615,6 +637,9 @@ export const AssignedTasksHub: React.FC<AssignedTasksHubProps> = ({
                 task.status === 'completo' &&
                 canTransitionTaskStatus(currentUser, task, 'pendente');
               const canManage = canEditOrDeleteAssignedTask(currentUser, task);
+              const hasKanbanColumns = Boolean(task.kanban && task.kanban.columns.length > 0);
+              const canChangeKanban =
+                hasKanbanColumns && canChangeTaskKanbanColumn(currentUser, task);
 
               return (
                 <article
@@ -634,6 +659,20 @@ export const AssignedTasksHub: React.FC<AssignedTasksHubProps> = ({
                         <Timer size={13} />
                         <span>{formatTaskDuration(task.durationMinutes)}</span>
                       </span>
+
+                      {task.kanban && (
+                        <span
+                          className="task-kanban-pill"
+                          title={`Quadro: ${task.kanban.boardTitle} · Coluna: ${task.kanban.columnTitle}`}
+                        >
+                          <Kanban size={13} />
+                          <span>
+                            {task.kanban.boardId === DEFAULT_KANBAN_BOARD_ID
+                              ? `Kanban · ${task.kanban.columnTitle}`
+                              : `${task.kanban.boardTitle} · ${task.kanban.columnTitle}`}
+                          </span>
+                        </span>
+                      )}
                     </div>
 
                     <div className="assigned-task-actions">
@@ -673,24 +712,43 @@ export const AssignedTasksHub: React.FC<AssignedTasksHubProps> = ({
                         </button>
                       )}
 
+                      {canChangeKanban && task.kanban && (
+                        <select
+                          className="task-status-inline-select"
+                          value={task.kanban.columnId}
+                          disabled={isBusy}
+                          onChange={(e) => void handleKanbanColumnChange(task, e.target.value)}
+                          aria-label={`Alterar coluna Kanban da tarefa ${task.title}`}
+                          title={`Alterar coluna no quadro ${task.kanban.boardTitle}`}
+                        >
+                          {task.kanban.columns.map((col) => (
+                            <option key={col.id} value={col.id}>
+                              {col.title}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+
                       {canManage && (
                         <>
-                          <select
-                            className="task-status-inline-select"
-                            value={task.status}
-                            disabled={isBusy}
-                            onChange={(e) =>
-                              void handleStatusChange(task, e.target.value as TaskStatus)
-                            }
-                            aria-label={`Alterar estado da tarefa ${task.title}`}
-                            title="Alterar estado diretamente"
-                          >
-                            {VALID_TASK_STATUSES.map((st) => (
-                              <option key={st} value={st}>
-                                {TASK_STATUS_LABELS[st]}
-                              </option>
-                            ))}
-                          </select>
+                          {!hasKanbanColumns && (
+                            <select
+                              className="task-status-inline-select"
+                              value={task.status}
+                              disabled={isBusy}
+                              onChange={(e) =>
+                                void handleStatusChange(task, e.target.value as TaskStatus)
+                              }
+                              aria-label={`Alterar estado da tarefa ${task.title}`}
+                              title="Alterar estado diretamente"
+                            >
+                              {VALID_TASK_STATUSES.map((st) => (
+                                <option key={st} value={st}>
+                                  {TASK_STATUS_LABELS[st]}
+                                </option>
+                              ))}
+                            </select>
+                          )}
 
                           <button
                             type="button"
@@ -759,8 +817,8 @@ export const AssignedTasksHub: React.FC<AssignedTasksHubProps> = ({
         )}
       </section>
 
-      {/* Modal de Criação / Edição */}
-      {isFormModalOpen && (
+      {/* Modal de Edição */}
+      {isFormModalOpen && editingTask && (
         <div
           className="modal-backdrop"
           onClick={() => !isSubmitting && setIsFormModalOpen(false)}
@@ -777,7 +835,7 @@ export const AssignedTasksHub: React.FC<AssignedTasksHubProps> = ({
               <div className="modal-title-group">
                 <span className="modal-kicker">GESTÃO DE TAREFAS</span>
                 <h2 id="task-form-modal-title" className="modal-title">
-                  {editingTask ? 'Editar Tarefa' : 'Nova Tarefa'}
+                  Editar Tarefa
                 </h2>
               </div>
               <button
@@ -935,11 +993,7 @@ export const AssignedTasksHub: React.FC<AssignedTasksHubProps> = ({
                     (assignableUsers.length === 0 && !editingAssigneeMissingFromList)
                   }
                 >
-                  {isSubmitting
-                    ? 'Salvando...'
-                    : editingTask
-                    ? 'Salvar Alterações'
-                    : 'Criar Tarefa'}
+                  {isSubmitting ? 'Salvando...' : 'Salvar Alterações'}
                 </button>
               </div>
             </form>
@@ -952,7 +1006,11 @@ export const AssignedTasksHub: React.FC<AssignedTasksHubProps> = ({
         isOpen={Boolean(taskToDelete)}
         kicker="Excluir Tarefa"
         title={`Deseja excluir "${taskToDelete?.title}"?`}
-        message="Essa ação removerá permanentemente a tarefa atribuída e não poderá ser desfeita."
+        message={
+          !isOperator && taskToDelete?.demandId
+            ? 'Essa ação removerá permanentemente a tarefa atribuída e também excluirá a demanda correspondente em Gestão. Esta ação não poderá ser desfeita.'
+            : 'Essa ação removerá permanentemente a tarefa atribuída e não poderá ser desfeita.'
+        }
         confirmLabel="Excluir Tarefa"
         cancelLabel="Cancelar"
         onConfirm={handleConfirmDelete}

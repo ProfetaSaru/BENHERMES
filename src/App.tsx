@@ -62,6 +62,9 @@ const AssignedTasksHub = lazy(() =>
 const BadgesHub = lazy(() =>
   import('./components/badges/BadgesHub').then((m) => ({ default: m.BadgesHub }))
 );
+const GestaoHub = lazy(() =>
+  import('./components/gestao/GestaoHub').then((m) => ({ default: m.GestaoHub }))
+);
 const SharedResourcePage = lazy(() =>
   import('./components/share/SharedResourcePage').then((m) => ({ default: m.SharedResourcePage }))
 );
@@ -288,9 +291,13 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
     }
   }, [currentUser, activeToolId]);
 
-  // Atualiza a lista de relatórios sempre que abrir a aba Histórico
+  // Atualiza a lista de relatórios sempre que abrir a aba Histórico ou Gestão (Calendário)
   useEffect(() => {
-    if (currentUser && activeToolId === 'historico') {
+    if (
+      currentUser &&
+      (activeToolId === 'historico' ||
+        (activeToolId === 'gestao' && canSeeTool(currentUser.role, 'gestao')))
+    ) {
       void refreshReports();
     }
   }, [currentUser, activeToolId, refreshReports]);
@@ -771,6 +778,11 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
                     currentUser={currentUser}
                     onNotify={notify}
                     onPendingCountChanged={refreshPendingAssignedTasks}
+                    onNavigateToGestao={
+                      canSeeTool(currentUser.role, 'gestao')
+                        ? () => setActiveToolId('gestao')
+                        : undefined
+                    }
                   />
                 </main>
               ) : activeToolId === 'anotacoes' ? (
@@ -817,6 +829,15 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
               ) : activeToolId === 'bases' && currentUser.role === 'admin' ? (
                 <main className="container" style={{ maxWidth: '1480px', padding: '0 16px' }}>
                   <BasesHub onNotify={notify} />
+                </main>
+              ) : activeToolId === 'gestao' && canSeeTool(currentUser.role, 'gestao') ? (
+                <main className="container" style={{ maxWidth: '1480px', padding: '0 16px', boxSizing: 'border-box', width: '100%' }}>
+                  <GestaoHub
+                    currentUser={currentUser}
+                    savedReports={savedReports}
+                    onNotify={notify}
+                    onDemandsChanged={refreshPendingAssignedTasks}
+                  />
                 </main>
               ) : activeToolId === 'crachas' && currentUser.role === 'admin' ? (
                 <main className="container" style={{ maxWidth: '1480px', padding: '0 16px', boxSizing: 'border-box', width: '100%' }}>

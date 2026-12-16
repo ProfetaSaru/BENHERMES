@@ -20,6 +20,10 @@ export const ROLE_LABELS: Record<UserRole, string> = {
 
 export const ADMIN_ONLY_TOOL_IDS = ['usuarios', 'escala', 'relatorio-ura', 'ranking', 'bases', 'crachas'] as const;
 
+export function canAccessGestao(role: UserRole): boolean {
+  return role === 'admin' || role === 'gerente' || role === 'supervisor';
+}
+
 /**
  * Define quais abas cada perfil de login pode visualizar no menu.
  */
@@ -28,6 +32,7 @@ export function canSeeTool(role: UserRole, toolId: string): boolean {
   if ((ADMIN_ONLY_TOOL_IDS as readonly string[]).includes(toolId)) return role === 'admin';
   if (toolId === 'anotacoes') return true;
   if (toolId === 'tarefas') return true;
+  if (toolId === 'gestao') return canAccessGestao(role);
   if (toolId === 'arquivos') return ['admin', 'gerente', 'supervisor'].includes(role);
 
   switch (role) {

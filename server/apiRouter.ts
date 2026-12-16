@@ -11,6 +11,7 @@ import {
   type PublicUser,
   type StoredShareLinkRow,
 } from './db.ts';
+import { handleGestaoRoutes } from './gestaoRoutes.ts';
 import {
   isValidTaskStatus,
   type TaskStatus,
@@ -2024,19 +2025,7 @@ export function createApiHandler(
       }
 
       if (pathname === '/api/tasks' && method === 'POST') {
-        const body = await readJsonBody(req);
-        try {
-          // createdById é sempre extraído da sessão autenticada (currentUser), nunca do body
-          const task = appDb.createAssignedTask(currentUser, {
-            title: body?.title,
-            description: body?.description,
-            durationMinutes: body?.durationMinutes,
-            assigneeId: body?.assigneeId,
-          });
-          sendJson(res, 201, { task });
-        } catch (err: any) {
-          sendJson(res, getErrorStatus(err, 400), { erro: err.message || 'Erro ao criar tarefa.' });
-        }
+        sendJson(res, 403, { erro: 'A criação de tarefas deve ser feita exclusivamente pela aba de Gestão.' });
         return true;
       }
 
@@ -2065,6 +2054,7 @@ export function createApiHandler(
                 if ('durationMinutes' in body) updates.durationMinutes = body.durationMinutes;
                 if ('assigneeId' in body) updates.assigneeId = body.assigneeId;
                 if ('status' in body) updates.status = body.status;
+                if ('kanbanColumn' in body) updates.kanbanColumn = body.kanbanColumn;
               }
               const task = appDb.updateAssignedTask(taskId, currentUser, updates);
               sendJson(res, 200, { task });
@@ -2438,6 +2428,20 @@ export function createApiHandler(
           sendJson(res, getErrorStatus(err, 400), { erro: err.message || 'Erro ao salvar crachá.' });
         }
         return true;
+      }
+
+      if (pathname === '/api/gestao' || pathname.startsWith('/api/gestao/')) {
+        return handleGestaoRoutes({
+          req,
+          res,
+          urlObj,
+          pathname,
+          method,
+          currentUser,
+          gestaoDb: appDb.gestao,
+          readJsonBody,
+          sendJson,
+        });
       }
 
       sendJson(res, 404, { erro: `Rota de API não encontrada: ${method} ${pathname}` });

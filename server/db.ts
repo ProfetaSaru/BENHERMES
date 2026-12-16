@@ -4,8 +4,19 @@ import crypto from 'node:crypto';
 import os from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { hashPassword, verifyPassword, type UserRole } from './auth.ts';
+import { GestaoDb } from './gestaoDb.ts';
+import {
+  attachKanbanMetaToTasks,
+  createSyncedDemandForTask,
+  deleteSyncedDemandForTask,
+  runInTransaction,
+  syncDemandFromTaskUpdate,
+  syncTaskAndDemandKanbanColumn,
+  TaskSyncError,
+} from './taskDemandSync.ts';
 import {
   canAssignTask,
+  canChangeTaskKanbanColumn,
   canCreateAssignedTasks,
   canEditOrDeleteAssignedTask,
   canTransitionTaskStatus,
@@ -238,6 +249,7 @@ export const EQUIPES_INICIAIS: [string, string][] = [
 export class AppDatabase {
   public db: DatabaseSync;
   public uploadsDir: string;
+  public gestao: GestaoDb;
 
   constructor(dbFilePath?: string) {
     const resolvedPath =
@@ -260,6 +272,7 @@ export class AppDatabase {
 
     this.db = new DatabaseSync(resolvedPath);
     this.initSchema();
+    this.gestao = new GestaoDb(this.db);
     this.seedInitialAdmin();
     this.ensureCrachasSystemFolder();
   }
@@ -410,6 +423,7 @@ export class AppDatabase {
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         completed_at TEXT NULL,
+        demand_id TEXT NULL REFERENCES gestao_demands(id) ON DELETE SET NULL,
         FOREIGN KEY (created_by_id) REFERENCES users(id) ON DELETE CASCADE,
         FOREIGN KEY (assignee_id) REFERENCES users(id) ON DELETE CASCADE
       );
@@ -2491,7 +2505,8 @@ export class AppDatabase {
         assignee.supervisor_id AS assignee_supervisor_id,
         t.created_at,
         t.updated_at,
-        t.completed_at
+        t.completed_at,
+        t.demand_id
       FROM assigned_tasks t
       LEFT JOIN users creator ON t.created_by_id = creator.id
       LEFT JOIN users assignee ON t.assignee_id = assignee.id
@@ -2515,6 +2530,7 @@ export class AppDatabase {
       createdAt: row.created_at,
       updatedAt: row.updated_at,
       completedAt: row.completed_at ?? null,
+      demandId: row.demand_id ?? null,
     };
   }
 
@@ -2540,7 +2556,7 @@ export class AppDatabase {
       )
       .all() as any[];
 
-    return rows
+    const visibleTasks = rows
       .map((r) => this.mapAssignedTaskRow(r))
       .filter((task) => {
         if (!canViewAssignedTask(user, task)) return false;
@@ -2550,6 +2566,8 @@ export class AppDatabase {
         if (filters?.scope === 'created' && task.createdById !== user.id) return false;
         return true;
       });
+
+    return attachKanbanMetaToTasks(this.db, visibleTasks);
   }
 
   public getPendingAssignedTasksCountForUser(user: PublicUser): number {
@@ -2575,7 +2593,7 @@ export class AppDatabase {
     if (user && !canViewAssignedTask(user, task)) {
       return null;
     }
-    return task;
+    return attachKanbanMetaToTasks(this.db, [task])[0];
   }
 
   public createAssignedTask(creator: PublicUser, input: CreateAssignedTaskInput): AssignedTask {
@@ -2609,31 +2627,45 @@ export class AppDatabase {
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
 
-    this.db
-      .prepare(
-        `INSERT INTO assigned_tasks (
-           id, title, description, duration_minutes, status,
-           created_by_id, created_by_name, created_by_role,
-           assignee_id, assignee_name, assignee_role,
-           created_at, updated_at, completed_at
-         ) VALUES (?, ?, ?, ?, 'pendente', ?, ?, ?, ?, ?, ?, ?, ?, NULL)`
-      )
-      .run(
-        id,
-        validation.sanitized.title!,
-        validation.sanitized.description ?? '',
-        validation.sanitized.durationMinutes!,
-        creator.id,
-        creator.displayName,
-        creator.role,
-        assignee.id,
-        assignee.displayName,
-        assignee.role,
-        now,
-        now
-      );
+    return runInTransaction(this.db, () => {
+      const demandId = createSyncedDemandForTask(this.db, {
+        title: validation.sanitized.title!,
+        description: validation.sanitized.description ?? '',
+        status: 'pendente',
+        ownerUserId: creator.id,
+        assignedUserId: assignee.id,
+        createdAt: now,
+        updatedAt: now,
+        completedAt: null,
+      });
 
-    return this.getAssignedTaskById(id)!;
+      this.db
+        .prepare(
+          `INSERT INTO assigned_tasks (
+             id, title, description, duration_minutes, status,
+             created_by_id, created_by_name, created_by_role,
+             assignee_id, assignee_name, assignee_role,
+             created_at, updated_at, completed_at, demand_id
+           ) VALUES (?, ?, ?, ?, 'pendente', ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`
+        )
+        .run(
+          id,
+          validation.sanitized.title!,
+          validation.sanitized.description ?? '',
+          validation.sanitized.durationMinutes!,
+          creator.id,
+          creator.displayName,
+          creator.role,
+          assignee.id,
+          assignee.displayName,
+          assignee.role,
+          now,
+          now,
+          demandId
+        );
+
+      return this.getAssignedTaskById(id)!;
+    });
   }
 
   public updateAssignedTask(
@@ -2661,8 +2693,9 @@ export class AppDatabase {
       sanitized.durationMinutes !== undefined ||
       sanitized.assigneeId !== undefined;
     const hasStatusEdit = sanitized.status !== undefined;
+    const hasKanbanColumnEdit = sanitized.kanbanColumn !== undefined;
 
-    if (!hasFieldEdits && !hasStatusEdit) {
+    if (!hasFieldEdits && !hasStatusEdit && !hasKanbanColumnEdit) {
       throw new TaskError(400, 'Informe ao menos um campo para atualizar a tarefa.');
     }
 
@@ -2695,14 +2728,20 @@ export class AppDatabase {
       }
     }
 
-    const nextStatus: TaskStatus = sanitized.status ?? existing.status;
-
-    if (hasStatusEdit) {
-      if (!canTransitionTaskStatus(actor, existing, nextStatus)) {
+    if (hasKanbanColumnEdit) {
+      if (!canChangeTaskKanbanColumn(actor, existing)) {
+        throw new TaskError(
+          403,
+          'Você não tem permissão para alterar a coluna Kanban desta tarefa.'
+        );
+      }
+    } else if (hasStatusEdit) {
+      const requestedStatus = sanitized.status!;
+      if (!canTransitionTaskStatus(actor, existing, requestedStatus)) {
         if (actor.id === existing.assigneeId) {
           throw new TaskError(
             400,
-            `Transição de estado inválida de "${TASK_STATUS_LABELS[existing.status]}" para "${TASK_STATUS_LABELS[nextStatus]}".`
+            `Transição de estado inválida de "${TASK_STATUS_LABELS[existing.status]}" para "${TASK_STATUS_LABELS[requestedStatus]}".`
           );
         }
         throw new TaskError(403, 'Você não tem permissão para alterar o estado desta tarefa.');
@@ -2714,43 +2753,91 @@ export class AppDatabase {
     const nextDescription = sanitized.description ?? existing.description;
     const nextDuration = sanitized.durationMinutes ?? existing.durationMinutes;
 
-    let nextCompletedAt: string | null = existing.completedAt;
-    if (hasStatusEdit) {
-      if (nextStatus === 'completo') {
-        nextCompletedAt = existing.status === 'completo' ? existing.completedAt || now : now;
+    const titleChanged = sanitized.title !== undefined && nextTitle !== existing.title;
+    const descriptionChanged =
+      sanitized.description !== undefined && nextDescription !== existing.description;
+    const assigneeChanged =
+      sanitized.assigneeId !== undefined && nextAssigneeId !== existing.assigneeId;
+
+    return runInTransaction(this.db, () => {
+      let nextStatus: TaskStatus = sanitized.status ?? existing.status;
+      let nextCompletedAt: string | null = existing.completedAt;
+
+      if (hasKanbanColumnEdit) {
+        try {
+          const syncResult = syncTaskAndDemandKanbanColumn(this.db, {
+            demandId: existing.demandId,
+            kanbanColumn: sanitized.kanbanColumn!,
+            title: nextTitle,
+            titleChanged,
+            description: nextDescription,
+            descriptionChanged,
+            assigneeId: nextAssigneeId,
+            assigneeChanged,
+            updatedAt: now,
+          });
+          nextStatus = syncResult.nextTaskStatus;
+          nextCompletedAt = syncResult.nextCompletedAt;
+        } catch (err) {
+          if (err instanceof TaskSyncError) {
+            throw new TaskError(err.statusCode, err.message);
+          }
+          throw err;
+        }
       } else {
-        nextCompletedAt = null;
+        if (hasStatusEdit) {
+          if (nextStatus === 'completo') {
+            nextCompletedAt = existing.status === 'completo' ? existing.completedAt || now : now;
+          } else {
+            nextCompletedAt = null;
+          }
+        }
+
+        const statusChanged = hasStatusEdit && nextStatus !== existing.status;
+        syncDemandFromTaskUpdate(this.db, {
+          demandId: existing.demandId,
+          title: nextTitle,
+          titleChanged,
+          description: nextDescription,
+          descriptionChanged,
+          assigneeId: nextAssigneeId,
+          assigneeChanged,
+          status: nextStatus,
+          statusChanged,
+          completedAt: nextCompletedAt,
+          updatedAt: now,
+        });
       }
-    }
 
-    this.db
-      .prepare(
-        `UPDATE assigned_tasks
-         SET title = ?,
-             description = ?,
-             duration_minutes = ?,
-             status = ?,
-             assignee_id = ?,
-             assignee_name = ?,
-             assignee_role = ?,
-             updated_at = ?,
-             completed_at = ?
-         WHERE id = ?`
-      )
-      .run(
-        nextTitle,
-        nextDescription,
-        nextDuration,
-        nextStatus,
-        nextAssigneeId,
-        nextAssigneeName,
-        nextAssigneeRole,
-        now,
-        nextCompletedAt,
-        id
-      );
+      this.db
+        .prepare(
+          `UPDATE assigned_tasks
+           SET title = ?,
+               description = ?,
+               duration_minutes = ?,
+               status = ?,
+               assignee_id = ?,
+               assignee_name = ?,
+               assignee_role = ?,
+               updated_at = ?,
+               completed_at = ?
+           WHERE id = ?`
+        )
+        .run(
+          nextTitle,
+          nextDescription,
+          nextDuration,
+          nextStatus,
+          nextAssigneeId,
+          nextAssigneeName,
+          nextAssigneeRole,
+          now,
+          nextCompletedAt,
+          id
+        );
 
-    return this.getAssignedTaskById(id)!;
+      return this.getAssignedTaskById(id)!;
+    });
   }
 
   public deleteAssignedTask(id: string, actor: PublicUser): boolean {
@@ -2766,8 +2853,11 @@ export class AppDatabase {
       );
     }
 
-    this.db.prepare(`DELETE FROM assigned_tasks WHERE id = ?`).run(id);
-    return true;
+    return runInTransaction(this.db, () => {
+      this.db.prepare(`DELETE FROM assigned_tasks WHERE id = ?`).run(id);
+      deleteSyncedDemandForTask(this.db, existing.demandId);
+      return true;
+    });
   }
 
   // ==========================================
