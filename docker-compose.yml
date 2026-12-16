@@ -15,6 +15,7 @@ services:
       - ADMIN_PASSWORD=${ADMIN_PASSWORD:-admin123}
       - ADMIN_NAME=${ADMIN_NAME:-Administrador}
       - JWT_SECRET=${JWT_SECRET:-benhermes-local-server-secret-key-2026}
+      - SENHAS_CHAVE=${SENHAS_CHAVE:-}
       - TRUST_PROXY=${TRUST_PROXY:-true}
       # Integração com o BenCalls (README › Integração com o BenCalls). Vazio = desligada.
       - BENCALLS_URL=${BENCALLS_URL:-}
