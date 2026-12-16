@@ -328,7 +328,7 @@ export const RelatorioUraHub: React.FC<RelatorioUraHubProps> = ({ onNotify }) =>
   const handleBaixar = async () => {
     if (!resultado) return;
     try {
-      await baixarPlanilha(await gerarPlanilhaUra(resultado, metas), `relatorio_produtividade_${resultado.data}.xlsx`);
+      await baixarPlanilha(await gerarPlanilhaUra(resultado, metas), `produtividade_discadora_${resultado.data}.xlsx`);
       onNotify('Download da planilha iniciado!', 'success');
     } catch (err: any) {
       onNotify(`Erro ao gerar a planilha: ${err.message}`, 'error');
@@ -360,7 +360,7 @@ export const RelatorioUraHub: React.FC<RelatorioUraHubProps> = ({ onNotify }) =>
           <p className="eyebrow">AUTOMAÇÕES & DADOS</p>
           <h1>
             <PhoneCall size={32} />
-            Relatório de Produtividade URA
+            Produtividade da Discadora
           </h1>
           <p>
             Arraste as exportações do dia (Argus e Vanguard) e gere o relatório com TMA, TMO, leads, custo, vendas e
@@ -417,7 +417,7 @@ export const RelatorioUraHub: React.FC<RelatorioUraHubProps> = ({ onNotify }) =>
             </div>
             {arquivos.length === 0 && (
               <div className="formatter-dropzone-subtitle">
-                Desempenho (TMA/TME) e Leads URA do Argus, tarifações VENDITORE e 4NET, esteira do Vanguard e, quando
+                Desempenho (TMA/TME) e Leads atendidos do Argus, tarifações VENDITORE e 4NET, esteira do Vanguard e, quando
                 mudar alguém de equipe, a exportação de Operadores. O nome dos arquivos não importa: eles são reconhecidos
                 pelas colunas.
               </div>
@@ -523,7 +523,7 @@ export const RelatorioUraHub: React.FC<RelatorioUraHubProps> = ({ onNotify }) =>
             className="btn btn-secondary"
             onClick={handleBaixarArgus}
             disabled={!dia || isBaixandoArgus}
-            title="Baixa desempenho (TMA/TME), leads da URA e operadores pela API do Argus"
+            title="Baixa desempenho (TMA/TME), leads atendidos e operadores pela API do Argus"
           >
             <CloudDownload size={16} />
             {isBaixandoArgus ? 'Baixando do Argus...' : `Baixar do Argus (${dia ? isoParaBr(dia) : '...'})`}
@@ -545,7 +545,7 @@ export const RelatorioUraHub: React.FC<RelatorioUraHubProps> = ({ onNotify }) =>
                 <strong>{operadoresNoRelatorio}</strong>
               </div>
               <div>
-                <span>Leads URA</span>
+                <span>Leads atendidos</span>
                 <strong>{textoDaCelula(totalGeral.leads, 'inteiro')}</strong>
                 <Diferenca valor={totalGeral.d_leads} formato="dif_inteiro" subirEBom />
               </div>

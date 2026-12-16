@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import * as XLSX from 'xlsx';
 import {
+  INDICADORES,
+  importarMetasBenzaiten,
   converterData,
   converterValorBr,
   lerCsv,
@@ -63,5 +66,20 @@ describe('leitura das exportações', () => {
 
   it('equipe é o primeiro nome do supervisor', () => {
     expect(nomeDaEquipe('(1) JOANA DE SÁ PRADO, (2) OUTRO')).toBe('Joana');
+  });
+});
+
+describe('metas com o nome novo do indicador de leads', () => {
+  const livro = (titulo: string) => {
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Indicador', 'Melhor quando', 'Verde', 'Vermelho'], [titulo, 'MAIOR', 120, 80]]), 'metas');
+    return wb;
+  };
+
+  it('lê "LEADS ATENDIDOS" e também a planilha antiga com "LEADS ATENDIDOS/URA"', () => {
+    for (const titulo of ['LEADS ATENDIDOS', 'LEADS ATENDIDOS/URA', 'leads atendidos/ura']) {
+      expect(importarMetasBenzaiten(livro(titulo)).leads, titulo).toEqual({ sentido: 'maior', verde: '120', vermelho: '80' });
+    }
+    expect(INDICADORES.find((i) => i.chave === 'leads')!.titulo).toBe('LEADS ATENDIDOS');
   });
 });

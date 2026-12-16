@@ -7,7 +7,7 @@ import { INDICADORES } from './uraLeitura';
 import { novaPlanilha, pintar } from './planilhaColorida';
 
 /**
- * Saídas do Relatório da URA: planilha .xlsx, tabela colorida para colar no Excel ou
+ * Saídas do relatório Produtividade da Discadora: planilha .xlsx, tabela colorida para colar no Excel ou
  * no e-mail, e o histórico em CSV (mesmo formato do historico/relatorio_ura.csv do BENZAITEN).
  */
 
@@ -23,7 +23,7 @@ export interface ColunaRelatorio {
 export const COLUNAS: ColunaRelatorio[] = [
   { titulo: 'TMA', chave: 'tma', formato: 'tempo' },
   { titulo: 'TMO', chave: 'tmo', formato: 'tempo' },
-  { titulo: 'LEADS ATENDIDOS/URA', chave: 'leads', formato: 'inteiro' },
+  { titulo: 'LEADS ATENDIDOS', chave: 'leads', formato: 'inteiro' },
   { titulo: 'CUSTO TOTAL', chave: 'custo', formato: 'reais' },
   { titulo: 'VENDAS GERAL', chave: 'vendas', formato: 'reais' },
   { titulo: 'CLIENTE EFETIVADOS', chave: 'clientes', formato: 'inteiro' },
@@ -196,7 +196,7 @@ export const gerarPlanilhaUra = async (resultado: ResultadoUra, metas: Metas): P
   // Título: Arial 20, azul sobre amarelo
   ws.mergeCells(2, 2, 2, ultimaColuna - 1);
   const titulo = ws.getCell(2, 2);
-  titulo.value = `RELATORIO DE PRODUTIVIDADE URA ${isoParaBr(resultado.data)}`;
+  titulo.value = `PRODUTIVIDADE DA DISCADORA ${isoParaBr(resultado.data)}`;
   estilizar(titulo, CORES.amarelo, CORES.azul, true, 20);
   titulo.alignment = { horizontal: 'center', vertical: 'middle' };
 
@@ -351,7 +351,7 @@ export const htmlDoRelatorio = (resultado: ResultadoUra, metas: Metas): string =
 
   return [
     '<table style="border-collapse:collapse">',
-    `<tr><td colspan="${colunas.length + 1}" style="${estiloHtml({ fundo: null, fonte: CORES.azul, negrito: true }, 'font-size:14pt;text-align:center')}">RELATORIO DE PRODUTIVIDADE URA ${isoParaBr(resultado.data)}</td></tr>`,
+    `<tr><td colspan="${colunas.length + 1}" style="${estiloHtml({ fundo: null, fonte: CORES.azul, negrito: true }, 'font-size:14pt;text-align:center')}">PRODUTIVIDADE DA DISCADORA ${isoParaBr(resultado.data)}</td></tr>`,
     `<tr>${['OPERADORES', ...colunas.map((c) => c.titulo)].map((t) => `<th style="${estiloHtml(cabecalho, 'text-align:center')}">${escaparHtml(t)}</th>`).join('')}</tr>`,
     ...linhas,
     '</table>',
