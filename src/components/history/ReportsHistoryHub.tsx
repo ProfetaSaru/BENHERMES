@@ -671,16 +671,7 @@ export const ReportsHistoryHub: React.FC<ReportsHistoryHubProps> = ({
                           <div className="preview-format-toggles">
                             <button
                               type="button"
-                              className={`preview-format-btn ${(reportVisualModes[report.id] || 'cards') === 'cards' ? 'active' : ''}`}
-                              onClick={() => setReportVisualModes((prev) => ({ ...prev, [report.id]: 'cards' }))}
-                              title="Interface visual com cartões"
-                            >
-                              <LayoutGrid size={13} />
-                              Cartões &amp; KPIs
-                            </button>
-                            <button
-                              type="button"
-                              className={`preview-format-btn ${(reportVisualModes[report.id] || 'cards') === 'terminal' ? 'active' : ''}`}
+                              className={`preview-format-btn ${(reportVisualModes[report.id] || 'terminal') === 'terminal' ? 'active' : ''}`}
                               onClick={() => setReportVisualModes((prev) => ({ ...prev, [report.id]: 'terminal' }))}
                               title="Console Benzaiten clássico"
                             >
@@ -689,7 +680,16 @@ export const ReportsHistoryHub: React.FC<ReportsHistoryHubProps> = ({
                             </button>
                             <button
                               type="button"
-                              className={`preview-format-btn ${(reportVisualModes[report.id] || 'cards') === 'executive' ? 'active' : ''}`}
+                              className={`preview-format-btn ${(reportVisualModes[report.id] || 'terminal') === 'cards' ? 'active' : ''}`}
+                              onClick={() => setReportVisualModes((prev) => ({ ...prev, [report.id]: 'cards' }))}
+                              title="Interface visual com cartões"
+                            >
+                              <LayoutGrid size={13} />
+                              Cartões &amp; KPIs
+                            </button>
+                            <button
+                              type="button"
+                              className={`preview-format-btn ${(reportVisualModes[report.id] || 'terminal') === 'executive' ? 'active' : ''}`}
                               onClick={() => setReportVisualModes((prev) => ({ ...prev, [report.id]: 'executive' }))}
                               title="Ficha executiva formal"
                             >
@@ -702,7 +702,7 @@ export const ReportsHistoryHub: React.FC<ReportsHistoryHubProps> = ({
                       <div style={{ padding: '14px', background: 'var(--paper-surface)', border: '1px solid var(--line)', borderTop: 'none', borderRadius: '0 0 8px 8px' }}>
                         <ReportVisualRenderer
                           templateId={report.templateId}
-                          visualMode={reportVisualModes[report.id] || 'cards'}
+                          visualMode={reportVisualModes[report.id] || 'terminal'}
                           tasks={report.tasks || []}
                           fieldValues={report.fieldValues || {}}
                           rawReportText={report.reportText}

@@ -6,6 +6,7 @@ import {
   ReportVisualMode,
 } from './ReportVisualRenderer';
 import { Task } from '../../types/task';
+import { NOVO_COLABORADOR_ITEMS_KEY } from '../../utils/novoColaboradorItems';
 
 describe('ReportVisualRenderer Component', () => {
   const mockTasks: Task[] = [
@@ -99,6 +100,137 @@ describe('ReportVisualRenderer Component', () => {
       expect(html).toContain('Bencot');
     }
   });
+
+  it.each(modes)('omite itens desativados e exibe sistemas personalizados no modo %s', (mode) => {
+    const html = renderToStaticMarkup(
+      <ReportVisualRenderer
+        templateId="novo-colaborador"
+        visualMode={mode}
+        tasks={[]}
+        fieldValues={{
+          nome_completo: 'Rafael Costa',
+          setor: 'TI',
+          equipe: 'Infra',
+          [NOVO_COLABORADOR_ITEMS_KEY]: JSON.stringify([
+            {
+              id: 'vanguard',
+              systemName: 'Vanguard',
+              active: false,
+              allowGeneratePassword: true,
+              hasLink: true,
+              defaultLink: 'https://gestao.sistemacorban.com.br/index.php/',
+              login: 'rafael.oculta',
+              password: 'Hidden@1',
+              link: 'https://gestao.sistemacorban.com.br/index.php/',
+            },
+            {
+              id: 'jira',
+              systemName: 'Jira TI',
+              active: true,
+              allowGeneratePassword: true,
+              hasLink: true,
+              defaultLink: 'https://jira.empresa.com',
+              login: 'rafael.jira',
+              password: 'Jira@123',
+              link: 'https://jira.empresa.com/projects',
+            },
+          ]),
+        }}
+        rawReportText="NOVO COLABORADOR: RAFAEL COSTA"
+        title="Novo Colaborador (TI / Acessos)"
+      />
+    );
+
+    expect(html).not.toContain('rafael.oculta');
+    expect(html).not.toContain('Hidden@1');
+    expect(html).toContain('rafael.jira');
+    expect(html).toContain('Jira@123');
+    if (mode === 'terminal') {
+      expect(html).toContain('JIRA TI');
+      expect(html).not.toContain('SISTEMA VANGUARD');
+    } else {
+      expect(html).toContain('Jira TI');
+      expect(html).not.toContain('Sistema Vanguard');
+    }
+  });
+
+  it.each(modes)(
+    'respeita ordem customizada, campo Nome e rótulos Usuário/Login/E-mail no modo %s',
+    (mode) => {
+      const html = renderToStaticMarkup(
+        <ReportVisualRenderer
+          templateId="novo-colaborador"
+          visualMode={mode}
+          tasks={[]}
+          fieldValues={{
+            nome_completo: 'CARLOS EDUARDO SOUZA',
+            setor: 'Comercial',
+            equipe: 'OP1',
+            [NOVO_COLABORADOR_ITEMS_KEY]: JSON.stringify([
+              {
+                id: 'bencot',
+                systemName: 'Bencot',
+                active: true,
+                allowGeneratePassword: true,
+                hasLink: false,
+                defaultLink: '',
+                includeNameField: false,
+                namePart: 'full',
+                nameFormatted: true,
+                userFieldLabel: 'login',
+                userAutoFillFormat: 'none',
+                emailDomain: '',
+                emailChatLineCompensation: false,
+                login: 'carlos.bencot',
+                password: 'B1',
+                link: '',
+              },
+              {
+                id: 'portal_rh',
+                systemName: 'Portal RH',
+                active: true,
+                allowGeneratePassword: true,
+                hasLink: false,
+                defaultLink: '',
+                includeNameField: true,
+                namePart: 'first_last',
+                nameFormatted: true,
+                userFieldLabel: 'usuario',
+                userAutoFillFormat: 'FIRST.LAST',
+                emailDomain: '',
+                emailChatLineCompensation: false,
+                benhubName: 'Carlos Souza',
+                login: 'CARLOS.SOUZA',
+                password: 'P1',
+                link: '',
+              },
+            ]),
+          }}
+          rawReportText="NOVO COLABORADOR"
+          title="Novo Colaborador (TI / Acessos)"
+        />
+      );
+
+      const lowerHtml = html.toLowerCase();
+      expect(lowerHtml.indexOf('bencot')).toBeGreaterThan(-1);
+      expect(lowerHtml.indexOf('portal rh')).toBeGreaterThan(lowerHtml.indexOf('bencot'));
+      expect(html).toContain('Carlos Souza');
+      expect(html).toContain('CARLOS.SOUZA');
+
+      if (mode === 'terminal') {
+        expect(html).toContain('USUÁRIO:');
+        expect(html).toContain('LOGIN:');
+      } else if (mode === 'cards') {
+        expect(html).toContain('Usuário:');
+        expect(html).toContain('Login:');
+        expect(html).toContain('Nome:');
+      } else {
+        expect(html).toContain('Usuário:');
+        expect(html).toContain('Login:');
+        expect(html).toContain('Nome:');
+      }
+    }
+  );
 
   it.each(modes)('renderiza passagem-plantao no modo %s sem erros', (mode) => {
     const html = renderToStaticMarkup(

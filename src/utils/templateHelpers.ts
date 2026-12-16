@@ -1,4 +1,10 @@
 import { NewCollaboratorFormData } from '../types/templates';
+import {
+  NovoColaboradorLoginItem,
+  NovoColaboradorNamePart,
+  NovoColaboradorUserAutoFillFormat,
+  sanitizeEmailDomain,
+} from './novoColaboradorItems';
 
 /**
  * Remove acentos e caracteres especiais para formato seguro de e-mail / slug
@@ -12,21 +18,23 @@ export function sanitizeString(text: string): string {
 }
 
 /**
- * Gera a sugestão de e-mail Benhub no formato: nome.ultimonome@benconsig.com
+ * Gera a sugestão de e-mail Benhub no formato: nome.ultimonome@<dominio>
  */
-export function generateBenhubEmail(fullName: string): string {
+export function generateBenhubEmail(fullName: string, domain = 'benconsig.com'): string {
   if (!fullName.trim()) return '';
 
   const clean = sanitizeString(fullName);
   const parts = clean.split(/\s+/).filter(Boolean);
 
   if (parts.length === 0) return '';
-  if (parts.length === 1) return `${parts[0]}@benconsig.com`;
+
+  const resolvedDomain = sanitizeEmailDomain(domain, 'benconsig.com');
+  if (parts.length === 1) return `${parts[0]}@${resolvedDomain}`;
 
   const firstName = parts[0];
   const lastName = parts[parts.length - 1];
 
-  return `${firstName}.${lastName}@benconsig.com`;
+  return `${firstName}.${lastName}@${resolvedDomain}`;
 }
 
 /**
@@ -45,6 +53,103 @@ export function formatToTitleCase(name: string): string {
       return word.charAt(0).toUpperCase() + word.slice(1);
     })
     .join(' ');
+}
+
+/**
+ * Extrai a parte desejada do nome completo e aplica Title Case opcionalmente.
+ */
+export function formatCollaboratorNameForCard(
+  fullName: string,
+  part: NovoColaboradorNamePart,
+  formatted: boolean
+): string {
+  const trimmed = fullName.trim();
+  if (!trimmed) return '';
+
+  const parts = trimmed.split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '';
+
+  let extracted: string;
+  switch (part) {
+    case 'first':
+      extracted = parts[0];
+      break;
+    case 'last':
+      extracted = parts[parts.length - 1];
+      break;
+    case 'first_last':
+      extracted = parts.length === 1 ? parts[0] : `${parts[0]} ${parts[parts.length - 1]}`;
+      break;
+    case 'full':
+    default:
+      extracted = parts.join(' ');
+      break;
+  }
+
+  return formatted ? formatToTitleCase(extracted) : extracted;
+}
+
+/**
+ * Gera o login/usuário automático para um card a partir do nome completo e formato configurado.
+ */
+export function generateUserLoginForCard(
+  fullName: string,
+  format: NovoColaboradorUserAutoFillFormat,
+  domain = 'benconsig.com'
+): string {
+  if (format === 'none') return '';
+  if (format === 'first.last@domain') {
+    return generateBenhubEmail(fullName, domain);
+  }
+
+  const clean = sanitizeString(fullName);
+  const parts = clean.split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '';
+
+  const base = parts.length === 1 ? parts[0] : `${parts[0]}.${parts[parts.length - 1]}`;
+  return format === 'FIRST.LAST' ? base.toUpperCase() : base;
+}
+
+/**
+ * Aplica o auto-preenchimento derivado do Nome Completo aos cards configurados.
+ */
+export function applyFullNameAutoFillToItems(
+  items: NovoColaboradorLoginItem[],
+  fullName: string,
+  customEdits?: Record<string, { nome?: boolean; login?: boolean }>,
+  targetItemId?: string
+): NovoColaboradorLoginItem[] {
+  return items.map((item) => {
+    const isTarget = targetItemId ? item.id === targetItemId : item.active;
+    if (!isTarget) return item;
+
+    const edits = customEdits?.[item.id];
+    let updated = item;
+
+    if (item.includeNameField && !edits?.nome) {
+      const nextName = formatCollaboratorNameForCard(
+        fullName,
+        item.namePart,
+        item.nameFormatted
+      );
+      if (nextName !== (item.benhubName ?? '')) {
+        updated = { ...updated, benhubName: nextName };
+      }
+    }
+
+    if (item.userAutoFillFormat !== 'none' && !edits?.login) {
+      const nextLogin = generateUserLoginForCard(
+        fullName,
+        item.userAutoFillFormat,
+        item.emailDomain || 'benconsig.com'
+      );
+      if (nextLogin !== updated.login) {
+        updated = { ...updated, login: nextLogin };
+      }
+    }
+
+    return updated;
+  });
 }
 
 /**

@@ -886,5 +886,190 @@ describe('API Router, RBAC, Auto-Save e Permissões do WhatsApp Baias', () => {
     });
     expect(adminUra.status).toBe(200);
   });
+
+  it('persiste catálogo global de sistemas do Novo Colaborador, bloqueia operador (403) e remove credenciais', async () => {
+    const adminLogin = await callApi(handler, {
+      method: 'POST',
+      url: '/api/auth/login',
+      body: { username: 'admin', password: process.env.ADMIN_PASSWORD || 'admin123' },
+    });
+    expect(adminLogin.status).toBe(200);
+    const adminToken = adminLogin.data.token as string;
+
+    const roles = ['gerente', 'supervisor', 'operador'] as const;
+    const tokens: Record<string, string> = {};
+    for (const role of roles) {
+      const res = await callApi(handler, {
+        method: 'POST',
+        url: '/api/users',
+        token: adminToken,
+        body: {
+          username: `nc_${role}`,
+          displayName: `NC ${role}`,
+          password: '123',
+          role,
+        },
+      });
+      expect(res.status).toBe(201);
+      tokens[role] = signAuthToken({
+        id: res.data.user.id,
+        username: res.data.user.username,
+        role,
+      });
+    }
+
+    // Sem autenticação -> 401
+    const unauth = await callApi(handler, {
+      method: 'GET',
+      url: '/api/novo-colaborador/sistemas',
+    });
+    expect(unauth.status).toBe(401);
+
+    // Operador -> 403 em GET e PUT
+    const opGet = await callApi(handler, {
+      method: 'GET',
+      url: '/api/novo-colaborador/sistemas',
+      token: tokens.operador,
+    });
+    expect(opGet.status).toBe(403);
+
+    const opPut = await callApi(handler, {
+      method: 'PUT',
+      url: '/api/novo-colaborador/sistemas',
+      token: tokens.operador,
+      body: { sistemas: [] },
+    });
+    expect(opPut.status).toBe(403);
+
+    // GET inicial retorna os 4 sistemas padrão
+    const initialGet = await callApi(handler, {
+      method: 'GET',
+      url: '/api/novo-colaborador/sistemas',
+      token: tokens.supervisor,
+    });
+    expect(initialGet.status).toBe(200);
+    expect(initialGet.data.sistemas.map((s: any) => s.id)).toEqual([
+      'vanguard',
+      'argus',
+      'benhub',
+      'bencot',
+    ]);
+
+    // PUT inválido -> 400
+    const badBody = await callApi(handler, {
+      method: 'PUT',
+      url: '/api/novo-colaborador/sistemas',
+      token: adminToken,
+      body: { sistemas: 'invalid' },
+    });
+    expect(badBody.status).toBe(400);
+
+    const emptyName = await callApi(handler, {
+      method: 'PUT',
+      url: '/api/novo-colaborador/sistemas',
+      token: adminToken,
+      body: {
+        sistemas: [
+          {
+            id: 'vanguard',
+            systemName: '   ',
+            active: true,
+            allowGeneratePassword: true,
+            hasLink: true,
+            defaultLink: '',
+          },
+        ],
+      },
+    });
+    expect(emptyName.status).toBe(400);
+
+    // PUT válido sanitiza via whitelist e nunca grava login/password/link de colaborador
+    const putRes = await callApi(handler, {
+      method: 'PUT',
+      url: '/api/novo-colaborador/sistemas',
+      token: tokens.gerente,
+      body: {
+        sistemas: [
+          {
+            id: 'vanguard',
+            systemName: 'Vanguard',
+            active: true,
+            allowGeneratePassword: true,
+            hasLink: true,
+            defaultLink: 'https://gestao.sistemacorban.com.br/index.php/',
+            login: 'nao.salvar@empresa.com',
+            password: 'SenhaConfidencial123',
+            link: 'https://link-colaborador.local',
+            benhubName: 'Não Persistir Nome',
+          },
+          {
+            id: 'crm_vendas',
+            systemName: 'CRM Vendas',
+            active: true,
+            allowGeneratePassword: false,
+            hasLink: true,
+            defaultLink: 'https://crm.empresa.com',
+            includeNameField: true,
+            namePart: 'first_last',
+            nameFormatted: false,
+            userFieldLabel: 'usuario',
+            userAutoFillFormat: 'FIRST.LAST',
+            emailDomain: '',
+            emailChatLineCompensation: false,
+            benhubName: 'Fulano Confidencial',
+            login: 'crm.login',
+            password: 'crm.password',
+          },
+        ],
+      },
+    });
+    expect(putRes.status).toBe(200);
+    expect(putRes.data.sistemas).toHaveLength(2);
+    expect(putRes.data.sistemas[0].login).toBeUndefined();
+    expect(putRes.data.sistemas[0].password).toBeUndefined();
+    expect(putRes.data.sistemas[0].link).toBeUndefined();
+    expect(putRes.data.sistemas[0].benhubName).toBeUndefined();
+    expect(putRes.data.sistemas[1].benhubName).toBeUndefined();
+
+    // Outro usuário (supervisor) lê o catálogo global persistido sem credenciais
+    const supGet = await callApi(handler, {
+      method: 'GET',
+      url: '/api/novo-colaborador/sistemas',
+      token: tokens.supervisor,
+    });
+    expect(supGet.status).toBe(200);
+    expect(supGet.data.sistemas).toEqual([
+      {
+        id: 'vanguard',
+        systemName: 'Vanguard',
+        active: true,
+        allowGeneratePassword: true,
+        hasLink: true,
+        defaultLink: 'https://gestao.sistemacorban.com.br/index.php/',
+        includeNameField: false,
+        namePart: 'full',
+        nameFormatted: true,
+        userFieldLabel: 'login',
+        userAutoFillFormat: 'none',
+        emailDomain: '',
+        emailChatLineCompensation: false,
+      },
+      {
+        id: 'crm_vendas',
+        systemName: 'CRM Vendas',
+        active: true,
+        allowGeneratePassword: false,
+        hasLink: true,
+        defaultLink: 'https://crm.empresa.com',
+        includeNameField: true,
+        namePart: 'first_last',
+        nameFormatted: false,
+        userFieldLabel: 'usuario',
+        userAutoFillFormat: 'FIRST.LAST',
+        emailDomain: '',
+        emailChatLineCompensation: false,
+      },
+    ]);
+  });
 });
 

@@ -65,6 +65,12 @@ import { chavesDoAmbiente, gerarComentarios, limparEntrada, provedoresDoAmbiente
 import type { ConfigRanking } from './ranking/tipos.ts';
 import { criarCofre, type Cofre } from './senhas/cripto.ts';
 import { ErroSenhas, SenhasServico } from './senhas/servico.ts';
+import {
+  NOVO_COLABORADOR_CATALOG_STATE_KEY,
+  getDefaultNovoColaboradorCatalog,
+  sanitizeNovoColaboradorCatalog,
+  validateNovoColaboradorCatalogPayload,
+} from '../src/utils/novoColaboradorItems.ts';
 
 const MAX_BODY_BYTES = 5 * 1024 * 1024; // 5 MB (para mapas/relatórios grandes)
 // O mapa do WhatsApp guarda 12 meses de histórico: com ~50 eventos por dia passa de 5 MB
@@ -1560,6 +1566,36 @@ export function createApiHandler(
           appDb.setAppState('argus_config', body.argus);
         }
         sendJson(res, 200, { ok: true });
+        return true;
+      }
+
+      // 12a. Catálogo global de sistemas do relatório Novo Colaborador (/api/novo-colaborador/sistemas)
+      if (pathname === '/api/novo-colaborador/sistemas' && (method === 'GET' || method === 'PUT')) {
+        if (currentUser.role === 'operador') {
+          sendJson(res, 403, {
+            erro: 'Operadores não têm acesso ao catálogo de sistemas do Novo Colaborador.',
+          });
+          return true;
+        }
+
+        if (method === 'GET') {
+          const stored = appDb.getAppState<unknown>(NOVO_COLABORADOR_CATALOG_STATE_KEY, null);
+          const sistemas = Array.isArray(stored)
+            ? sanitizeNovoColaboradorCatalog(stored)
+            : getDefaultNovoColaboradorCatalog();
+          sendJson(res, 200, { sistemas });
+          return true;
+        }
+
+        const body = await readJsonBody(req);
+        const validation = validateNovoColaboradorCatalogPayload(body);
+        if (!validation.valid) {
+          sendJson(res, 400, { erro: validation.error });
+          return true;
+        }
+
+        appDb.setAppState(NOVO_COLABORADOR_CATALOG_STATE_KEY, validation.sistemas);
+        sendJson(res, 200, { sistemas: validation.sistemas });
         return true;
       }
 

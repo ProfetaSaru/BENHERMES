@@ -25,6 +25,11 @@ import {
 } from 'lucide-react';
 import { Task } from '../../types/task';
 import { calculateTMA } from '../../utils/markdownTemplateParser';
+import {
+  NovoColaboradorLoginItem,
+  getSafeHttpUrl,
+  resolveNovoColaboradorItems,
+} from '../../utils/novoColaboradorItems';
 
 export type ReportVisualMode = 'cards' | 'terminal' | 'executive';
 
@@ -661,19 +666,71 @@ export const ReportVisualRenderer: React.FC<ReportVisualRendererProps> = ({
     const equipe = fieldValues.equipe?.trim() || 'Geral';
     const periodo = fieldValues.periodo?.trim() || '08:00 - 17:00';
 
-    const loginVanguard = fieldValues.login_vanguard || '';
-    const senhaVanguard = fieldValues.senha_vanguard || '';
-    const linkVanguard = fieldValues.link_vanguard || 'https://gestao.sistemacorban.com.br/index.php/';
+    const activeItems = resolveNovoColaboradorItems(fieldValues).filter((item) => item.active);
 
-    const loginArgus = fieldValues.login_argus || '';
-    const senhaArgus = fieldValues.senha_argus || '';
+    const getVisualMeta = (item: NovoColaboradorLoginItem) => {
+      switch (item.id) {
+        case 'vanguard':
+          return {
+            cardClass: 'card-vanguard',
+            cardTitle: item.systemName === 'Vanguard' ? 'Sistema Vanguard' : item.systemName,
+            terminalTitle:
+              item.systemName === 'Vanguard'
+                ? 'SISTEMA VANGUARD (CORBAN)'
+                : item.systemName.toUpperCase(),
+            execTitle: item.systemName === 'Vanguard' ? 'Vanguard (Corban)' : item.systemName,
+            execEnv: 'Web',
+            tagClass: 'tag-blue',
+            icon: <Shield size={16} className="system-icon-vanguard" />,
+          };
+        case 'argus':
+          return {
+            cardClass: 'card-argus',
+            cardTitle: item.systemName === 'Argus' ? 'Sistema Argus' : item.systemName,
+            terminalTitle:
+              item.systemName === 'Argus' ? 'SISTEMA ARGUS' : item.systemName.toUpperCase(),
+            execTitle: item.systemName,
+            execEnv: 'Desktop / Web',
+            tagClass: 'tag-green',
+            icon: <Key size={16} className="system-icon-argus" />,
+          };
+        case 'benhub':
+          return {
+            cardClass: 'card-benhub',
+            cardTitle: item.systemName === 'BenHub' ? 'E-mail & BenHub' : item.systemName,
+            terminalTitle:
+              item.systemName === 'BenHub' ? 'E-MAIL & BENHUB' : item.systemName.toUpperCase(),
+            execTitle: item.systemName === 'BenHub' ? 'E-mail & BenHub' : item.systemName,
+            execEnv: 'Nuvem',
+            tagClass: 'tag-amber',
+            icon: <Mail size={16} className="system-icon-benhub" />,
+          };
+        case 'bencot':
+          return {
+            cardClass: 'card-bencot',
+            cardTitle: item.systemName === 'Bencot' ? 'Sistema Bencot' : item.systemName,
+            terminalTitle:
+              item.systemName === 'Bencot' ? 'SISTEMA BENCOT' : item.systemName.toUpperCase(),
+            execTitle: item.systemName,
+            execEnv: 'Web',
+            tagClass: 'tag-cyan',
+            icon: <Briefcase size={16} className="system-icon-bencot" />,
+          };
+        default:
+          return {
+            cardClass: 'card-custom',
+            cardTitle: item.systemName,
+            terminalTitle: item.systemName.toUpperCase(),
+            execTitle: item.systemName,
+            execEnv: item.hasLink ? 'Web' : 'Sistema',
+            tagClass: 'tag-blue',
+            icon: <Key size={16} className="system-icon-custom" />,
+          };
+      }
+    };
 
-    const nomeBenhub = fieldValues.nome_benhub || '';
-    const emailBenhub = fieldValues.email_benhub || '';
-    const senhaBenhub = fieldValues.senha_benhub || '';
-
-    const loginBencot = fieldValues.login_bencot || '';
-    const senhaBencot = fieldValues.senha_bencot || '';
+    const resolveItemLink = (item: NovoColaboradorLoginItem) =>
+      item.hasLink ? (item.link || item.defaultLink || '').trim() : '';
 
     if (visualMode === 'terminal') {
       return (
@@ -696,117 +753,68 @@ export const ReportVisualRenderer: React.FC<ReportVisualRendererProps> = ({
               ============================================================
             </div>
 
-            <div className="term-section">
-              <span className="term-tag tag-blue">&gt;&gt;&gt; SISTEMA VANGUARD (CORBAN)</span>
-              <div className="term-item-line">
-                <span className="term-prompt">LOGIN:</span>
-                <span className="term-cpf">{loginVanguard || '[NÃO DEFINIDO]'}</span>
-                <button
-                  type="button"
-                  className="term-mini-btn"
-                  onClick={() => handleCopySnippet(loginVanguard, 'vanguard-login')}
-                >
-                  {copiedField === 'vanguard-login' ? <Check size={11} /> : <Copy size={11} />}
-                </button>
+            {activeItems.length === 0 ? (
+              <div className="term-sub-line term-muted">
+                *(Nenhum sistema ativo configurado para este colaborador)*
               </div>
-              <div className="term-item-line">
-                <span className="term-prompt">SENHA:</span>
-                <span className="term-cpf">{senhaVanguard || '[NÃO DEFINIDO]'}</span>
-                <button
-                  type="button"
-                  className="term-mini-btn"
-                  onClick={() => handleCopySnippet(senhaVanguard, 'vanguard-pass')}
-                >
-                  {copiedField === 'vanguard-pass' ? <Check size={11} /> : <Copy size={11} />}
-                </button>
-              </div>
-              <div className="term-item-line">
-                <span className="term-prompt">LINK :</span>
-                <span className="term-muted">{linkVanguard}</span>
-              </div>
-            </div>
+            ) : (
+              activeItems.map((item) => {
+                const meta = getVisualMeta(item);
+                const linkVal = resolveItemLink(item);
+                const showNameField = Boolean(item.includeNameField);
+                const personName = (
+                  item.benhubName ??
+                  (item.id === 'benhub' ? fieldValues.nome_benhub : '') ??
+                  ''
+                ).trim();
+                const terminalUserLabel =
+                  item.userFieldLabel === 'email'
+                    ? 'EMAIL:'
+                    : item.userFieldLabel === 'usuario'
+                    ? 'USUÁRIO:'
+                    : 'LOGIN:';
 
-            <div className="term-section">
-              <span className="term-tag tag-green">&gt;&gt;&gt; SISTEMA ARGUS</span>
-              <div className="term-item-line">
-                <span className="term-prompt">LOGIN:</span>
-                <span className="term-cpf">{loginArgus || '[NÃO DEFINIDO]'}</span>
-                <button
-                  type="button"
-                  className="term-mini-btn"
-                  onClick={() => handleCopySnippet(loginArgus, 'argus-login')}
-                >
-                  {copiedField === 'argus-login' ? <Check size={11} /> : <Copy size={11} />}
-                </button>
-              </div>
-              <div className="term-item-line">
-                <span className="term-prompt">SENHA:</span>
-                <span className="term-cpf">{senhaArgus || '[NÃO DEFINIDO]'}</span>
-                <button
-                  type="button"
-                  className="term-mini-btn"
-                  onClick={() => handleCopySnippet(senhaArgus, 'argus-pass')}
-                >
-                  {copiedField === 'argus-pass' ? <Check size={11} /> : <Copy size={11} />}
-                </button>
-              </div>
-            </div>
-
-            <div className="term-section">
-              <span className="term-tag tag-amber">&gt;&gt;&gt; E-MAIL &amp; BENHUB</span>
-              <div className="term-item-line">
-                <span className="term-prompt">NOME :</span>
-                <span className="term-cpf">{nomeBenhub || nome}</span>
-              </div>
-              <div className="term-item-line">
-                <span className="term-prompt">EMAIL:</span>
-                <span className="term-cpf">{emailBenhub || '[NÃO DEFINIDO]'}</span>
-                <button
-                  type="button"
-                  className="term-mini-btn"
-                  onClick={() => handleCopySnippet(emailBenhub, 'benhub-email')}
-                >
-                  {copiedField === 'benhub-email' ? <Check size={11} /> : <Copy size={11} />}
-                </button>
-              </div>
-              <div className="term-item-line">
-                <span className="term-prompt">SENHA:</span>
-                <span className="term-cpf">{senhaBenhub || '[NÃO DEFINIDO]'}</span>
-                <button
-                  type="button"
-                  className="term-mini-btn"
-                  onClick={() => handleCopySnippet(senhaBenhub, 'benhub-pass')}
-                >
-                  {copiedField === 'benhub-pass' ? <Check size={11} /> : <Copy size={11} />}
-                </button>
-              </div>
-            </div>
-
-            <div className="term-section">
-              <span className="term-tag tag-cyan">&gt;&gt;&gt; SISTEMA BENCOT</span>
-              <div className="term-item-line">
-                <span className="term-prompt">LOGIN:</span>
-                <span className="term-cpf">{loginBencot || '[NÃO DEFINIDO]'}</span>
-                <button
-                  type="button"
-                  className="term-mini-btn"
-                  onClick={() => handleCopySnippet(loginBencot, 'bencot-login')}
-                >
-                  {copiedField === 'bencot-login' ? <Check size={11} /> : <Copy size={11} />}
-                </button>
-              </div>
-              <div className="term-item-line">
-                <span className="term-prompt">SENHA:</span>
-                <span className="term-cpf">{senhaBencot || '[NÃO DEFINIDO]'}</span>
-                <button
-                  type="button"
-                  className="term-mini-btn"
-                  onClick={() => handleCopySnippet(senhaBencot, 'bencot-pass')}
-                >
-                  {copiedField === 'bencot-pass' ? <Check size={11} /> : <Copy size={11} />}
-                </button>
-              </div>
-            </div>
+                return (
+                  <div key={item.id} className="term-section">
+                    <span className={`term-tag ${meta.tagClass}`}>&gt;&gt;&gt; {meta.terminalTitle}</span>
+                    {showNameField && (
+                      <div className="term-item-line">
+                        <span className="term-prompt">NOME :</span>
+                        <span className="term-cpf">{personName || nome}</span>
+                      </div>
+                    )}
+                    <div className="term-item-line">
+                      <span className="term-prompt">{terminalUserLabel}</span>
+                      <span className="term-cpf">{item.login || '[NÃO DEFINIDO]'}</span>
+                      <button
+                        type="button"
+                        className="term-mini-btn"
+                        onClick={() => handleCopySnippet(item.login, `${item.id}-login`)}
+                      >
+                        {copiedField === `${item.id}-login` ? <Check size={11} /> : <Copy size={11} />}
+                      </button>
+                    </div>
+                    <div className="term-item-line">
+                      <span className="term-prompt">SENHA:</span>
+                      <span className="term-cpf">{item.password || '[NÃO DEFINIDO]'}</span>
+                      <button
+                        type="button"
+                        className="term-mini-btn"
+                        onClick={() => handleCopySnippet(item.password, `${item.id}-pass`)}
+                      >
+                        {copiedField === `${item.id}-pass` ? <Check size={11} /> : <Copy size={11} />}
+                      </button>
+                    </div>
+                    {item.hasLink && (
+                      <div className="term-item-line">
+                        <span className="term-prompt">LINK :</span>
+                        <span className="term-muted">{linkVal || '[NÃO DEFINIDO]'}</span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
 
             <div className="term-footer-metrics">
               <span className="term-stat-pill pill-cyan">STATUS: PROVISIONADO</span>
@@ -836,175 +844,100 @@ export const ReportVisualRenderer: React.FC<ReportVisualRendererProps> = ({
             </div>
           </div>
 
-          {/* 3 Cards de Sistemas */}
-          <div className="system-credentials-grid">
-            {/* Vanguard */}
-            <div className="system-card card-vanguard">
-              <div className="system-card-header">
-                <div className="system-title-box">
-                  <Shield size={16} className="system-icon-vanguard" />
-                  <strong>Sistema Vanguard</strong>
-                </div>
-                {linkVanguard && (
-                  <a
-                    href={linkVanguard}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="system-link-pill"
-                    title="Abrir ambiente no navegador"
-                  >
-                    Acessar <ExternalLink size={11} />
-                  </a>
-                )}
-              </div>
-              <div className="system-fields-body">
-                <div className="cred-field-row">
-                  <span className="cred-field-label">Login:</span>
-                  <code className="cred-code">{loginVanguard || '—'}</code>
-                  {loginVanguard && (
-                    <button
-                      type="button"
-                      className="cred-copy-btn"
-                      onClick={() => handleCopySnippet(loginVanguard, 'card-vanguard-user')}
-                    >
-                      {copiedField === 'card-vanguard-user' ? <Check size={12} /> : <Copy size={12} />}
-                    </button>
-                  )}
-                </div>
-                <div className="cred-field-row">
-                  <span className="cred-field-label">Senha:</span>
-                  <code className="cred-code">{senhaVanguard || '—'}</code>
-                  {senhaVanguard && (
-                    <button
-                      type="button"
-                      className="cred-copy-btn"
-                      onClick={() => handleCopySnippet(senhaVanguard, 'card-vanguard-pass')}
-                    >
-                      {copiedField === 'card-vanguard-pass' ? <Check size={12} /> : <Copy size={12} />}
-                    </button>
-                  )}
-                </div>
-              </div>
+          {activeItems.length === 0 ? (
+            <div className="nc-preview-empty">
+              Nenhum sistema ativo selecionado para este colaborador.
             </div>
+          ) : (
+            <div className="system-credentials-grid">
+              {activeItems.map((item) => {
+                const meta = getVisualMeta(item);
+                const linkVal = resolveItemLink(item);
+                const safeHref = linkVal ? getSafeHttpUrl(linkVal) : null;
+                const showNameField = Boolean(item.includeNameField);
+                const personName = (
+                  item.benhubName ??
+                  (item.id === 'benhub' ? fieldValues.nome_benhub : '') ??
+                  ''
+                ).trim();
+                const cardUserLabel =
+                  item.userFieldLabel === 'email'
+                    ? 'E-mail:'
+                    : item.userFieldLabel === 'usuario'
+                    ? 'Usuário:'
+                    : 'Login:';
 
-            {/* Argus */}
-            <div className="system-card card-argus">
-              <div className="system-card-header">
-                <div className="system-title-box">
-                  <Key size={16} className="system-icon-argus" />
-                  <strong>Sistema Argus</strong>
-                </div>
-              </div>
-              <div className="system-fields-body">
-                <div className="cred-field-row">
-                  <span className="cred-field-label">Login:</span>
-                  <code className="cred-code">{loginArgus || '—'}</code>
-                  {loginArgus && (
-                    <button
-                      type="button"
-                      className="cred-copy-btn"
-                      onClick={() => handleCopySnippet(loginArgus, 'card-argus-user')}
-                    >
-                      {copiedField === 'card-argus-user' ? <Check size={12} /> : <Copy size={12} />}
-                    </button>
-                  )}
-                </div>
-                <div className="cred-field-row">
-                  <span className="cred-field-label">Senha:</span>
-                  <code className="cred-code">{senhaArgus || '—'}</code>
-                  {senhaArgus && (
-                    <button
-                      type="button"
-                      className="cred-copy-btn"
-                      onClick={() => handleCopySnippet(senhaArgus, 'card-argus-pass')}
-                    >
-                      {copiedField === 'card-argus-pass' ? <Check size={12} /> : <Copy size={12} />}
-                    </button>
-                  )}
-                </div>
-              </div>
+                return (
+                  <div key={item.id} className={`system-card ${meta.cardClass}`}>
+                    <div className="system-card-header">
+                      <div className="system-title-box">
+                        {meta.icon}
+                        <strong>{meta.cardTitle}</strong>
+                      </div>
+                      {item.hasLink && safeHref && (
+                        <a
+                          href={safeHref}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="system-link-pill"
+                          title="Abrir ambiente no navegador"
+                        >
+                          Acessar <ExternalLink size={11} />
+                        </a>
+                      )}
+                      {item.hasLink && !safeHref && linkVal && (
+                        <span className="system-link-pill" title={linkVal}>
+                          {linkVal}
+                        </span>
+                      )}
+                    </div>
+                    <div className="system-fields-body">
+                      {showNameField && (
+                        <div className="cred-field-row">
+                          <span className="cred-field-label">Nome:</span>
+                          <span className="cred-plain">{personName || nome}</span>
+                        </div>
+                      )}
+                      <div className="cred-field-row">
+                        <span className="cred-field-label">{cardUserLabel}</span>
+                        <code className="cred-code">{item.login || '—'}</code>
+                        {item.login && (
+                          <button
+                            type="button"
+                            className="cred-copy-btn"
+                            onClick={() => handleCopySnippet(item.login, `card-${item.id}-user`)}
+                          >
+                            {copiedField === `card-${item.id}-user` ? (
+                              <Check size={12} />
+                            ) : (
+                              <Copy size={12} />
+                            )}
+                          </button>
+                        )}
+                      </div>
+                      <div className="cred-field-row">
+                        <span className="cred-field-label">Senha:</span>
+                        <code className="cred-code">{item.password || '—'}</code>
+                        {item.password && (
+                          <button
+                            type="button"
+                            className="cred-copy-btn"
+                            onClick={() => handleCopySnippet(item.password, `card-${item.id}-pass`)}
+                          >
+                            {copiedField === `card-${item.id}-pass` ? (
+                              <Check size={12} />
+                            ) : (
+                              <Copy size={12} />
+                            )}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
-
-            {/* BenHub */}
-            <div className="system-card card-benhub">
-              <div className="system-card-header">
-                <div className="system-title-box">
-                  <Mail size={16} className="system-icon-benhub" />
-                  <strong>E-mail &amp; BenHub</strong>
-                </div>
-              </div>
-              <div className="system-fields-body">
-                <div className="cred-field-row">
-                  <span className="cred-field-label">Nome:</span>
-                  <span className="cred-plain">{nomeBenhub || nome}</span>
-                </div>
-                <div className="cred-field-row">
-                  <span className="cred-field-label">E-mail:</span>
-                  <code className="cred-code">{emailBenhub || '—'}</code>
-                  {emailBenhub && (
-                    <button
-                      type="button"
-                      className="cred-copy-btn"
-                      onClick={() => handleCopySnippet(emailBenhub, 'card-benhub-email')}
-                    >
-                      {copiedField === 'card-benhub-email' ? <Check size={12} /> : <Copy size={12} />}
-                    </button>
-                  )}
-                </div>
-                <div className="cred-field-row">
-                  <span className="cred-field-label">Senha:</span>
-                  <code className="cred-code">{senhaBenhub || '—'}</code>
-                  {senhaBenhub && (
-                    <button
-                      type="button"
-                      className="cred-copy-btn"
-                      onClick={() => handleCopySnippet(senhaBenhub, 'card-benhub-pass')}
-                    >
-                      {copiedField === 'card-benhub-pass' ? <Check size={12} /> : <Copy size={12} />}
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* Bencot */}
-            <div className="system-card card-bencot">
-              <div className="system-card-header">
-                <div className="system-title-box">
-                  <Briefcase size={16} className="system-icon-bencot" />
-                  <strong>Sistema Bencot</strong>
-                </div>
-              </div>
-              <div className="system-fields-body">
-                <div className="cred-field-row">
-                  <span className="cred-field-label">Login:</span>
-                  <code className="cred-code">{loginBencot || '—'}</code>
-                  {loginBencot && (
-                    <button
-                      type="button"
-                      className="cred-copy-btn"
-                      onClick={() => handleCopySnippet(loginBencot, 'card-bencot-user')}
-                    >
-                      {copiedField === 'card-bencot-user' ? <Check size={12} /> : <Copy size={12} />}
-                    </button>
-                  )}
-                </div>
-                <div className="cred-field-row">
-                  <span className="cred-field-label">Senha:</span>
-                  <code className="cred-code">{senhaBencot || '—'}</code>
-                  {senhaBencot && (
-                    <button
-                      type="button"
-                      className="cred-copy-btn"
-                      onClick={() => handleCopySnippet(senhaBencot, 'card-bencot-pass')}
-                    >
-                      {copiedField === 'card-bencot-pass' ? <Check size={12} /> : <Copy size={12} />}
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
+          )}
         </div>
       );
     }
@@ -1052,30 +985,65 @@ export const ReportVisualRenderer: React.FC<ReportVisualRendererProps> = ({
               </tr>
             </thead>
             <tbody>
-              <tr>
-                <td><strong>Vanguard (Corban)</strong></td>
-                <td><code>{loginVanguard || '—'}</code></td>
-                <td><code>{senhaVanguard || '—'}</code></td>
-                <td>Web</td>
-              </tr>
-              <tr>
-                <td><strong>Argus</strong></td>
-                <td><code>{loginArgus || '—'}</code></td>
-                <td><code>{senhaArgus || '—'}</code></td>
-                <td>Desktop / Web</td>
-              </tr>
-              <tr>
-                <td><strong>E-mail &amp; BenHub</strong></td>
-                <td><code>{emailBenhub || '—'}</code></td>
-                <td><code>{senhaBenhub || '—'}</code></td>
-                <td>Nuvem</td>
-              </tr>
-              <tr>
-                <td><strong>Bencot</strong></td>
-                <td><code>{loginBencot || '—'}</code></td>
-                <td><code>{senhaBencot || '—'}</code></td>
-                <td>Web</td>
-              </tr>
+              {activeItems.length === 0 ? (
+                <tr>
+                  <td colSpan={4} style={{ textAlign: 'center', color: 'var(--muted)' }}>
+                    Nenhum sistema ativo configurado.
+                  </td>
+                </tr>
+              ) : (
+                activeItems.map((item) => {
+                  const meta = getVisualMeta(item);
+                  const linkVal = resolveItemLink(item);
+                  const safeHref = linkVal ? getSafeHttpUrl(linkVal) : null;
+                  const showNameField = Boolean(item.includeNameField);
+                  const personName = (
+                    item.benhubName ??
+                    (item.id === 'benhub' ? fieldValues.nome_benhub : '') ??
+                    ''
+                  ).trim();
+                  const execUserLabel =
+                    item.userFieldLabel === 'email'
+                      ? 'E-mail'
+                      : item.userFieldLabel === 'usuario'
+                      ? 'Usuário'
+                      : 'Login';
+                  return (
+                    <tr key={item.id}>
+                      <td><strong>{meta.execTitle}</strong></td>
+                      <td>
+                        {showNameField && (
+                          <div style={{ fontSize: '0.78rem', marginBottom: '2px' }}>
+                            <strong>Nome:</strong> {personName || nome}
+                          </div>
+                        )}
+                        <div>
+                          <span style={{ fontSize: '0.75rem', color: 'var(--muted)', marginRight: '4px' }}>
+                            {execUserLabel}:
+                          </span>
+                          <code>{item.login || '—'}</code>
+                        </div>
+                      </td>
+                      <td><code>{item.password || '—'}</code></td>
+                      <td>
+                        {safeHref ? (
+                          <a
+                            href={safeHref}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="system-link-pill"
+                            title={linkVal}
+                          >
+                            {meta.execEnv} <ExternalLink size={10} />
+                          </a>
+                        ) : (
+                          meta.execEnv
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
             </tbody>
           </table>
         </div>

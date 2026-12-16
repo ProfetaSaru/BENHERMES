@@ -29,7 +29,7 @@ export const ReportPreview: React.FC<ReportPreviewProps> = ({
   onEditTask,
   onDeleteTask,
 }) => {
-  const [visualMode, setVisualMode] = useState<ReportVisualMode>('cards');
+  const [visualMode, setVisualMode] = useState<ReportVisualMode>('terminal');
   const textToDisplay = reportText ?? generateReport(tasks);
 
   return (
@@ -40,21 +40,21 @@ export const ReportPreview: React.FC<ReportPreviewProps> = ({
           <div className="preview-format-toggles">
             <button
               type="button"
-              className={`preview-format-btn ${visualMode === 'cards' ? 'active' : ''}`}
-              onClick={() => setVisualMode('cards')}
-              title="Interface visual com cartões, tags de tempo e métricas em destaque"
-            >
-              <LayoutGrid size={13} />
-              Cartões &amp; KPIs
-            </button>
-            <button
-              type="button"
               className={`preview-format-btn ${visualMode === 'terminal' ? 'active' : ''}`}
               onClick={() => setVisualMode('terminal')}
               title="Estilo console operacional clássico Benzaiten de alto contraste"
             >
               <Terminal size={13} />
               Console Benzaiten
+            </button>
+            <button
+              type="button"
+              className={`preview-format-btn ${visualMode === 'cards' ? 'active' : ''}`}
+              onClick={() => setVisualMode('cards')}
+              title="Interface visual com cartões, tags de tempo e métricas em destaque"
+            >
+              <LayoutGrid size={13} />
+              Cartões &amp; KPIs
             </button>
             <button
               type="button"
