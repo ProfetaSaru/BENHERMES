@@ -24,7 +24,7 @@ export const UraTabela: React.FC<UraTabelaProps> = ({ resultado, metas }) => {
 
   return (
     <div className="ura-tabela-moldura">
-      <div className="ura-tabela-titulo">RELATORIO DE PRODUTIVIDADE URA {isoParaBr(resultado.data)}</div>
+      <div className="ura-tabela-titulo">PRODUTIVIDADE DA DISCADORA {isoParaBr(resultado.data)}</div>
       <div className="formatter-table-scroll">
         <table className="ura-tabela">
           <thead>
