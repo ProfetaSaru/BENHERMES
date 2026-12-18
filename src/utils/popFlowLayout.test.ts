@@ -1,11 +1,14 @@
-import { describe, expect, it } from 'vitest';
-import { MarkerType, Position } from '@xyflow/react';
+import { describe, expect, it, vi } from 'vitest';
+import dagre from '@dagrejs/dagre';
+import { MarkerType, Position, type Node } from '@xyflow/react';
 import type { GestaoPop, PopStep } from '../types/gestao';
 import { buildPopFlowGraph, simulatePopFlowPath } from './popFlowGraph';
 import {
   POP_FLOW_GRID_SIZE,
   computePopFlowLayout,
   getPopStepDimensions,
+  mergeReactFlowEdges,
+  mergeReactFlowNodesPreservingMeasured,
   snapToFlowGrid,
   toReactFlowElements,
   type PopStepNodeData,
@@ -261,6 +264,65 @@ describe('popFlowLayout — parallel branches, reconvergence, loops, and saved p
     expect(snapToFlowGrid(8)).toBe(0);
     expect(snapToFlowGrid(-20)).toBe(-18);
     expect(snapToFlowGrid(145)).toBe(144);
+  });
+
+  it('skips dagre.layout completely when all steps already have valid saved positions even with jumps and loops', () => {
+    const savedSteps: PopStep[] = [
+      makeStep({
+        id: 's1',
+        order: 1,
+        type: 'inicio',
+        position: { x: 100, y: 10 }, // -> 108, 18
+        nextStepId: 's2',
+      }),
+      makeStep({
+        id: 's2',
+        order: 2,
+        type: 'decisao',
+        position: { x: 350, y: 200 }, // -> 342, 198
+        conditionYesStepId: 's4', // jump
+        conditionNoStepId: 's3',
+      }),
+      makeStep({
+        id: 's3',
+        order: 3,
+        type: 'acao',
+        position: { x: 640, y: 200 }, // -> 648, 198
+        nextStepId: 's2', // loop cycle
+      }),
+      makeStep({
+        id: 's4',
+        order: 4,
+        type: 'fim',
+        position: { x: 350, y: 460 }, // -> 342, 468
+      }),
+    ];
+
+    const graph = buildPopFlowGraph(savedSteps);
+    expect(graph.edges.some((e) => e.kind === 'loop')).toBe(true);
+    expect(graph.edges.some((e) => e.kind === 'skip')).toBe(true);
+
+    const dagreSpy = vi.spyOn(dagre, 'layout');
+    try {
+      const preserved = computePopFlowLayout(graph, 'vertical');
+      expect(dagreSpy).not.toHaveBeenCalled();
+      expect(preserved.nodeById.get('s1')).toMatchObject({ x: 108, y: 18, width: 216, height: 72 });
+      expect(preserved.nodeById.get('s2')).toMatchObject({ x: 342, y: 198, width: 252, height: 144 });
+      expect(preserved.nodeById.get('s3')).toMatchObject({ x: 648, y: 198, width: 252, height: 144 });
+      expect(preserved.nodeById.get('s4')).toMatchObject({ x: 342, y: 468, width: 216, height: 72 });
+      expect(preserved.bounds).toEqual({
+        width: 648 + 252 + 36,
+        height: 468 + 72 + 36,
+      });
+
+      const autoOrganized = computePopFlowLayout(graph, 'vertical', {
+        ignoreSavedPositions: true,
+      });
+      expect(dagreSpy).toHaveBeenCalledTimes(1);
+      expect(autoOrganized.nodeById.get('s3')!.x).not.toBe(648);
+    } finally {
+      dagreSpy.mockRestore();
+    }
   });
 });
 
@@ -518,5 +580,172 @@ describe('popFlowExport — buildPopFlow2dSvg', () => {
     const allTexts = collectMockElements(svg, (el) => el.tagName === 'text').map((el) => el.textContent);
     expect(allTexts.some((t) => t.includes('POP POP-N2'))).toBe(true);
     expect(allTexts.some((t) => t.includes('◆ DECISÃO'))).toBe(true);
+  });
+});
+
+describe('popFlowLayout — mergeReactFlowNodesPreservingMeasured & mergeReactFlowEdges', () => {
+  function makeRfNode(overrides: Partial<Node> & { id: string }): Node {
+    return {
+      type: 'popStep',
+      position: { x: 72, y: 72 },
+      sourcePosition: Position.Bottom,
+      targetPosition: Position.Top,
+      selected: false,
+      draggable: true,
+      connectable: true,
+      width: 252,
+      height: 144,
+      data: { label: overrides.id, count: 1 },
+      ...overrides,
+    };
+  }
+
+  it('preserves prevNodes and individual Node references when all fields are unchanged (even with fresh data objects)', () => {
+    const step = makeStep({ id: 's1', order: 1, type: 'acao' });
+    const prevNodes: Node[] = [
+      makeRfNode({
+        id: 's1',
+        measured: { width: 252, height: 144 },
+        data: { step, isSelected: false, compact: false },
+      }),
+      makeRfNode({
+        id: 's2',
+        position: { x: 72, y: 288 },
+        measured: { width: 252, height: 144 },
+        data: { step, isSelected: false, compact: false },
+      }),
+    ];
+
+    const nextNodes: Node[] = [
+      makeRfNode({
+        id: 's1',
+        data: { step, isSelected: false, compact: false },
+      }),
+      makeRfNode({
+        id: 's2',
+        position: { x: 72, y: 288 },
+        data: { step, isSelected: false, compact: false },
+      }),
+    ];
+
+    const merged = mergeReactFlowNodesPreservingMeasured(prevNodes, nextNodes);
+    expect(merged).toBe(prevNodes);
+    expect(merged[0]).toBe(prevNodes[0]);
+    expect(merged[1]).toBe(prevNodes[1]);
+  });
+
+  it('preserves measured when data, selected, or position changes without changing type or dimensions', () => {
+    const step = makeStep({ id: 's1', order: 1, type: 'acao' });
+    const prevMeasured = { width: 252, height: 144 };
+    const prevNodes: Node[] = [
+      makeRfNode({
+        id: 's1',
+        measured: prevMeasured,
+        data: { step, isSelected: false },
+      }),
+      makeRfNode({
+        id: 's2',
+        position: { x: 72, y: 288 },
+        measured: { width: 252, height: 144 },
+        data: { step, isSelected: false },
+      }),
+    ];
+
+    const nextNodes: Node[] = [
+      makeRfNode({
+        id: 's1',
+        position: { x: 144, y: 108 },
+        selected: true,
+        data: { step, isSelected: true },
+      }),
+      makeRfNode({
+        id: 's2',
+        position: { x: 72, y: 288 },
+        data: { step, isSelected: false },
+      }),
+    ];
+
+    const merged = mergeReactFlowNodesPreservingMeasured(prevNodes, nextNodes);
+    expect(merged).not.toBe(prevNodes);
+    expect(merged[0].position).toEqual({ x: 144, y: 108 });
+    expect(merged[0].selected).toBe(true);
+    expect(merged[0].data).toEqual({ step, isSelected: true });
+    expect(merged[0].measured).toBe(prevMeasured);
+    // Untouched node s2 keeps exact object reference
+    expect(merged[1]).toBe(prevNodes[1]);
+  });
+
+  it('drops measured when width, height, or type changes', () => {
+    const prevNodes: Node[] = [
+      makeRfNode({
+        id: 's1',
+        type: 'popStep',
+        width: 252,
+        height: 144,
+        measured: { width: 252, height: 144 },
+      }),
+      makeRfNode({
+        id: 's2',
+        type: 'popStep',
+        width: 252,
+        height: 144,
+        measured: { width: 252, height: 144 },
+      }),
+    ];
+
+    const nextNodes: Node[] = [
+      makeRfNode({
+        id: 's1',
+        type: 'popStep',
+        width: 252,
+        height: 108, // compact mode changed height
+      }),
+      makeRfNode({
+        id: 's2',
+        type: 'swimlaneBand', // type changed
+        width: 252,
+        height: 144,
+      }),
+    ];
+
+    const merged = mergeReactFlowNodesPreservingMeasured(prevNodes, nextNodes);
+    expect(merged[0].height).toBe(108);
+    expect(merged[0].measured).toBeUndefined();
+    expect(merged[1].type).toBe('swimlaneBand');
+    expect(merged[1].measured).toBeUndefined();
+  });
+
+  it('preserves edge references when edges are structurally unchanged and updates when changed', () => {
+    const steps: PopStep[] = [
+      makeStep({ id: 's1', order: 1, type: 'inicio' }),
+      makeStep({ id: 's2', order: 2, type: 'fim' }),
+    ];
+    const graph = buildPopFlowGraph(steps);
+    const layout = computePopFlowLayout(graph, 'vertical');
+
+    const first = toReactFlowElements({
+      graph,
+      layout,
+      mode: 'view',
+      compact: false,
+      editable: false,
+    });
+    const second = toReactFlowElements({
+      graph,
+      layout,
+      mode: 'view',
+      compact: false,
+      editable: false,
+    });
+
+    const unchanged = mergeReactFlowEdges(first.edges, second.edges);
+    expect(unchanged).toBe(first.edges);
+
+    const animatedSecond = [
+      { ...second.edges[0], animated: true },
+    ];
+    const updated = mergeReactFlowEdges(first.edges, animatedSecond);
+    expect(updated).not.toBe(first.edges);
+    expect(updated[0].animated).toBe(true);
   });
 });

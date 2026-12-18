@@ -3925,14 +3925,13 @@
   gap: 6px;
   padding: 5px 8px;
   border-radius: var(--radius-full);
-  background: rgba(255, 255, 255, 0.94);
+  background: rgba(255, 255, 255, 0.96);
   border: 1px solid var(--line-strong);
   box-shadow: var(--shadow, 0 6px 20px rgba(15, 23, 42, 0.12));
-  backdrop-filter: blur(8px);
 }
 
 :root[data-theme="dark"] .gestao-flow-floating-bar {
-  background: rgba(11, 19, 41, 0.92);
+  background: rgba(11, 19, 41, 0.96);
 }
 
 .gestao-flow-floating-group {

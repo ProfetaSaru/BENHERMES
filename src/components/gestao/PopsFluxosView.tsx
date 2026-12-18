@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BookOpen,
@@ -340,15 +340,18 @@ export const PopsFluxosView: React.FC<PopsFluxosViewProps> = ({
     return demands.filter((d) => d.popId === selectedPop.id);
   }, [demands, selectedPop]);
 
+  const draftSteps = draft?.steps;
+  const selectedPopSteps = selectedPop?.steps;
+  const hasDraft = draft !== null;
+
   const studioSteps = useMemo(() => {
-    if (draft) {
-      return draft.steps.map((step, index) => ({
-        ...step,
-        order: index + 1,
-      }));
+    if (draftSteps) {
+      return draftSteps.map((step, index) =>
+        step.order === index + 1 ? step : { ...step, order: index + 1 }
+      );
     }
-    return selectedPop?.steps ?? [];
-  }, [draft, selectedPop]);
+    return selectedPopSteps ?? [];
+  }, [draftSteps, selectedPopSteps]);
 
   const studioTitle = useMemo(() => {
     if (draft) {
@@ -424,7 +427,7 @@ export const PopsFluxosView: React.FC<PopsFluxosViewProps> = ({
     setFullscreenOpen(true);
   };
 
-  const handleCloseFullscreen = () => {
+  const handleCloseFullscreen = useCallback(() => {
     setFullscreenOpen(false);
     setStudioMode('view');
     setDraft(null);
@@ -432,34 +435,46 @@ export const PopsFluxosView: React.FC<PopsFluxosViewProps> = ({
     setEditingPopId(null);
     setFormError(null);
     setActiveStepId(null);
-  };
+  }, []);
 
-  const handleStudioModeChange = (nextMode: PopFlowInteractionMode) => {
-    if (nextMode === 'edit') {
-      if (!draft) {
-        if (!selectedPop?.canEdit) {
-          onNotify('Você não tem permissão para editar este POP.', 'error');
-          return;
-        }
-        const initial = buildInitialDraft(pops, selectedPop);
-        setDraft(initial);
-        setDraftOrigin('edit');
-        setEditingPopId(selectedPop.id);
-        setFormError(null);
-        const keptStepId =
-          activeStepId && initial.steps.some((s) => s.id === activeStepId)
-            ? activeStepId
-            : initial.steps[0]?.id ?? null;
-        setActiveStepId(keptStepId);
-        setRightPanelTab(keptStepId ? 'step' : 'add');
+  const handleFullscreenChangeFromDiagram = useCallback(
+    (open: boolean) => {
+      if (!open) {
+        handleCloseFullscreen();
       }
-      setStudioMode('edit');
-      return;
-    }
+    },
+    [handleCloseFullscreen]
+  );
 
-    // Trocar de Editar para Visualizar / Simular / Executar preserva o draft para testar ao vivo
-    setStudioMode(nextMode);
-  };
+  const handleStudioModeChange = useCallback(
+    (nextMode: PopFlowInteractionMode) => {
+      if (nextMode === 'edit') {
+        if (!hasDraft) {
+          if (!selectedPop?.canEdit) {
+            onNotify('Você não tem permissão para editar este POP.', 'error');
+            return;
+          }
+          const initial = buildInitialDraft(pops, selectedPop);
+          setDraft(initial);
+          setDraftOrigin('edit');
+          setEditingPopId(selectedPop.id);
+          setFormError(null);
+          const keptStepId =
+            activeStepId && initial.steps.some((s) => s.id === activeStepId)
+              ? activeStepId
+              : initial.steps[0]?.id ?? null;
+          setActiveStepId(keptStepId);
+          setRightPanelTab(keptStepId ? 'step' : 'add');
+        }
+        setStudioMode('edit');
+        return;
+      }
+
+      // Trocar de Editar para Visualizar / Simular / Executar preserva o draft para testar ao vivo
+      setStudioMode(nextMode);
+    },
+    [hasDraft, selectedPop, pops, activeStepId, onNotify]
+  );
 
   const handleCopyMarkdown = async (pop: GestaoPop) => {
     const markdown = formatPopAsMarkdown(pop);
@@ -599,177 +614,188 @@ export const PopsFluxosView: React.FC<PopsFluxosViewProps> = ({
     }
   };
 
-  const handleSelectStepInStudio = (stepId: string) => {
-    setActiveStepId(stepId);
-    if (studioMode === 'edit') {
-      setRightPanelTab('step');
-    }
-  };
+  const handleSelectStepInStudio = useCallback(
+    (stepId: string) => {
+      setActiveStepId(stepId);
+      if (studioMode === 'edit') {
+        setRightPanelTab('step');
+      }
+    },
+    [studioMode]
+  );
 
-  const handleConnectSteps = ({
-    sourceId,
-    targetId,
-    branch,
-  }: {
-    sourceId: string;
-    targetId: string;
-    branch: 'default' | 'yes' | 'no';
-  }) => {
-    if (!sourceId || !targetId || sourceId === targetId) return;
-    setDraft((prev) => {
-      if (!prev) return prev;
-      return {
-        ...prev,
-        steps: prev.steps.map((step) => {
-          if (step.id !== sourceId || step.type === 'fim') return step;
-          if (step.type === 'decisao') {
+  const handleDeselectStep = useCallback(() => {
+    setActiveStepId(null);
+  }, []);
+
+  const handleConnectSteps = useCallback(
+    ({
+      sourceId,
+      targetId,
+      branch,
+    }: {
+      sourceId: string;
+      targetId: string;
+      branch: 'default' | 'yes' | 'no';
+    }) => {
+      if (!sourceId || !targetId || sourceId === targetId) return;
+      setDraft((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          steps: prev.steps.map((step) => {
+            if (step.id !== sourceId || step.type === 'fim') return step;
+            if (step.type === 'decisao') {
+              if (branch === 'yes') {
+                return {
+                  ...step,
+                  conditionYesLabel: step.conditionYesLabel || 'Sim → Avança',
+                  conditionYesStepId: targetId,
+                  nextStepId: null,
+                };
+              }
+              if (branch === 'no') {
+                return {
+                  ...step,
+                  conditionNoLabel: step.conditionNoLabel || 'Não → Revisar / Escalar',
+                  conditionNoStepId: targetId,
+                  nextStepId: null,
+                };
+              }
+              return step;
+            }
+            return {
+              ...step,
+              nextStepId: targetId,
+              conditionYesStepId: null,
+              conditionNoStepId: null,
+            };
+          }),
+        };
+      });
+    },
+    []
+  );
+
+  const handleDeleteEdge = useCallback(
+    ({
+      sourceId,
+      branch,
+    }: {
+      sourceId: string;
+      branch: 'default' | 'yes' | 'no';
+    }) => {
+      setDraft((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          steps: prev.steps.map((step) => {
+            if (step.id !== sourceId) return step;
             if (branch === 'yes') {
-              return {
-                ...step,
-                conditionYesLabel: step.conditionYesLabel || 'Sim → Avança',
-                conditionYesStepId: targetId,
-                nextStepId: null,
-              };
+              return { ...step, conditionYesStepId: null };
             }
             if (branch === 'no') {
-              return {
-                ...step,
-                conditionNoLabel: step.conditionNoLabel || 'Não → Revisar / Escalar',
-                conditionNoStepId: targetId,
-                nextStepId: null,
-              };
+              return { ...step, conditionNoStepId: null };
             }
-            return step;
+            return { ...step, nextStepId: null };
+          }),
+        };
+      });
+    },
+    []
+  );
+
+  const handleQuickAddConnectedStep = useCallback(
+    (sourceId: string, branch: 'default' | 'yes' | 'no') => {
+      const newStepId = createStepId();
+      setDraft((prev) => {
+        if (!prev) return prev;
+        const sourceIndex = prev.steps.findIndex((s) => s.id === sourceId);
+        if (sourceIndex < 0) return prev;
+        const sourceStep = prev.steps[sourceIndex];
+        if (sourceStep.type === 'fim') return prev;
+
+        const sourcePos = sanitizeStepPosition(sourceStep.position);
+        const nextPos = sourcePos
+          ? {
+              x: snapToFlowGrid(
+                sourcePos.x +
+                  (branch === 'no' ? POP_FLOW_GRID_SIZE * 16 : branch === 'yes' ? -POP_FLOW_GRID_SIZE * 8 : 0)
+              ),
+              y: snapToFlowGrid(sourcePos.y + POP_FLOW_GRID_SIZE * 10),
+            }
+          : null;
+
+        const newStep: PopStep = {
+          ...createEmptyStep(prev.steps.length + 1, 'acao', nextPos),
+          id: newStepId,
+        };
+
+        const updatedSteps = prev.steps.map((step, idx) => {
+          if (idx !== sourceIndex) return step;
+          if (step.type === 'decisao') {
+            return {
+              ...step,
+              conditionYesLabel: step.conditionYesLabel || 'Sim → Avança',
+              conditionNoLabel: step.conditionNoLabel || 'Não → Revisar / Escalar',
+              conditionYesStepId: branch === 'yes' ? newStep.id : step.conditionYesStepId,
+              conditionNoStepId: branch === 'no' ? newStep.id : step.conditionNoStepId,
+              nextStepId: null,
+              subPopId: null,
+            };
           }
           return {
             ...step,
-            nextStepId: targetId,
+            nextStepId: newStep.id,
             conditionYesStepId: null,
             conditionNoStepId: null,
           };
-        }),
-      };
-    });
-  };
+        });
 
-  const handleDeleteEdge = ({
-    sourceId,
-    branch,
-  }: {
-    sourceId: string;
-    branch: 'default' | 'yes' | 'no';
-  }) => {
-    setDraft((prev) => {
-      if (!prev) return prev;
-      return {
-        ...prev,
-        steps: prev.steps.map((step) => {
-          if (step.id !== sourceId) return step;
-          if (branch === 'yes') {
-            return { ...step, conditionYesStepId: null };
-          }
-          if (branch === 'no') {
-            return { ...step, conditionNoStepId: null };
-          }
-          return { ...step, nextStepId: null };
-        }),
-      };
-    });
-  };
+        const insertAt = Math.min(sourceIndex + 1, updatedSteps.length);
+        updatedSteps.splice(insertAt, 0, newStep);
 
-  const handleQuickAddConnectedStep = (
-    sourceId: string,
-    branch: 'default' | 'yes' | 'no'
-  ) => {
-    const newStepId = createStepId();
-    setDraft((prev) => {
-      if (!prev) return prev;
-      const sourceIndex = prev.steps.findIndex((s) => s.id === sourceId);
-      if (sourceIndex < 0) return prev;
-      const sourceStep = prev.steps[sourceIndex];
-      if (sourceStep.type === 'fim') return prev;
-
-      const sourcePos = sanitizeStepPosition(sourceStep.position);
-      const nextPos = sourcePos
-        ? {
-            x: snapToFlowGrid(
-              sourcePos.x +
-                (branch === 'no' ? POP_FLOW_GRID_SIZE * 16 : branch === 'yes' ? -POP_FLOW_GRID_SIZE * 8 : 0)
-            ),
-            y: snapToFlowGrid(sourcePos.y + POP_FLOW_GRID_SIZE * 10),
-          }
-        : null;
-
-      const newStep: PopStep = {
-        ...createEmptyStep(prev.steps.length + 1, 'acao', nextPos),
-        id: newStepId,
-      };
-
-      const updatedSteps = prev.steps.map((step, idx) => {
-        if (idx !== sourceIndex) return step;
-        if (step.type === 'decisao') {
-          return {
-            ...step,
-            conditionYesLabel: step.conditionYesLabel || 'Sim → Avança',
-            conditionNoLabel: step.conditionNoLabel || 'Não → Revisar / Escalar',
-            conditionYesStepId: branch === 'yes' ? newStep.id : step.conditionYesStepId,
-            conditionNoStepId: branch === 'no' ? newStep.id : step.conditionNoStepId,
-            nextStepId: null,
-            subPopId: null,
-          };
-        }
         return {
-          ...step,
-          nextStepId: newStep.id,
-          conditionYesStepId: null,
-          conditionNoStepId: null,
+          ...prev,
+          steps: updatedSteps.map((s, idx) => ({ ...s, order: idx + 1 })),
         };
       });
+      setActiveStepId(newStepId);
+      setRightPanelTab('step');
+    },
+    []
+  );
 
-      const insertAt = Math.min(sourceIndex + 1, updatedSteps.length);
-      updatedSteps.splice(insertAt, 0, newStep);
-
-      return {
-        ...prev,
-        steps: updatedSteps.map((s, idx) => ({ ...s, order: idx + 1 })),
+  const handleStepPositionChange = useCallback(
+    (stepId: string, position: { x: number; y: number }) => {
+      const snapped = {
+        x: snapToFlowGrid(position.x),
+        y: snapToFlowGrid(position.y),
       };
-    });
-    setActiveStepId(newStepId);
-    setRightPanelTab('step');
-  };
+      setDraft((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          steps: prev.steps.map((step) =>
+            step.id === stepId ? { ...step, position: snapped } : step
+          ),
+        };
+      });
+    },
+    []
+  );
 
-  const handleStepPositionChange = (
-    stepId: string,
-    position: { x: number; y: number }
-  ) => {
-    const snapped = {
-      x: snapToFlowGrid(position.x),
-      y: snapToFlowGrid(position.y),
-    };
-    setDraft((prev) => {
-      if (!prev) return prev;
-      return {
-        ...prev,
-        steps: prev.steps.map((step) =>
-          step.id === stepId ? { ...step, position: snapped } : step
-        ),
-      };
-    });
-  };
-
-  const handleAutoOrganize = () => {
-    if (draft) {
-      setDraft((prev) =>
-        prev
-          ? {
-              ...prev,
-              steps: prev.steps.map((step) => ({ ...step, position: null })),
-            }
-          : prev
-      );
-    }
+  const handleAutoOrganize = useCallback(() => {
+    setDraft((prev) =>
+      prev
+        ? {
+            ...prev,
+            steps: prev.steps.map((step) => ({ ...step, position: null })),
+          }
+        : prev
+    );
     onNotify('Fluxo reorganizado automaticamente no grid!', 'info');
-  };
+  }, [onNotify]);
 
   const handleOpenSubPopInDetail = (subPopId: string) => {
     const target = popsById.get(subPopId);
@@ -780,23 +806,26 @@ export const PopsFluxosView: React.FC<PopsFluxosViewProps> = ({
     }
   };
 
-  const handleOpenSubPopInStudio = (subPopId: string) => {
-    const target = popsById.get(subPopId);
-    if (!target) {
-      onNotify('O POP vinculado não está mais disponível no catálogo.', 'error');
-      return;
-    }
-    if (draft !== null) {
-      onNotify(
-        `Subprocesso vinculado: ${target.code} — ${target.title}. Salve ou cancele a edição antes de abrir outro POP.`,
-        'info'
-      );
-      return;
-    }
-    setSelectedPopId(target.id);
-    setActiveStepId(null);
-    setStudioMode('view');
-  };
+  const handleOpenSubPopInStudio = useCallback(
+    (subPopId: string) => {
+      const target = popsById.get(subPopId);
+      if (!target) {
+        onNotify('O POP vinculado não está mais disponível no catálogo.', 'error');
+        return;
+      }
+      if (hasDraft) {
+        onNotify(
+          `Subprocesso vinculado: ${target.code} — ${target.title}. Salve ou cancele a edição antes de abrir outro POP.`,
+          'info'
+        );
+        return;
+      }
+      setSelectedPopId(target.id);
+      setActiveStepId(null);
+      setStudioMode('view');
+    },
+    [popsById, hasDraft, onNotify]
+  );
 
   const handleSaveDraft = async () => {
     if (!draft) return;
@@ -866,9 +895,9 @@ export const PopsFluxosView: React.FC<PopsFluxosViewProps> = ({
     draftOrigin === 'create'
       ? 'studio-create'
       : editingPopId
-        ? `studio-edit-${editingPopId}`
+        ? `studio-${editingPopId}`
         : selectedPop?.id
-          ? `studio-view-${selectedPop.id}`
+          ? `studio-${selectedPop.id}`
           : 'studio-empty';
 
   return (
@@ -1353,15 +1382,13 @@ export const PopsFluxosView: React.FC<PopsFluxosViewProps> = ({
           availablePops={pops}
           selectedStepId={activeStepId}
           onSelectStep={handleSelectStepInStudio}
-          onDeselectStep={() => setActiveStepId(null)}
+          onDeselectStep={handleDeselectStep}
           mode={studioMode}
           onModeChange={handleStudioModeChange}
           canEdit={canEditInStudio}
           editable={studioMode === 'edit'}
           isFullscreen={true}
-          onFullscreenChange={(open) => {
-            if (!open) handleCloseFullscreen();
-          }}
+          onFullscreenChange={handleFullscreenChangeFromDiagram}
           onConnectSteps={handleConnectSteps}
           onDeleteEdge={handleDeleteEdge}
           onQuickAddConnectedStep={handleQuickAddConnectedStep}

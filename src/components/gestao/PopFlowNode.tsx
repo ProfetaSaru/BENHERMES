@@ -101,7 +101,7 @@ function getShortStepTypeLabel(type: PopStepType): string {
 
 type NodeCallbacks = Partial<PopFlowNodeActions>;
 
-export const PopStepNode: React.FC<NodeProps<PopStepReactFlowNode>> = ({
+const PopStepNodeBase: React.FC<NodeProps<PopStepReactFlowNode>> = ({
   data,
   selected,
   sourcePosition,
@@ -117,7 +117,6 @@ export const PopStepNode: React.FC<NodeProps<PopStepReactFlowNode>> = ({
   const onOpenSubPop = dataCallbacks.onOpenSubPop ?? ctxActions.onOpenSubPop;
   const onQuickAddConnectedStep =
     dataCallbacks.onQuickAddConnectedStep ?? ctxActions.onQuickAddConnectedStep;
-  const onSelectStep = dataCallbacks.onSelectStep ?? ctxActions.onSelectStep;
 
   const {
     step,
@@ -253,7 +252,6 @@ export const PopStepNode: React.FC<NodeProps<PopStepReactFlowNode>> = ({
     <div
       className={nodeClasses}
       data-rf-step-id={step.id}
-      onClick={() => onSelectStep?.(step.id)}
     >
       {/* Target Handle (todos exceto Início) */}
       {step.type !== 'inicio' && (
@@ -454,7 +452,10 @@ export const PopStepNode: React.FC<NodeProps<PopStepReactFlowNode>> = ({
   );
 };
 
-export const PopSwimlaneBandNode: React.FC<NodeProps<PopSwimlaneReactFlowNode>> = ({ data }) => {
+export const PopStepNode = React.memo(PopStepNodeBase);
+PopStepNode.displayName = 'PopStepNode';
+
+const PopSwimlaneBandNodeBase: React.FC<NodeProps<PopSwimlaneReactFlowNode>> = ({ data }) => {
   const { roleLabel, stepCount, totalMinutes } = data;
 
   return (
@@ -473,3 +474,6 @@ export const PopSwimlaneBandNode: React.FC<NodeProps<PopSwimlaneReactFlowNode>> 
     </div>
   );
 };
+
+export const PopSwimlaneBandNode = React.memo(PopSwimlaneBandNodeBase);
+PopSwimlaneBandNode.displayName = 'PopSwimlaneBandNode';

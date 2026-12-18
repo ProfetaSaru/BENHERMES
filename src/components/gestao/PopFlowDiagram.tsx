@@ -63,6 +63,8 @@ import {
 import {
   POP_FLOW_GRID_SIZE,
   computePopFlowLayout,
+  mergeReactFlowEdges,
+  mergeReactFlowNodesPreservingMeasured,
   snapToFlowGrid,
   toReactFlowElements,
   type PopFlowEdgeData,
@@ -147,6 +149,17 @@ const nodeTypes: NodeTypes = {
   swimlaneBand: PopSwimlaneBandNode,
 };
 
+const SNAP_GRID: [number, number] = [POP_FLOW_GRID_SIZE, POP_FLOW_GRID_SIZE];
+const DELETE_KEY_CODES: string[] = ['Backspace', 'Delete'];
+const FIT_VIEW_OPTIONS = { padding: 0.16, maxZoom: 1.15 };
+const PRO_OPTIONS = { hideAttribution: true };
+
+const PopFlowZoomReadout: React.FC = React.memo(() => {
+  const { zoom } = useViewport();
+  return <span>{Math.round(zoom * 100)}%</span>;
+});
+PopFlowZoomReadout.displayName = 'PopFlowZoomReadout';
+
 function getActiveTheme(): PopFlowExportTheme {
   if (typeof document !== 'undefined') {
     return document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
@@ -223,7 +236,7 @@ interface PopFlowCanvasInnerProps {
   onFocusNodeRef: React.MutableRefObject<((stepId: string) => void) | null>;
 }
 
-const PopFlowCanvasInner: React.FC<PopFlowCanvasInnerProps> = ({
+const PopFlowCanvasInner: React.FC<PopFlowCanvasInnerProps> = React.memo(({
   nodes: computedNodes,
   edges: computedEdges,
   layout,
@@ -256,14 +269,15 @@ const PopFlowCanvasInner: React.FC<PopFlowCanvasInnerProps> = ({
   );
 
   const reactFlow = useReactFlow();
-  const { zoom } = useViewport();
+  const reactFlowRef = useRef(reactFlow);
+  reactFlowRef.current = reactFlow;
 
   useEffect(() => {
-    setRfNodes(computedNodes);
+    setRfNodes((prev) => mergeReactFlowNodesPreservingMeasured(prev, computedNodes));
   }, [computedNodes, setRfNodes]);
 
   useEffect(() => {
-    setRfEdges(computedEdges);
+    setRfEdges((prev) => mergeReactFlowEdges(prev, computedEdges));
   }, [computedEdges, setRfEdges]);
 
   const didMountRef = useRef(false);
@@ -273,14 +287,14 @@ const PopFlowCanvasInner: React.FC<PopFlowCanvasInnerProps> = ({
       return;
     }
     const timer = window.setTimeout(() => {
-      void reactFlow.fitView({ padding: 0.16, duration: 240, maxZoom: 1.15 });
+      void reactFlowRef.current.fitView({ padding: 0.16, duration: 240, maxZoom: 1.15 });
     }, 30);
     return () => window.clearTimeout(timer);
-  }, [layout, autoOrganizeTick, reactFlow]);
+  }, [layout, autoOrganizeTick]);
 
   useEffect(() => {
     onFocusNodeRef.current = (stepId: string) => {
-      void reactFlow.fitView({
+      void reactFlowRef.current.fitView({
         nodes: [{ id: stepId }],
         padding: 0.45,
         duration: 280,
@@ -290,7 +304,16 @@ const PopFlowCanvasInner: React.FC<PopFlowCanvasInnerProps> = ({
     return () => {
       onFocusNodeRef.current = null;
     };
-  }, [onFocusNodeRef, reactFlow]);
+  }, [onFocusNodeRef]);
+
+  const handleNodeClick = useCallback(
+    (_event: React.MouseEvent, node: Node) => {
+      if (node.type === 'popStep') {
+        onSelectStep(node.id);
+      }
+    },
+    [onSelectStep]
+  );
 
   const handleConnect = useCallback(
     (connection: Connection) => {
@@ -358,24 +381,20 @@ const PopFlowCanvasInner: React.FC<PopFlowCanvasInnerProps> = ({
           onConnect={handleConnect}
           onEdgesDelete={handleEdgesDelete}
           onNodeDragStop={handleNodeDragStop}
-          onNodeClick={(_event, node) => {
-            if (node.type === 'popStep') {
-              onSelectStep(node.id);
-            }
-          }}
+          onNodeClick={handleNodeClick}
           onPaneClick={onClearSelection}
           isValidConnection={isValidConnection}
           nodesDraggable={editable && layout !== 'swimlanes'}
           nodesConnectable={editable}
           elementsSelectable
           snapToGrid
-          snapGrid={[POP_FLOW_GRID_SIZE, POP_FLOW_GRID_SIZE]}
-          deleteKeyCode={editable ? ['Backspace', 'Delete'] : null}
+          snapGrid={SNAP_GRID}
+          deleteKeyCode={editable ? DELETE_KEY_CODES : null}
           fitView
-          fitViewOptions={{ padding: 0.16, maxZoom: 1.15 }}
+          fitViewOptions={FIT_VIEW_OPTIONS}
           minZoom={0.25}
           maxZoom={2}
-          proOptions={{ hideAttribution: true }}
+          proOptions={PRO_OPTIONS}
         >
           <Background variant={BackgroundVariant.Dots} gap={POP_FLOW_GRID_SIZE} size={1.25} />
           {showMiniMap && (
@@ -400,7 +419,7 @@ const PopFlowCanvasInner: React.FC<PopFlowCanvasInnerProps> = ({
             <button
               type="button"
               className="gestao-flow-floating-btn"
-              onClick={() => void reactFlow.zoomOut({ duration: 150 })}
+              onClick={() => void reactFlowRef.current.zoomOut({ duration: 150 })}
               aria-label="Diminuir zoom"
               title="Diminuir zoom"
             >
@@ -409,16 +428,16 @@ const PopFlowCanvasInner: React.FC<PopFlowCanvasInnerProps> = ({
             <button
               type="button"
               className="gestao-flow-floating-btn gestao-flow-floating-btn--pct"
-              onClick={() => void reactFlow.zoomTo(1, { duration: 150 })}
+              onClick={() => void reactFlowRef.current.zoomTo(1, { duration: 150 })}
               aria-label="Restaurar zoom para 100%"
               title="Restaurar 100%"
             >
-              <span>{Math.round(zoom * 100)}%</span>
+              <PopFlowZoomReadout />
             </button>
             <button
               type="button"
               className="gestao-flow-floating-btn"
-              onClick={() => void reactFlow.zoomIn({ duration: 150 })}
+              onClick={() => void reactFlowRef.current.zoomIn({ duration: 150 })}
               aria-label="Aumentar zoom"
               title="Aumentar zoom"
             >
@@ -428,7 +447,7 @@ const PopFlowCanvasInner: React.FC<PopFlowCanvasInnerProps> = ({
               type="button"
               className="gestao-flow-floating-btn"
               onClick={() =>
-                void reactFlow.fitView({ padding: 0.16, duration: 220, maxZoom: 1.15 })
+                void reactFlowRef.current.fitView({ padding: 0.16, duration: 220, maxZoom: 1.15 })
               }
               title="Ajustar diagrama à tela"
             >
@@ -483,7 +502,8 @@ const PopFlowCanvasInner: React.FC<PopFlowCanvasInnerProps> = ({
       </div>
     </PopFlowNodeActionsContext.Provider>
   );
-};
+});
+PopFlowCanvasInner.displayName = 'PopFlowCanvasInner';
 
 export const PopFlowDiagram: React.FC<PopFlowDiagramProps> = ({
   steps,
@@ -813,6 +833,13 @@ export const PopFlowDiagram: React.FC<PopFlowDiagramProps> = ({
       window.print();
     }
   };
+
+  const handleToggleCompact = useCallback(() => setCompact((c) => !c), []);
+  const handleToggleMiniMap = useCallback(() => setShowMiniMap((m) => !m), []);
+  const handleToggleFullscreen = useCallback(
+    () => handleFullscreenChange(!isFullscreen),
+    [handleFullscreenChange, isFullscreen]
+  );
 
   const nodeActions: PopFlowNodeActions = useMemo(
     () => ({
@@ -1482,9 +1509,9 @@ export const PopFlowDiagram: React.FC<PopFlowDiagramProps> = ({
                 showMiniMap={showMiniMap}
                 autoOrganizeTick={autoOrganizeTick}
                 nodeActions={nodeActions}
-                onToggleCompact={() => setCompact((c) => !c)}
-                onToggleMiniMap={() => setShowMiniMap((m) => !m)}
-                onToggleFullscreen={() => handleFullscreenChange(!isFullscreen)}
+                onToggleCompact={handleToggleCompact}
+                onToggleMiniMap={handleToggleMiniMap}
+                onToggleFullscreen={handleToggleFullscreen}
                 onSelectStep={handleSelectStep}
                 onClearSelection={handleClearSelection}
                 onConnectSteps={onConnectSteps}

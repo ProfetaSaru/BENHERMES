@@ -1,9 +1,11 @@
+import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Position, ReactFlowProvider, type NodeProps } from '@xyflow/react';
 import { PopFlowDiagram } from './PopFlowDiagram';
 import { PopFlowStudioSidebar } from './PopFlowInspector';
 import {
+  PopFlowNodeActionsContext,
   PopStepNode,
   PopSwimlaneBandNode,
   type PopStepReactFlowNode,
@@ -742,5 +744,109 @@ describe('PopFlowDiagram Component (SSR & 2D React Flow)', () => {
     expect(html).toContain('Dados do POP');
     expect(html).toContain('Criar card no fluxograma');
     expect(html).toContain('gestao-flow-card-palette');
+  });
+
+  it('15. envolve PopStepNode e PopSwimlaneBandNode em React.memo com displayName preservado', () => {
+    const memoSymbol = Symbol.for('react.memo');
+    expect((PopStepNode as unknown as { $$typeof?: symbol }).$$typeof).toBe(memoSymbol);
+    expect(PopStepNode.displayName).toBe('PopStepNode');
+    expect((PopSwimlaneBandNode as unknown as { $$typeof?: symbol }).$$typeof).toBe(memoSymbol);
+    expect(PopSwimlaneBandNode.displayName).toBe('PopSwimlaneBandNode');
+  });
+
+  it('16. remove onClick duplicado na raiz de PopStepNode e preserva stopPropagation nos botões internos', async () => {
+    const onSelectStep = vi.fn();
+    const onQuickAddConnectedStep = vi.fn();
+    const onToggleSimulatorBranch = vi.fn();
+    const step = makeStep({
+      id: 's-dec',
+      order: 2,
+      type: 'decisao',
+      title: 'Decisão única',
+    });
+
+    const html = renderToStaticMarkup(
+      <PopFlowNodeActionsContext.Provider
+        value={{ onSelectStep, onQuickAddConnectedStep, onToggleSimulatorBranch }}
+      >
+        <ReactFlowProvider>
+          <PopStepNode
+            {...makeStepNodeProps(step, 2, {
+              editable: true,
+              isSelected: true,
+              interactionMode: 'simulate',
+            })}
+          />
+        </ReactFlowProvider>
+      </PopFlowNodeActionsContext.Provider>
+    );
+    expect(html).toContain('data-rf-step-id="s-dec"');
+    expect(onSelectStep).not.toHaveBeenCalled();
+
+    // Verifica na árvore React que o div raiz não possui onClick duplicado
+    // enquanto os botões internos (Sim/Não/QuickAdd) disparam apenas suas ações com stopPropagation.
+    vi.resetModules();
+    try {
+      const actualReact = await vi.importActual<typeof import('react')>('react');
+      vi.doMock('react', () => ({
+        ...actualReact,
+        useContext: () => ({
+          onSelectStep,
+          onQuickAddConnectedStep,
+          onToggleSimulatorBranch,
+        }),
+      }));
+
+      const nodeMod = await import('./PopFlowNode');
+      const MemoNode = nodeMod.PopStepNode as unknown as {
+        type: (props: NodeProps<PopStepReactFlowNode>) => React.ReactElement;
+      };
+      const element = MemoNode.type(
+        makeStepNodeProps(step, 2, {
+          editable: true,
+          isSelected: true,
+          interactionMode: 'simulate',
+        })
+      );
+
+      expect(element.type).toBe('div');
+      expect((element.props as { 'data-rf-step-id'?: string })['data-rf-step-id']).toBe('s-dec');
+      expect((element.props as { onClick?: unknown }).onClick).toBeUndefined();
+
+      const buttons: React.ReactElement[] = [];
+      const collectButtons = (node: React.ReactNode): void => {
+        if (!node || typeof node !== 'object') return;
+        if (Array.isArray(node)) {
+          node.forEach(collectButtons);
+          return;
+        }
+        if (React.isValidElement(node)) {
+          if (node.type === 'button') {
+            buttons.push(node);
+          }
+          const children = (node.props as { children?: React.ReactNode })?.children;
+          if (children) collectButtons(children);
+        }
+      };
+      collectButtons(element);
+
+      expect(buttons.length).toBeGreaterThanOrEqual(4); // Sim, Não (simulate) + Sim, Não (quick-add)
+      for (const btn of buttons) {
+        const stopPropagation = vi.fn();
+        const onClick = (btn.props as { onClick?: (e: { stopPropagation: () => void }) => void }).onClick;
+        expect(typeof onClick).toBe('function');
+        onClick?.({ stopPropagation });
+        expect(stopPropagation).toHaveBeenCalledTimes(1);
+      }
+
+      expect(onToggleSimulatorBranch).toHaveBeenCalledWith('s-dec', 'yes');
+      expect(onToggleSimulatorBranch).toHaveBeenCalledWith('s-dec', 'no');
+      expect(onQuickAddConnectedStep).toHaveBeenCalledWith('s-dec', 'yes');
+      expect(onQuickAddConnectedStep).toHaveBeenCalledWith('s-dec', 'no');
+      expect(onSelectStep).not.toHaveBeenCalled();
+    } finally {
+      vi.doUnmock('react');
+      vi.resetModules();
+    }
   });
 });

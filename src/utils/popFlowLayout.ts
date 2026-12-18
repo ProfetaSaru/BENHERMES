@@ -215,6 +215,53 @@ function computeDagreLayout(
   compact: boolean,
   ignoreSavedPositions: boolean
 ): PopFlowLayoutResult {
+  const allStepsHaveSavedPositions =
+    !ignoreSavedPositions &&
+    graph.orderedSteps.length > 0 &&
+    graph.orderedSteps.every(hasValidSavedPosition);
+
+  const nodes: PopLayoutNode[] = [];
+  const nodeById = new Map<string, PopLayoutNode>();
+
+  let maxRight = 0;
+  let maxBottom = 0;
+
+  // Caminho rápido: quando todas as etapas já possuem posição salva válida,
+  // evita construir o grafo e executar dagre.layout(g) síncrono.
+  if (allStepsHaveSavedPositions) {
+    graph.orderedSteps.forEach((step, stepIndex) => {
+      const dims = getPopStepDimensions(step.type, compact);
+      const x = snapToFlowGrid(step.position!.x);
+      const y = snapToFlowGrid(step.position!.y);
+
+      const layoutNode: PopLayoutNode = {
+        step,
+        stepIndex,
+        x,
+        y,
+        width: dims.width,
+        height: dims.height,
+      };
+
+      nodes.push(layoutNode);
+      nodeById.set(step.id, layoutNode);
+
+      if (x + dims.width > maxRight) maxRight = x + dims.width;
+      if (y + dims.height > maxBottom) maxBottom = y + dims.height;
+    });
+
+    return {
+      mode: layoutMode,
+      nodes,
+      nodeById,
+      swimlaneBands: [],
+      bounds: {
+        width: Math.max(0, Math.ceil(maxRight + BOUNDS_PADDING)),
+        height: Math.max(0, Math.ceil(maxBottom + BOUNDS_PADDING)),
+      },
+    };
+  }
+
   const g = new dagre.graphlib.Graph({ multigraph: true });
   g.setGraph({
     rankdir: layoutMode === 'horizontal' ? 'LR' : 'TB',
@@ -247,12 +294,6 @@ function computeDagreLayout(
   }
 
   dagre.layout(g);
-
-  const nodes: PopLayoutNode[] = [];
-  const nodeById = new Map<string, PopLayoutNode>();
-
-  let maxRight = 0;
-  let maxBottom = 0;
 
   graph.orderedSteps.forEach((step, stepIndex) => {
     const dims = dimsById.get(step.id)!;
@@ -682,4 +723,185 @@ export function toReactFlowElements(
   });
 
   return { nodes, edges };
+}
+
+function shallowEqualRecord(
+  a: Record<string, unknown> | undefined,
+  b: Record<string, unknown> | undefined
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (const key of keysA) {
+    if (!Object.prototype.hasOwnProperty.call(b, key) || !Object.is(a[key], b[key])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Mescla nós recalculados com os nós atuais do React Flow preservando `measured`
+ * e a identidade dos objetos `Node` inalterados para evitar ciclos de ResizeObserver
+ * e StoreUpdater no `@xyflow/react`.
+ */
+export function mergeReactFlowNodesPreservingMeasured(
+  prevNodes: readonly Node[],
+  nextNodes: readonly Node[]
+): Node[] {
+  if (prevNodes.length === 0 && nextNodes.length === 0) {
+    return prevNodes as Node[];
+  }
+
+  const prevById = new Map<string, Node>();
+  for (const node of prevNodes) {
+    prevById.set(node.id, node);
+  }
+
+  let allSame = prevNodes.length === nextNodes.length;
+  const merged: Node[] = [];
+
+  for (let i = 0; i < nextNodes.length; i += 1) {
+    const next = nextNodes[i];
+    const prev = prevById.get(next.id);
+    if (!prev) {
+      allSame = false;
+      merged.push(next);
+      continue;
+    }
+
+    const isUnchanged =
+      prev.type === next.type &&
+      prev.position.x === next.position.x &&
+      prev.position.y === next.position.y &&
+      prev.selected === next.selected &&
+      prev.draggable === next.draggable &&
+      prev.connectable === next.connectable &&
+      prev.selectable === next.selectable &&
+      prev.focusable === next.focusable &&
+      prev.sourcePosition === next.sourcePosition &&
+      prev.targetPosition === next.targetPosition &&
+      prev.width === next.width &&
+      prev.height === next.height &&
+      prev.zIndex === next.zIndex &&
+      prev.className === next.className &&
+      shallowEqualRecord(
+        prev.style as Record<string, unknown> | undefined,
+        next.style as Record<string, unknown> | undefined
+      ) &&
+      shallowEqualRecord(
+        prev.data as Record<string, unknown> | undefined,
+        next.data as Record<string, unknown> | undefined
+      );
+
+    if (isUnchanged) {
+      if (prevNodes[i]?.id !== next.id) {
+        allSame = false;
+      }
+      merged.push(prev);
+      continue;
+    }
+
+    allSame = false;
+    const canPreserveMeasured =
+      prev.measured !== undefined &&
+      prev.type === next.type &&
+      prev.width === next.width &&
+      prev.height === next.height &&
+      prev.style?.width === next.style?.width &&
+      prev.style?.height === next.style?.height;
+
+    if (next.measured === undefined && canPreserveMeasured) {
+      merged.push({ ...next, measured: prev.measured });
+    } else {
+      merged.push(next);
+    }
+  }
+
+  return allSame ? (prevNodes as Node[]) : merged;
+}
+
+function areEdgeMarkersEqual(a: Edge['markerEnd'], b: Edge['markerEnd']): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a === 'string' || typeof b === 'string') return false;
+  return (
+    a.type === b.type &&
+    a.color === b.color &&
+    a.width === b.width &&
+    a.height === b.height
+  );
+}
+
+/**
+ * Mescla arestas recalculadas preservando referências anteriores quando
+ * nenhuma propriedade visual ou estrutural mudou.
+ */
+export function mergeReactFlowEdges<T extends Record<string, unknown>>(
+  prevEdges: readonly Edge<T>[],
+  nextEdges: readonly Edge<T>[]
+): Edge<T>[] {
+  if (prevEdges.length === 0 && nextEdges.length === 0) {
+    return prevEdges as Edge<T>[];
+  }
+
+  const prevById = new Map<string, Edge<T>>();
+  for (const edge of prevEdges) {
+    prevById.set(edge.id, edge);
+  }
+
+  let allSame = prevEdges.length === nextEdges.length;
+  const merged: Edge<T>[] = [];
+
+  for (let i = 0; i < nextEdges.length; i += 1) {
+    const next = nextEdges[i];
+    const prev = prevById.get(next.id);
+    if (!prev) {
+      allSame = false;
+      merged.push(next);
+      continue;
+    }
+
+    const isSame =
+      prev.source === next.source &&
+      prev.target === next.target &&
+      prev.sourceHandle === next.sourceHandle &&
+      prev.targetHandle === next.targetHandle &&
+      prev.type === next.type &&
+      prev.animated === next.animated &&
+      prev.label === next.label &&
+      prev.labelBgBorderRadius === next.labelBgBorderRadius &&
+      prev.labelBgPadding?.[0] === next.labelBgPadding?.[0] &&
+      prev.labelBgPadding?.[1] === next.labelBgPadding?.[1] &&
+      areEdgeMarkersEqual(prev.markerEnd, next.markerEnd) &&
+      shallowEqualRecord(
+        prev.style as Record<string, unknown> | undefined,
+        next.style as Record<string, unknown> | undefined
+      ) &&
+      shallowEqualRecord(
+        prev.labelStyle as Record<string, unknown> | undefined,
+        next.labelStyle as Record<string, unknown> | undefined
+      ) &&
+      shallowEqualRecord(
+        prev.labelBgStyle as Record<string, unknown> | undefined,
+        next.labelBgStyle as Record<string, unknown> | undefined
+      ) &&
+      shallowEqualRecord(
+        prev.data as Record<string, unknown> | undefined,
+        next.data as Record<string, unknown> | undefined
+      );
+
+    if (isSame) {
+      if (prevEdges[i]?.id !== next.id) {
+        allSame = false;
+      }
+      merged.push(prev);
+    } else {
+      allSame = false;
+      merged.push(next);
+    }
+  }
+
+  return allSame ? (prevEdges as Edge<T>[]) : merged;
 }
