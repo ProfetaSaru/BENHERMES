@@ -14,7 +14,6 @@ import './styles/bases.css';
 import './styles/badges.css';
 import './styles/relatorioUra.css';
 import './styles/senhas.css';
-import './styles/whatsapp.css';
 import './styles/files.css';
 import './styles/tasks.css';
 import './styles/gestao.css';

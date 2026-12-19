@@ -9,7 +9,6 @@ import type {
   DashboardOperationsSummary,
   DashboardOperationsUra,
   DashboardSummary,
-  DashboardWhatsappSummary,
 } from '../src/types/dashboard.ts';
 
 type IntegracaoBenCalls = ReturnType<typeof criarIntegracaoBenCalls>;
@@ -62,189 +61,6 @@ function resolveTemplateTitle(templateId: string, customTemplates: any[]): strin
     if (found) return found.title;
   }
   return templateId || 'Relatório de Atividades Padrão';
-}
-
-function isMesaDoSupervisor(mesa: any, user: PublicUser): boolean {
-  if (!mesa) return false;
-  if (mesa.supervisorUserId && user.id) {
-    return mesa.supervisorUserId === user.id;
-  }
-  const supName = String(mesa.supervisor || '').trim().toLowerCase();
-  if (!supName) return false;
-  return (
-    (Boolean(user.displayName) && supName === user.displayName.trim().toLowerCase()) ||
-    (Boolean(user.username) && supName === user.username.trim().toLowerCase())
-  );
-}
-
-function getPosicoesAtivas(mesa: any): string[] {
-  const centro = mesa.centro === 'SUPSUB' ? ['SUP', 'SUB'] : mesa.centro === 'SUP' ? ['SUP'] : [];
-  const esqCount = Math.max(0, Number(mesa.esq) || 0);
-  const dirCount = Math.max(0, Number(mesa.dir) || 0);
-  const esq = Array.from({ length: esqCount }, (_, i) => `E${i + 1}`);
-  const dir = Array.from({ length: dirCount }, (_, i) => `D${i + 1}`);
-  const desativadas = new Set<string>(Array.isArray(mesa.desativadas) ? mesa.desativadas : []);
-  return [...centro, ...esq, ...dir].filter((p) => !desativadas.has(p));
-}
-
-function getPosicoesQueContam(mesa: any): string[] {
-  return getPosicoesAtivas(mesa).filter(
-    (p) => p !== 'SUB' && (p !== 'SUP' || mesa.whatsappSupervisor !== 'NAO_TEM')
-  );
-}
-
-function isAnaliseAtrasada(estado: any, nowMs: number): boolean {
-  if (!estado || estado.situacao !== 'ANALISE' || !estado.analisePedidaEm) return false;
-  const askedMs = Date.parse(estado.analisePedidaEm);
-  return Number.isFinite(askedMs) && nowMs - askedMs >= 24 * HORA_MS;
-}
-
-function isRestricaoVencida(estado: any, nowMs: number): boolean {
-  if (!estado || estado.situacao !== 'RESTRINGIDO' || !estado.restritoAte) return false;
-  const untilMs = Date.parse(estado.restritoAte);
-  return Number.isFinite(untilMs) && untilMs <= nowMs;
-}
-
-function summarizeWhatsapp(
-  mapa: any | null,
-  user: PublicUser,
-  bencallsOpenCount: number,
-  nowMs: number
-): { summary: DashboardWhatsappSummary; alerts: DashboardActionItem[] } {
-  const summary: DashboardWhatsappSummary = {
-    ok: 0,
-    banido: 0,
-    analise: 0,
-    analiseAtrasada: 0,
-    permanente: 0,
-    restringido: 0,
-    vencidas: 0,
-    naoTem: 0,
-    vagasVazias: 0,
-    celulares: 0,
-    totalMonitored: 0,
-    attentionCount: 0,
-    mesaCount: 0,
-    manutencaoAtiva: Boolean(mapa?.manutencaoAtual),
-    atualizadoEm: typeof mapa?.atualizadoEm === 'string' ? mapa.atualizadoEm : null,
-    bencallsOpenCount,
-  };
-  const alerts: DashboardActionItem[] = [];
-
-  if (!mapa || typeof mapa !== 'object') {
-    return { summary, alerts };
-  }
-
-  const salas: any[] = Array.isArray(mapa.salas) ? mapa.salas : [];
-  const allMesas: any[] = salas.flatMap((s) => (Array.isArray(s?.mesas) ? s.mesas : []));
-  const visibleMesas =
-    user.role === 'supervisor' ? allMesas.filter((m) => isMesaDoSupervisor(m, user)) : allMesas;
-  const visibleMesaIds = new Set(visibleMesas.map((m) => m.id));
-  summary.mesaCount = visibleMesas.length;
-
-  const tallyEstado = (estado: any, onde: string, quem: string, keyId: string) => {
-    if (!estado || typeof estado !== 'object') return;
-    const sit = estado.situacao;
-    summary.totalMonitored++;
-
-    if (sit === 'OK') summary.ok++;
-    else if (sit === 'BANIDO') {
-      summary.banido++;
-      alerts.push({
-        id: `wpp-ban-${keyId}`,
-        severity: 'critical',
-        source: 'whatsapp',
-        title: `${onde} (${quem}) banido`,
-        description: 'Aguardando pedido de análise no WhatsApp.',
-        targetToolId: 'whatsapp',
-        badge: 'Pedir análise',
-        timestamp: estado.mudouEm ?? null,
-      });
-    } else if (sit === 'ANALISE') {
-      summary.analise++;
-      if (isAnaliseAtrasada(estado, nowMs)) {
-        summary.analiseAtrasada++;
-        alerts.push({
-          id: `wpp-ana-${keyId}`,
-          severity: 'critical',
-          source: 'whatsapp',
-          title: `${onde} (${quem}) em análise há +24h`,
-          description: 'Pedido de análise ultrapassou 24 horas sem retorno.',
-          targetToolId: 'whatsapp',
-          badge: 'Análise > 24h',
-          timestamp: estado.analisePedidaEm ?? estado.mudouEm ?? null,
-        });
-      }
-    } else if (sit === 'PERMANENTE') {
-      summary.permanente++;
-      alerts.push({
-        id: `wpp-perm-${keyId}`,
-        severity: 'warning',
-        source: 'whatsapp',
-        title: `${onde} (${quem}) perdido`,
-        description: 'Número perdido permanentemente — requer troca de chip.',
-        targetToolId: 'whatsapp',
-        badge: 'Perdido',
-        timestamp: estado.mudouEm ?? null,
-      });
-    } else if (sit === 'RESTRINGIDO') {
-      summary.restringido++;
-      if (isRestricaoVencida(estado, nowMs)) {
-        summary.vencidas++;
-        alerts.push({
-          id: `wpp-rest-${keyId}`,
-          severity: 'critical',
-          source: 'whatsapp',
-          title: `${onde} (${quem}) com restrição vencida`,
-          description: 'O prazo da restrição venceu e precisa de conferência.',
-          targetToolId: 'whatsapp',
-          badge: 'Restrição vencida',
-          timestamp: estado.restritoAte ?? estado.mudouEm ?? null,
-        });
-      }
-    } else if (sit === 'NAO_TEM') {
-      summary.naoTem++;
-    }
-  };
-
-  for (const mesa of visibleMesas) {
-    const lugares = mesa?.lugares && typeof mesa.lugares === 'object' ? mesa.lugares : {};
-    for (const posicao of getPosicoesQueContam(mesa)) {
-      const lugar = lugares[posicao];
-      if (!lugar) continue;
-      const quem =
-        posicao === 'SUP'
-          ? String(mesa.supervisor || '').trim() || 'Supervisor'
-          : String(lugar.operador || '').trim() || 'Vaga vazia';
-      const onde = `${mesa.sigla || mesa.nome || 'Mesa'}-${posicao}`;
-      tallyEstado(lugar.whatsapp, onde, quem, `${mesa.id}-${posicao}`);
-      if (/^[ED]\d+$/.test(posicao) && !String(lugar.operador || '').trim()) {
-        summary.vagasVazias++;
-      }
-    }
-  }
-
-  const allCelulares: any[] = Array.isArray(mapa.celulares) ? mapa.celulares : [];
-  const visibleCelulares =
-    user.role === 'supervisor'
-      ? allCelulares.filter((c) => c?.mesaId !== null && visibleMesaIds.has(c.mesaId))
-      : allCelulares;
-  summary.celulares = visibleCelulares.length;
-
-  for (const celular of visibleCelulares) {
-    const vagas: any[] = Array.isArray(celular?.vagas) ? celular.vagas : [];
-    for (const vaga of vagas) {
-      if (vaga?.baia !== null) continue;
-      const onde = `${celular.apelido || celular.cor || 'Celular'} · ${vaga.rotulo || 'Backup'}`;
-      const quem = String(celular.nomeBackup || 'Backup');
-      tallyEstado(vaga.whatsapp, onde, quem, `${celular.id}-${vaga.id}`);
-    }
-  }
-
-  summary.attentionCount =
-    summary.banido + summary.analiseAtrasada + summary.vencidas + summary.permanente;
-
-  return { summary, alerts };
 }
 
 function buildOperationsSummary(
@@ -620,33 +436,6 @@ export function buildDashboardSummary(
     updatedAt: n.updatedAt,
   }));
 
-  // WhatsApp & BenCalls (somente admin, gerente, supervisor; operador nunca recebe)
-  let whatsapp: DashboardWhatsappSummary | null = null;
-  let bencallsOpenCount: number | null = null;
-
-  if (currentUser.role !== 'operador') {
-    const chamados = integracao.listarChamados(currentUser);
-    bencallsOpenCount = chamados.length;
-
-    for (const c of chamados) {
-      actionQueue.push({
-        id: `bencalls-${c.id}`,
-        severity: c.whatsapp === 'BANIDO' ? 'critical' : 'warning',
-        source: 'bencalls',
-        title: `Chamado #${c.numero} · ${c.codigo}`,
-        description: `BenCalls: ${c.situacao}${c.whatsapp ? ` (${c.whatsapp})` : ''}.`,
-        targetToolId: 'whatsapp',
-        badge: `#${c.numero}`,
-        timestamp: c.abertoEm,
-      });
-    }
-
-    const mapa = appDb.getAppState<any | null>('whatsapp_mapa', null);
-    const wpp = summarizeWhatsapp(mapa, currentUser, chamados.length, nowMs);
-    whatsapp = wpp.summary;
-    actionQueue.push(...wpp.alerts);
-  }
-
   // Pulso Operacional (somente admin)
   let operations: DashboardOperationsSummary | null = null;
   if (currentUser.role === 'admin') {
@@ -694,8 +483,6 @@ export function buildDashboardSummary(
       gestaoScheduleTotal,
       reportsToday,
       reportsTotal: reports.length,
-      whatsappAttentionCount: whatsapp ? whatsapp.attentionCount : null,
-      bencallsOpenCount,
     },
     draft: {
       activeTemplateId,
@@ -706,7 +493,6 @@ export function buildDashboardSummary(
       hasContent: activeTasks.length > 0 || filledFieldsCount > 0 || totalDraftTasks > 0,
     },
     actionQueue: actionQueue.slice(0, MAX_ACTION_ITEMS),
-    whatsapp,
     operations,
     recentTasks,
     recentNotes,

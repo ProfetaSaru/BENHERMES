@@ -3,11 +3,9 @@ export type DashboardUserRole = 'admin' | 'gerente' | 'supervisor' | 'operador';
 export type DashboardAlertSeverity = 'critical' | 'warning' | 'info';
 
 export type DashboardAlertSource =
-  | 'whatsapp'
   | 'tarefas'
   | 'gestao'
-  | 'escala'
-  | 'bencalls';
+  | 'escala';
 
 export interface DashboardHoliday {
   data: string;
@@ -39,8 +37,6 @@ export interface DashboardKpis {
   gestaoScheduleTotal: number | null;
   reportsToday: number;
   reportsTotal: number;
-  whatsappAttentionCount: number | null;
-  bencallsOpenCount: number | null;
 }
 
 export interface DashboardDraftSummary {
@@ -50,25 +46,6 @@ export interface DashboardDraftSummary {
   totalDraftTasks: number;
   filledFieldsCount: number;
   hasContent: boolean;
-}
-
-export interface DashboardWhatsappSummary {
-  ok: number;
-  banido: number;
-  analise: number;
-  analiseAtrasada: number;
-  permanente: number;
-  restringido: number;
-  vencidas: number;
-  naoTem: number;
-  vagasVazias: number;
-  celulares: number;
-  totalMonitored: number;
-  attentionCount: number;
-  mesaCount: number;
-  manutencaoAtiva: boolean;
-  atualizadoEm: string | null;
-  bencallsOpenCount: number;
 }
 
 export interface DashboardOperationsEscala {
@@ -173,7 +150,6 @@ export interface DashboardSummary {
   kpis: DashboardKpis;
   draft: DashboardDraftSummary;
   actionQueue: DashboardActionItem[];
-  whatsapp: DashboardWhatsappSummary | null;
   operations: DashboardOperationsSummary | null;
   recentTasks: DashboardRecentTask[];
   recentNotes: DashboardRecentNote[];

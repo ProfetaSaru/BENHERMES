@@ -141,7 +141,7 @@ export const DashboardOperationsCard: React.FC<DashboardOperationsCardProps> = (
                 usuários ativos
               </span>
             </button>
-            <button type="button" className="dash-ops-inline-btn" onClick={() => onSelectTool('whatsapp')}>
+            <span className="dash-ops-inline-btn is-static">
               <Radio size={14} />
               <span>
                 BenCalls:{' '}
@@ -154,7 +154,7 @@ export const DashboardOperationsCard: React.FC<DashboardOperationsCardProps> = (
                 </strong>
                 {bencalls.pendentes > 0 ? ` (${bencalls.pendentes} na fila)` : ''}
               </span>
-            </button>
+            </span>
           </div>
         </div>
       </div>

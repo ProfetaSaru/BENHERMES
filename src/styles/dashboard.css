@@ -900,3 +900,8 @@
   border: 1px solid var(--line);
   color: var(--muted);
 }
+
+.dash-ops-inline-btn.is-static:hover {
+  background: transparent;
+  color: var(--ink-secondary);
+}

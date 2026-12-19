@@ -14,11 +14,9 @@ interface DashboardActionQueueProps {
 }
 
 const SOURCE_LABELS: Record<DashboardAlertSource, string> = {
-  whatsapp: 'WhatsApp',
   gestao: 'Gestão',
   tarefas: 'Tarefas',
   escala: 'Escala',
-  bencalls: 'BenCalls',
 };
 
 export const DashboardActionQueue: React.FC<DashboardActionQueueProps> = ({
@@ -39,7 +37,7 @@ export const DashboardActionQueue: React.FC<DashboardActionQueueProps> = ({
         <div>
           <h2 className="dash-card-title">Atenção Imediata</h2>
           <p className="dash-card-subtitle">
-            Fila priorizada de alertas críticos, prazos e chamados abertos
+            Fila priorizada de alertas críticos e prazos
           </p>
         </div>
         <span className={`dash-pill ${criticalCount > 0 ? 'is-critical' : items.length > 0 ? 'is-warning' : 'is-ok'}`}>

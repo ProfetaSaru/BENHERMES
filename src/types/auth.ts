@@ -41,40 +41,12 @@ export function canSeeTool(role: UserRole, toolId: string): boolean {
       return true;
     case 'gerente':
     case 'supervisor':
-      return ['relatorios', 'whatsapp', 'historico', 'configuracoes'].includes(toolId);
+      return ['relatorios', 'historico', 'configuracoes'].includes(toolId);
     case 'operador':
       return ['relatorios', 'historico', 'configuracoes'].includes(toolId);
     default:
       return false;
   }
-}
-
-export function canManageWhatsappMaintenance(role: UserRole): boolean {
-  return role === 'admin';
-}
-
-export function canDeleteWhatsappItems(role: UserRole): boolean {
-  return role === 'admin';
-}
-
-export function canImportOverwriteWhatsappMap(role: UserRole): boolean {
-  return role === 'admin';
-}
-
-export function canExportWhatsappJson(role: UserRole): boolean {
-  return role === 'admin';
-}
-
-export function canConfigureWhatsapp(role: UserRole): boolean {
-  return role === 'admin';
-}
-
-export function canSeeAllMesas(role: UserRole): boolean {
-  return role === 'admin' || role === 'gerente';
-}
-
-export function canExportWhatsappSpreadsheet(role: UserRole): boolean {
-  return role === 'admin' || role === 'gerente' || role === 'supervisor';
 }
 
 export function canDeleteReports(role: UserRole): boolean {

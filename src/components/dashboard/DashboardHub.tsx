@@ -5,7 +5,6 @@ import {
   FileText,
   Layers,
   LayoutDashboard,
-  MessageCircle,
   PlayCircle,
   RefreshCw,
   Shuffle,
@@ -18,7 +17,6 @@ import { NotificationType } from '../../types/task';
 import { useDashboardSummary } from '../../hooks/useDashboardSummary';
 import { DashboardKpiGrid } from './DashboardKpiGrid';
 import { DashboardActionQueue } from './DashboardActionQueue';
-import { DashboardWhatsappCard } from './DashboardWhatsappCard';
 import { DashboardOperationsCard } from './DashboardOperationsCard';
 import { DashboardRecentLists } from './DashboardRecentLists';
 
@@ -73,7 +71,6 @@ export const DashboardHub: React.FC<DashboardHubProps> = ({
       { id: 'gestao', label: 'Gestão', icon: <Layers size={15} />, primary: false },
       { id: 'tarefas', label: 'Tarefas', icon: <CheckSquare size={15} />, primary: false },
       { id: 'anotacoes', label: 'Anotações', icon: <StickyNote size={15} />, primary: false },
-      { id: 'whatsapp', label: 'WhatsApps', icon: <MessageCircle size={15} />, primary: false },
       { id: 'escala', label: 'Escala', icon: <Shuffle size={15} />, primary: false },
       { id: 'ranking', label: 'Ranking', icon: <Trophy size={15} />, primary: false },
     ];
@@ -240,14 +237,6 @@ export const DashboardHub: React.FC<DashboardHubProps> = ({
         {!isOperador && (
           <div className="dash-side-stack">
             {draftCard}
-
-            {summary.whatsapp && (
-              <DashboardWhatsappCard
-                whatsapp={summary.whatsapp}
-                role={currentUser.role}
-                onSelectTool={onSelectTool}
-              />
-            )}
 
             {summary.operations && (
               <DashboardOperationsCard

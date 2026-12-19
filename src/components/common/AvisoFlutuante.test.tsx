@@ -12,7 +12,7 @@ describe('aviso flutuante do app', () => {
   });
 
   it('vale para todas as telas, menos a Central de Relatórios (que mostra no formulário)', () => {
-    for (const tela of ['escala', 'relatorio-ura', 'ranking', 'configuracoes', 'arquivos', 'anotacoes', 'historico', 'usuarios', 'whatsapp']) {
+    for (const tela of ['escala', 'relatorio-ura', 'ranking', 'configuracoes', 'arquivos', 'anotacoes', 'historico', 'usuarios']) {
       expect(avisoFlutuanteNaTela(tela), tela).toBe(true);
     }
     expect(avisoFlutuanteNaTela('relatorios')).toBe(false);
