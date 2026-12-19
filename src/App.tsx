@@ -47,9 +47,6 @@ const BasesHub = lazy(() =>
 const ConfiguracoesHub = lazy(() =>
   import('./components/configuracoes/ConfiguracoesHub').then((m) => ({ default: m.ConfiguracoesHub }))
 );
-const WhatsappHub = lazy(() =>
-  import('./components/whatsapp/WhatsappHub').then((m) => ({ default: m.WhatsappHub }))
-);
 const UsersManagementHub = lazy(() =>
   import('./components/users/UsersManagementHub').then((m) => ({ default: m.UsersManagementHub }))
 );
@@ -826,14 +823,6 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
               ) : activeToolId === 'escala' && currentUser.role === 'admin' ? (
                 <main className="container" style={{ maxWidth: '1200px', padding: '0 16px' }}>
                   <EscalaBasesHub onNotify={notify} />
-                </main>
-              ) : activeToolId === 'whatsapp' && currentUser.role !== 'operador' ? (
-                <main className="container" style={{ maxWidth: '1480px', padding: '0 16px' }}>
-                  <WhatsappHub
-                    onNotify={notify}
-                    userRole={currentUser.role}
-                    currentUser={currentUser}
-                  />
                 </main>
               ) : activeToolId === 'relatorio-ura' && currentUser.role === 'admin' ? (
                 <main className="container" style={{ maxWidth: '1480px', padding: '0 16px' }}>

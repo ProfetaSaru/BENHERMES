@@ -4,9 +4,6 @@ import {
   canAccessGestao,
   canSeeTool,
   canCreateTasks,
-  canManageWhatsappMaintenance,
-  canDeleteWhatsappItems,
-  canImportOverwriteWhatsappMap,
   canDeleteReports,
   canEditFeriados,
   isTemplateAllowedForRole,
@@ -43,7 +40,6 @@ describe('RBAC e Visibilidade de Abas por Perfil', () => {
       'ranking',
       'bases',
       'crachas',
-      'whatsapp',
       'metricas',
       'tarefas',
       'anotacoes',
@@ -63,23 +59,17 @@ describe('RBAC e Visibilidade de Abas por Perfil', () => {
     expect(canSeeTool('operador', 'crachas')).toBe(false);
     expect(canSeeTool('admin', 'tarefas')).toBe(true);
     expect(canCreateTasks('admin')).toBe(true);
-    expect(canManageWhatsappMaintenance('admin')).toBe(true);
-    expect(canDeleteWhatsappItems('admin')).toBe(true);
-    expect(canImportOverwriteWhatsappMap('admin')).toBe(true);
     expect(canDeleteReports('admin')).toBe(true);
     expect(canEditFeriados('admin')).toBe(true);
   });
 
-  it('Supervisor e Gerente veem Central de Relatórios, WhatsApp Baias, Tarefas, Anotações, Arquivos, Histórico e Configurações, sem manutenção ou exclusão', () => {
+  it('Supervisor e Gerente veem Central de Relatórios, Tarefas, Anotações, Arquivos, Histórico e Configurações, sem manutenção ou exclusão', () => {
     for (const role of ['supervisor', 'gerente'] as const) {
       const ids = getNavigationItems(0, 0, role).map((i) => i.id);
-      expect(ids).toEqual(['dashboard', 'relatorios', 'gestao', 'whatsapp', 'tarefas', 'anotacoes', 'arquivos', 'historico', 'configuracoes']);
+      expect(ids).toEqual(['dashboard', 'relatorios', 'gestao', 'tarefas', 'anotacoes', 'arquivos', 'historico', 'configuracoes']);
       expect(canSeeTool(role, 'gestao')).toBe(true);
       expect(canSeeTool(role, 'tarefas')).toBe(true);
       expect(canCreateTasks(role)).toBe(true);
-      expect(canManageWhatsappMaintenance(role)).toBe(false);
-      expect(canDeleteWhatsappItems(role)).toBe(false);
-      expect(canImportOverwriteWhatsappMap(role)).toBe(false);
       expect(canDeleteReports(role)).toBe(false);
       expect(canEditFeriados(role)).toBe(false);
     }
@@ -101,8 +91,6 @@ describe('RBAC e Visibilidade de Abas por Perfil', () => {
     expect(ids).not.toContain('arquivos');
     expect(canSeeTool('operador', 'tarefas')).toBe(true);
     expect(canCreateTasks('operador')).toBe(false);
-    expect(canManageWhatsappMaintenance('operador')).toBe(false);
-    expect(canDeleteWhatsappItems('operador')).toBe(false);
   });
 
   it('restringe Escala, URA, Ranking, Bases, Crachás e Usuários exclusivamente para Admin e padroniza os badges', () => {

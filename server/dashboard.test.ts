@@ -318,13 +318,6 @@ describe('GET /api/dashboard/summary — RBAC, Agregação e Segurança', () => 
     expect(adminRes.rawBytes).toBeLessThan(15 * 1024);
     const adminSum = adminRes.data.summary;
     expect(adminSum.todayHoliday).toEqual({ data: today, descricao: 'Aniversário da Cidade' });
-    expect(adminSum.whatsapp).toBeTruthy();
-    expect(adminSum.whatsapp.banido).toBe(1);
-    expect(adminSum.whatsapp.analiseAtrasada).toBe(1);
-    expect(adminSum.whatsapp.vencidas).toBe(1);
-    expect(adminSum.whatsapp.mesaCount).toBe(2);
-    expect(adminSum.whatsapp.historico).toBeUndefined();
-    expect(adminSum.whatsapp.salas).toBeUndefined();
     expect(adminSum.operations).toBeTruthy();
     expect(adminSum.operations.escala.semLoteCount).toBe(1);
     expect(adminSum.operations.escala.hasTodayDraw).toBe(true);
@@ -332,35 +325,34 @@ describe('GET /api/dashboard/summary — RBAC, Agregação e Segurança', () => 
     expect(adminSum.operations.ranking.progressPct).toBe(80);
     expect(adminSum.operations.activeUsersCount).toBeGreaterThanOrEqual(5);
     expect(adminSum.actionQueue.some((a: any) => a.source === 'escala')).toBe(true);
-    expect(adminSum.actionQueue.some((a: any) => a.source === 'whatsapp')).toBe(true);
+    // A aba WhatsApps foi migrada para o BenCalls: o Dashboard não traz mais esse resumo.
+    expect(adminSum.whatsapp).toBeUndefined();
+    expect(adminSum.actionQueue.some((a: any) => a.source === 'whatsapp' || a.source === 'bencalls')).toBe(false);
     expect(adminSum.actionQueue.some((a: any) => a.source === 'gestao')).toBe(true);
 
-    // 2. Gerente (vê todos os WhatsApps, sem operations/Escala)
+    // 2. Gerente (sem operations/Escala)
     const gerenteRes = await callApi(handler, { method: 'GET', url: '/api/dashboard/summary', token: gerenteToken });
     expect(gerenteRes.status).toBe(200);
     expect(gerenteRes.rawBytes).toBeLessThan(15 * 1024);
     expect(gerenteRes.data.summary.operations).toBeNull();
-    expect(gerenteRes.data.summary.whatsapp.mesaCount).toBe(2);
+    expect(gerenteRes.data.summary.whatsapp).toBeUndefined();
     expect(gerenteRes.data.summary.actionQueue.some((a: any) => a.source === 'escala')).toBe(false);
 
-    // 3. Supervisor A (estritamente filtrado à Mesa Alpha!)
+    // 3. Supervisor A
     const supRes = await callApi(handler, { method: 'GET', url: '/api/dashboard/summary', token: supAToken });
     expect(supRes.status).toBe(200);
     expect(supRes.data.summary.operations).toBeNull();
-    expect(supRes.data.summary.whatsapp.mesaCount).toBe(1);
-    expect(supRes.data.summary.whatsapp.banido).toBe(1);
-    expect(supRes.data.summary.whatsapp.analiseAtrasada).toBe(0); // pertence à Mesa Beta
-    expect(supRes.data.summary.whatsapp.vencidas).toBe(1); // celular da Mesa Alpha
+    expect(supRes.data.summary.whatsapp).toBeUndefined();
     expect(supRes.data.summary.actionQueue.some((a: any) => String(a.title).includes('OP2'))).toBe(false);
 
     // 4. Operador (sem WhatsApp, sem operations, sem BenCalls, sem Gestão, com rascunho próprio e tarefa sincronizada)
     const opRes = await callApi(handler, { method: 'GET', url: '/api/dashboard/summary', token: opAToken });
     expect(opRes.status).toBe(200);
     const opSum = opRes.data.summary;
-    expect(opSum.whatsapp).toBeNull();
+    expect(opSum.whatsapp).toBeUndefined();
     expect(opSum.operations).toBeNull();
-    expect(opSum.kpis.whatsappAttentionCount).toBeNull();
-    expect(opSum.kpis.bencallsOpenCount).toBeNull();
+    expect(opSum.kpis.whatsappAttentionCount).toBeUndefined();
+    expect(opSum.kpis.bencallsOpenCount).toBeUndefined();
     // 1 tarefa criada diretamente por supA + 1 tarefa sincronizada da demanda de adminUser atribuída a opA
     expect(opSum.kpis.pendingTasks).toBe(2);
     expect(opSum.kpis.gestaoOpenDemands).toBeNull();
