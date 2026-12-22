@@ -21,6 +21,7 @@ import {
   deleteResourceLinksForUser,
   ensureResourceLinksSchema,
 } from './resourceLinks.ts';
+import { ensureAuditSchema } from './auditLog.ts';
 import {
   canAssignTask,
   canChangeTaskKanbanColumn,
@@ -578,6 +579,7 @@ export class AppDatabase {
     this.migrateGeneratedBasesSchema();
     this.migrateShareLinksResourceTypeCheck();
     ensureResourceLinksSchema(this.db);
+    ensureAuditSchema(this.db);
   }
 
   private migrateGeneratedBasesSchema(): void {

@@ -61,8 +61,15 @@ import type {
   RenameGeneratedBaseInput,
 } from '../src/types/bases.ts';
 import { atenderArgus } from './argusProxy.ts';
-import { enforceIpWhitelist } from './ipFilter.ts';
+import { enforceIpWhitelist, extractClientIp, getAllowedIpsFromEnv, isIpAllowed } from './ipFilter.ts';
 import { criarIntegracaoBenCalls } from './integracaoBenCalls.ts';
+import {
+  attachAuditHook,
+  AutosaveDeduplicator,
+  createAuditRequestContext,
+  sanitizeSenhasRequestMetadata,
+} from './auditLog.ts';
+import { handleAuditRoutes } from './auditRoutes.ts';
 import { validarConfig } from './ranking/config.ts';
 import { chavesDoAmbiente, gerarComentarios, limparEntrada, provedoresDoAmbiente, type Provedor } from './ranking/ia.ts';
 import type { ConfigRanking } from './ranking/tipos.ts';
@@ -438,6 +445,7 @@ export function createApiHandler(
     options?.shareRateLimit instanceof ShareRateLimiter
       ? options.shareRateLimit
       : new ShareRateLimiter(options?.shareRateLimit);
+  const autosaveDeduplicator = new AutosaveDeduplicator();
 
   return async (req: IncomingMessage, res: ServerResponse): Promise<boolean> => {
     const urlObj = new URL(req.url || '/', 'http://localhost');
@@ -447,11 +455,17 @@ export function createApiHandler(
       return false;
     }
 
-    if (shouldEnforceIp && !enforceIpWhitelist(req, res)) {
-      return true;
-    }
-
     const method = (req.method || 'GET').toUpperCase();
+    const auditCtx = createAuditRequestContext(req, urlObj, method);
+    attachAuditHook(appDb.db, req, res, auditCtx, { autosaveDeduplicator });
+
+    if (shouldEnforceIp) {
+      if (!isIpAllowed(extractClientIp(req), getAllowedIpsFromEnv())) {
+        auditCtx.markIpBlocked(true);
+        enforceIpWhitelist(req, res);
+        return true;
+      }
+    }
 
     try {
       // 1. Healthcheck
@@ -462,6 +476,7 @@ export function createApiHandler(
 
       // 1.1 Integração: o BenCalls avisa os chamados de WhatsApp (autenticado pela assinatura, sem login)
       if (pathname === '/api/integracoes/bencalls/eventos' && method === 'POST') {
+        auditCtx.setActor({ displayName: 'Integração BenCalls', role: 'system' });
         await integracao.receber(req, res);
         return true;
       }
@@ -473,16 +488,19 @@ export function createApiHandler(
         const password = String(body.password || '');
 
         if (!username || !password) {
+          auditCtx.setActor({ username: username || null, role: 'anonymous' });
           sendJson(res, 400, { erro: 'Informe o usuário e a senha.' });
           return true;
         }
 
         const user = appDb.authenticateUser(username, password);
         if (!user) {
+          auditCtx.setActor({ username, role: 'anonymous' });
           sendJson(res, 401, { erro: 'Usuário ou senha inválidos (ou conta desativada).' });
           return true;
         }
 
+        auditCtx.setActor(user);
         const token = signAuthToken({ id: user.id, username: user.username, role: user.role });
         setAuthCookie(res, token);
         sendJson(res, 200, { user, token });
@@ -491,6 +509,17 @@ export function createApiHandler(
 
       // 3. Auth: Logout
       if (pathname === '/api/auth/logout' && method === 'POST') {
+        let logoutUser: PublicUser | null = null;
+        try {
+          logoutUser = getAuthenticatedUser(req, appDb, urlObj);
+        } catch {
+          logoutUser = null;
+        }
+        if (logoutUser) {
+          auditCtx.setActor(logoutUser);
+        } else {
+          auditCtx.setActor({ role: 'anonymous' });
+        }
         clearAuthCookie(res);
         sendJson(res, 200, { ok: true });
         return true;
@@ -509,6 +538,16 @@ export function createApiHandler(
 
       // 4.05 Rotas públicas de compartilhamento (/api/share/*) — protegidas pela whitelist de IP, SEM login obrigatório
       if (pathname.startsWith('/api/share/')) {
+        try {
+          const shareSessionUser = getAuthenticatedUser(req, appDb);
+          if (shareSessionUser) {
+            auditCtx.setActor(shareSessionUser);
+          } else {
+            auditCtx.setActor({ role: 'anonymous' });
+          }
+        } catch {
+          auditCtx.setActor({ role: 'anonymous' });
+        }
         const shareRest = pathname.slice('/api/share/'.length);
         const shareParts = shareRest.split('/').filter(Boolean);
         let rawToken = '';
@@ -627,6 +666,9 @@ export function createApiHandler(
             });
             return true;
           }
+
+          auditCtx.setResource({ type: link.resourceType, id: link.resourceId });
+          auditCtx.mergeMetadata({ linkId: link.id, mode: link.mode });
 
           const canonicalIp = getCanonicalClientIp(req);
           const displayIp = getDisplayClientIp(req);
@@ -1080,6 +1122,7 @@ export function createApiHandler(
         sendJson(res, 401, { erro: 'Sessão expirada ou não autenticada. Faça login novamente.' });
         return true;
       }
+      auditCtx.setActor(currentUser);
 
       // 4.08 Resumo do Dashboard Inicial (/api/dashboard/summary)
       if (pathname === '/api/dashboard/summary' && method === 'GET') {
@@ -1155,6 +1198,12 @@ export function createApiHandler(
             role,
             supervisorId: body.supervisorId || null,
           });
+          auditCtx.setResource({
+            type: 'user',
+            id: created.id,
+            label: `${created.displayName} (@${created.username})`,
+          });
+          auditCtx.mergeMetadata({ role: created.role, supervisorId: created.supervisorId });
           sendJson(res, 201, { user: created });
         } catch (err: any) {
           sendJson(res, 400, { erro: err.message || 'Erro ao criar usuário.' });
@@ -1183,6 +1232,16 @@ export function createApiHandler(
               active: body.active,
               password: body.password,
             });
+            auditCtx.setResource({
+              type: 'user',
+              id: updated.id,
+              label: `${updated.displayName} (@${updated.username})`,
+            });
+            auditCtx.mergeMetadata({
+              role: updated.role,
+              active: updated.active,
+              passwordChanged: Boolean(body.password),
+            });
             sendJson(res, 200, { user: updated });
           } catch (err: any) {
             sendJson(res, 400, { erro: err.message || 'Erro ao atualizar conta.' });
@@ -1195,7 +1254,13 @@ export function createApiHandler(
             sendJson(res, 400, { erro: 'Você não pode excluir sua própria conta logada.' });
             return true;
           }
+          const targetUser = appDb.getUserById(targetUserId);
           appDb.deleteUser(targetUserId);
+          auditCtx.setResource({
+            type: 'user',
+            id: targetUserId,
+            label: targetUser ? `${targetUser.displayName} (@${targetUser.username})` : targetUserId,
+          });
           sendJson(res, 200, { ok: true });
           return true;
         }
@@ -1230,6 +1295,9 @@ export function createApiHandler(
           finalTitle = formatOperatorReportTitle(currentUser, displayDate, displayTime);
         }
 
+        const existedBefore = Boolean(body.id && appDb.getReportById(String(body.id)));
+        auditCtx.markAutosaveExisted(existedBefore);
+
         const saved = appDb.upsertReport(currentUser, {
           id: body.id ? String(body.id) : undefined,
           title: finalTitle,
@@ -1246,6 +1314,8 @@ export function createApiHandler(
           periodSummary: String(body.periodSummary || 'Sem tarefas'),
           note: body.note ? String(body.note) : undefined,
         });
+        auditCtx.setResource({ type: 'report', id: saved.id, label: saved.title });
+        auditCtx.mergeMetadata({ templateId: saved.templateId, taskCount: saved.taskCount });
         sendJson(res, 200, { report: saved });
         return true;
       }
@@ -1271,6 +1341,7 @@ export function createApiHandler(
           const body = await readJsonBody(req);
           try {
             const updated = appDb.renameReport(reportId, String(body.title || ''), currentUser);
+            auditCtx.setResource({ type: 'report', id: updated.id, label: updated.title });
             sendJson(res, 200, { report: updated });
           } catch (err: any) {
             sendJson(res, 403, { erro: err.message || 'Erro ao renomear relatório.' });
@@ -1283,7 +1354,9 @@ export function createApiHandler(
             sendJson(res, 403, { erro: 'Apenas o Admin pode excluir relatórios do histórico.' });
             return true;
           }
+          const existingReport = appDb.getReportById(reportId);
           appDb.deleteReport(reportId);
+          auditCtx.setResource({ type: 'report', id: reportId, label: existingReport?.title ?? null });
           sendJson(res, 200, { ok: true });
           return true;
         }
@@ -1435,7 +1508,9 @@ export function createApiHandler(
           }
           if (pathname === '/api/senhas/equipes' && method === 'PUT') {
             const body = await readJsonBody(req);
-            sendJson(res, 200, { equipes: senhas.salvarEquipes(body?.equipes, quem) });
+            const equipes = senhas.salvarEquipes(body?.equipes, quem);
+            auditCtx.mergeMetadata({ quantidadeEquipes: equipes.length });
+            sendJson(res, 200, { equipes });
             return true;
           }
           if (pathname === '/api/senhas/funcionarios' && method === 'GET') {
@@ -1447,7 +1522,9 @@ export function createApiHandler(
               de: /^\d{4}-\d{2}-\d{2}$/.test(q.get('de') ?? '') ? q.get('de')! : undefined,
               ate: /^\d{4}-\d{2}-\d{2}$/.test(q.get('ate') ?? '') ? q.get('ate')! : undefined,
             } as const;
-            sendJson(res, 200, { fichas: senhas.listar(filtros, quem), progresso: senhas.progresso() });
+            const fichas = senhas.listar(filtros, quem);
+            auditCtx.mergeMetadata({ equipe: filtros.equipe ?? null, status: filtros.status ?? null, totalFichas: fichas.length });
+            sendJson(res, 200, { fichas, progresso: senhas.progresso() });
             return true;
           }
           if (pathname === '/api/senhas/progresso' && method === 'GET') {
@@ -1456,32 +1533,44 @@ export function createApiHandler(
           }
           if (pathname === '/api/senhas/funcionarios' && method === 'POST') {
             const body = await readJsonBody(req);
-            sendJson(res, 201, { ficha: senhas.cadastrar(body ?? {}, quem) });
+            auditCtx.mergeMetadata(sanitizeSenhasRequestMetadata(body));
+            const ficha = senhas.cadastrar(body ?? {}, quem);
+            auditCtx.setResource({ type: 'senhas_funcionario', id: ficha.id, label: ficha.nome });
+            sendJson(res, 201, { ficha });
             return true;
           }
           const acao = pathname.match(/^\/api\/senhas\/funcionarios\/([^/]+)\/([^/]+)\/(gerar|status)$/);
           if (acao && method === 'POST') {
             const [, id, sistema, tipo] = acao;
+            auditCtx.setResource({ type: 'senhas_funcionario', id });
             if (tipo === 'gerar') {
+              auditCtx.mergeMetadata({ sistema });
               sendJson(res, 200, { ficha: senhas.gerarOutra(id, sistema, quem) });
             } else {
               const body = await readJsonBody(req);
+              auditCtx.mergeMetadata(sanitizeSenhasRequestMetadata({ sistema, status: body?.status }));
               sendJson(res, 200, { ficha: senhas.marcar(id, sistema, body?.status, quem) });
             }
             return true;
           }
           if (pathname === '/api/senhas/modelo/gerou' && method === 'POST') {
-            senhas.registrarGeracaoNoModelo((await readJsonBody(req)) ?? {}, quem);
+            const body = (await readJsonBody(req)) ?? {};
+            auditCtx.mergeMetadata(sanitizeSenhasRequestMetadata(body));
+            senhas.registrarGeracaoNoModelo(body, quem);
             sendJson(res, 200, { ok: true });
             return true;
           }
           if (pathname === '/api/senhas/copias' && method === 'POST') {
-            senhas.registrarCopia((await readJsonBody(req)) ?? {}, quem);
+            const body = (await readJsonBody(req)) ?? {};
+            auditCtx.mergeMetadata(sanitizeSenhasRequestMetadata(body));
+            senhas.registrarCopia(body, quem);
             sendJson(res, 200, { ok: true });
             return true;
           }
           if (pathname === '/api/senhas/encerrar-lote' && method === 'POST') {
-            sendJson(res, 200, senhas.encerrarLote(quem));
+            const encerrado = senhas.encerrarLote(quem);
+            auditCtx.mergeMetadata({ encerrados: encerrado.encerrados });
+            sendJson(res, 200, encerrado);
             return true;
           }
           if (pathname === '/api/senhas/auditoria' && method === 'GET') {
@@ -1876,7 +1965,8 @@ export function createApiHandler(
               mimeType: contentTypeHeader,
               sizeBytes: size,
             });
-
+            auditCtx.setResource({ type: 'file', id: file.id, label: file.name });
+            auditCtx.mergeMetadata({ folderId: file.folderId, sizeBytes: file.sizeBytes, mimeType: file.mimeType });
             sendJson(res, 201, { file });
           } catch (err: any) {
             try {
@@ -1908,6 +1998,8 @@ export function createApiHandler(
           }
 
           const safeFilename = encodeURIComponent(file.name || file.originalName);
+          auditCtx.setResource({ type: 'file', id: file.id, label: file.name || file.originalName });
+          auditCtx.mergeMetadata({ sizeBytes: file.sizeBytes, mimeType: file.mimeType });
           res.statusCode = 200;
           res.setHeader('Content-Type', file.mimeType || 'application/octet-stream');
           res.setHeader('Content-Length', String(file.sizeBytes));
@@ -1936,6 +2028,8 @@ export function createApiHandler(
           }
 
           const safeFilename = encodeURIComponent(file.name || file.originalName);
+          auditCtx.setResource({ type: 'file', id: file.id, label: file.name || file.originalName });
+          auditCtx.mergeMetadata({ sizeBytes: file.sizeBytes, mimeType: file.mimeType });
           res.statusCode = 200;
           res.setHeader('Content-Type', file.mimeType || 'application/octet-stream');
           res.setHeader('Content-Length', String(file.sizeBytes));
@@ -2325,6 +2419,16 @@ export function createApiHandler(
         }
         try {
           const created = appDb.createShareLink(currentUser, validation.sanitized);
+          auditCtx.setResource({
+            type: 'share_link',
+            id: created.link.id,
+            label: `${validation.sanitized.resourceType}:${validation.sanitized.resourceId}`,
+          });
+          auditCtx.mergeMetadata({
+            mode: validation.sanitized.mode,
+            resourceType: validation.sanitized.resourceType,
+            resourceId: validation.sanitized.resourceId,
+          });
           sendJson(res, 201, created);
         } catch (err: any) {
           if (err instanceof ShareOperationError) {
@@ -2375,6 +2479,11 @@ export function createApiHandler(
         }
         try {
           const link = appDb.revokeShareLink(currentUser, linkId);
+          auditCtx.setResource({
+            type: 'share_link',
+            id: link.id,
+            label: `${link.resourceType}:${link.resourceId}`,
+          });
           sendJson(res, 200, { ok: true, link });
         } catch (err: any) {
           if (err instanceof ShareOperationError) {
@@ -2432,11 +2541,30 @@ export function createApiHandler(
             pngBuffer,
             note: body?.note,
           });
+          auditCtx.setResource({
+            type: 'cracha',
+            id: result.file?.id ?? null,
+            label: String(body?.name || '').trim() || null,
+          });
           sendJson(res, 201, result);
         } catch (err: any) {
           sendJson(res, getErrorStatus(err, 400), { erro: err.message || 'Erro ao salvar crachá.' });
         }
         return true;
+      }
+
+      if (pathname === '/api/audit' || pathname.startsWith('/api/audit/')) {
+        return handleAuditRoutes({
+          req,
+          res,
+          urlObj,
+          pathname,
+          method,
+          currentUser,
+          appDb,
+          sendJson,
+          auditCtx,
+        });
       }
 
       if (pathname === '/api/resource-links' || pathname.startsWith('/api/resource-links/')) {
