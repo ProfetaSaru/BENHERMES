@@ -10,6 +10,13 @@ import {
   syncTaskFromDemand,
 } from './taskDemandSync.ts';
 import {
+  attachResourceLinksToDemands,
+  attachResourceLinksToPops,
+  attachResourceLinksToScheduleItems,
+  deleteResourceLinksForEntity,
+  ensureResourceLinksSchema,
+} from './resourceLinks.ts';
+import {
   ACTIVITY_QUALIFICATIONS,
   DAILY_MOOD_STATUSES,
   DEFAULT_KANBAN_BOARD_ID,
@@ -492,6 +499,7 @@ export class GestaoDb {
         ON gestao_demands(in_kanban, kanban_board_id, kanban_column, kanban_order);
     `);
     this.seedDefaultKanbanBoard();
+    ensureResourceLinksSchema(this.db);
   }
 
   private migrateGestaoDemandsIfNeeded(): void {
@@ -858,7 +866,8 @@ export class GestaoDb {
     sql += ` ORDER BY d.updated_at DESC, d.created_at DESC`;
 
     const rows = this.db.prepare(sql).all(...params) as any[];
-    return rows.map((r) => this.mapDemandRow(actor, r));
+    const mapped = rows.map((r) => this.mapDemandRow(actor, r));
+    return attachResourceLinksToDemands(this.db, actor, mapped);
   }
 
   public createDemand(actor: PublicUser, input: CreateDemandInput): GestaoDemand {
@@ -986,7 +995,8 @@ export class GestaoDb {
 
       const inserted = this.getDemandRowById(id)!;
       syncTaskFromDemand(this.db, inserted);
-      return this.mapDemandRow(actor, this.getDemandRowById(id)!);
+      const demand = this.mapDemandRow(actor, this.getDemandRowById(id)!);
+      return attachResourceLinksToDemands(this.db, actor, [demand])[0];
     });
   }
 
@@ -1210,7 +1220,8 @@ export class GestaoDb {
 
       const updated = this.getDemandRowById(id)!;
       syncTaskFromDemand(this.db, updated);
-      return this.mapDemandRow(actor, this.getDemandRowById(id)!);
+      const demand = this.mapDemandRow(actor, this.getDemandRowById(id)!);
+      return attachResourceLinksToDemands(this.db, actor, [demand])[0];
     });
   }
 
@@ -1318,7 +1329,8 @@ export class GestaoDb {
 
       const updated = this.getDemandRowById(id)!;
       syncTaskFromDemand(this.db, updated);
-      return this.mapDemandRow(actor, this.getDemandRowById(id)!);
+      const demand = this.mapDemandRow(actor, this.getDemandRowById(id)!);
+      return attachResourceLinksToDemands(this.db, actor, [demand])[0];
     });
   }
 
@@ -1333,6 +1345,10 @@ export class GestaoDb {
       throw new GestaoOperationError(403, 'Você não tem permissão para excluir esta demanda.');
     }
     runInTransaction(this.db, () => {
+      deleteResourceLinksForEntity(this.db, 'demand', id);
+      if (existing.task_id) {
+        deleteResourceLinksForEntity(this.db, 'task', existing.task_id);
+      }
       deleteSyncedTaskForDemand(this.db, id);
       this.db.prepare(`DELETE FROM gestao_demands WHERE id = ?`).run(id);
     });
@@ -1437,7 +1453,8 @@ export class GestaoDb {
     sql += ` ORDER BY p.updated_at DESC, p.created_at DESC`;
 
     const rows = this.db.prepare(sql).all(...params) as any[];
-    return rows.map((r) => this.mapPopRow(actor, r));
+    const mapped = rows.map((r) => this.mapPopRow(actor, r));
+    return attachResourceLinksToPops(this.db, actor, mapped);
   }
 
   public createPop(actor: PublicUser, input: CreatePopInput): GestaoPop {
@@ -1482,7 +1499,8 @@ export class GestaoDb {
         now
       );
 
-    return this.mapPopRow(actor, this.getPopRowById(id)!);
+    const pop = this.mapPopRow(actor, this.getPopRowById(id)!);
+    return attachResourceLinksToPops(this.db, actor, [pop])[0];
   }
 
   public updatePop(id: string, actor: PublicUser, input: UpdatePopInput): GestaoPop {
@@ -1560,7 +1578,8 @@ export class GestaoDb {
         id
       );
 
-    return this.mapPopRow(actor, this.getPopRowById(id)!);
+    const pop = this.mapPopRow(actor, this.getPopRowById(id)!);
+    return attachResourceLinksToPops(this.db, actor, [pop])[0];
   }
 
   public deletePop(id: string, actor: PublicUser): void {
@@ -1573,7 +1592,10 @@ export class GestaoDb {
     if (!perms.canDelete) {
       throw new GestaoOperationError(403, 'Você não tem permissão para excluir este POP.');
     }
-    this.db.prepare(`DELETE FROM gestao_pops WHERE id = ?`).run(id);
+    runInTransaction(this.db, () => {
+      deleteResourceLinksForEntity(this.db, 'pop', id);
+      this.db.prepare(`DELETE FROM gestao_pops WHERE id = ?`).run(id);
+    });
   }
 
   // ==================== SCHEDULE ITEMS ====================
@@ -1703,7 +1725,8 @@ export class GestaoDb {
     sql += ` ORDER BY s.date ASC, s.order_index ASC, s.created_at ASC`;
 
     const rows = this.db.prepare(sql).all(...params) as any[];
-    return rows.map((r) => this.mapScheduleRow(actor, r));
+    const mapped = rows.map((r) => this.mapScheduleRow(actor, r));
+    return attachResourceLinksToScheduleItems(this.db, actor, mapped);
   }
 
   public createScheduleItem(actor: PublicUser, input: CreateScheduleItemInput): GestaoScheduleItem {
@@ -1813,7 +1836,8 @@ export class GestaoDb {
         now
       );
 
-    return this.mapScheduleRow(actor, this.getScheduleRowById(id)!);
+    const item = this.mapScheduleRow(actor, this.getScheduleRowById(id)!);
+    return attachResourceLinksToScheduleItems(this.db, actor, [item])[0];
   }
 
   public updateScheduleItem(
@@ -1961,7 +1985,8 @@ export class GestaoDb {
         id
       );
 
-    return this.mapScheduleRow(actor, this.getScheduleRowById(id)!);
+    const item = this.mapScheduleRow(actor, this.getScheduleRowById(id)!);
+    return attachResourceLinksToScheduleItems(this.db, actor, [item])[0];
   }
 
   public deleteScheduleItem(id: string, actor: PublicUser): void {
@@ -1974,7 +1999,10 @@ export class GestaoDb {
     if (!perms.canDelete) {
       throw new GestaoOperationError(403, 'Você não tem permissão para excluir esta atividade.');
     }
-    this.db.prepare(`DELETE FROM gestao_schedule_items WHERE id = ?`).run(id);
+    runInTransaction(this.db, () => {
+      deleteResourceLinksForEntity(this.db, 'schedule_item', id);
+      this.db.prepare(`DELETE FROM gestao_schedule_items WHERE id = ?`).run(id);
+    });
   }
 
   // ==================== DAILY REPORTS ====================

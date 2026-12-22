@@ -19,6 +19,7 @@ import {
   type KanbanColumnColor,
   type KanbanColumnId,
 } from '../src/types/gestao.ts';
+import { migrateTaskResourceLinksToDemand } from './resourceLinks.ts';
 
 export class TaskSyncError extends Error {
   public readonly statusCode: number;
@@ -291,6 +292,7 @@ export function backfillTaskDemandSync(db: DatabaseSync): void {
         );
       }
       linkTaskStmt.run(demandId, task.id);
+      migrateTaskResourceLinksToDemand(db, task.id, demandId);
     }
 
     // Passo 2: gestao_demands elegíveis sem tarefa vinculada -> assigned_tasks

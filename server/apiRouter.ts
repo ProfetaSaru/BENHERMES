@@ -12,6 +12,7 @@ import {
   type StoredShareLinkRow,
 } from './db.ts';
 import { handleGestaoRoutes } from './gestaoRoutes.ts';
+import { handleResourceLinksRoutes } from './resourceLinksRoutes.ts';
 import { buildDashboardSummary } from './dashboardService.ts';
 import {
   isValidTaskStatus,
@@ -2436,6 +2437,20 @@ export function createApiHandler(
           sendJson(res, getErrorStatus(err, 400), { erro: err.message || 'Erro ao salvar crachá.' });
         }
         return true;
+      }
+
+      if (pathname === '/api/resource-links' || pathname.startsWith('/api/resource-links/')) {
+        return handleResourceLinksRoutes({
+          req,
+          res,
+          urlObj,
+          pathname,
+          method,
+          currentUser,
+          appDb,
+          readJsonBody,
+          sendJson,
+        });
       }
 
       if (pathname === '/api/gestao' || pathname.startsWith('/api/gestao/')) {
