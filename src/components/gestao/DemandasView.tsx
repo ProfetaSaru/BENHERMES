@@ -21,6 +21,13 @@ import {
 import { AuthUser, ROLE_LABELS } from '../../types/auth';
 import { NotificationType } from '../../types/task';
 import {
+  buildResourceLinkKey,
+  type OnOpenResourceOrigin,
+  type PendingResourceLinkDraft,
+  type ResourceLinkSummary,
+  type ResourceLinkType,
+} from '../../types/resourceLinks';
+import {
   CreateDemandInput,
   DEFAULT_KANBAN_BOARD_ID,
   DEMAND_DIFFICULTIES,
@@ -45,6 +52,7 @@ import {
 import {
   DemandSortField,
   SortDirection,
+  attachDraftResourceLinks,
   filterDemands,
   findDemandKanbanLocation,
   formatIsoToBr,
@@ -55,6 +63,7 @@ import {
 } from '../../utils/gestao';
 import { Button } from '../common/Button';
 import { Modal } from '../common/Modal';
+import { ResourceLinksSection } from '../links/ResourceLinksSection';
 
 export interface DemandasViewProps {
   currentUser: AuthUser;
@@ -71,6 +80,8 @@ export interface DemandasViewProps {
   onOpenInKanban: (demand: GestaoDemand) => void;
   onMoveToKanban: (demand: GestaoDemand, boardId: string, columnId: string) => Promise<void>;
   onAddToSchedule: (demand: GestaoDemand, targetDate: string, targetUserId?: string) => Promise<void>;
+  onOpenResourceOrigin?: OnOpenResourceOrigin;
+  onDemandLinksChanged?: (demandId: string, links: ResourceLinkSummary[]) => void;
   onNotify: (message: string, type?: NotificationType) => void;
 }
 
@@ -120,6 +131,8 @@ export const DemandasView: React.FC<DemandasViewProps> = ({
   onOpenInKanban,
   onMoveToKanban,
   onAddToSchedule,
+  onOpenResourceOrigin,
+  onDemandLinksChanged,
   onNotify,
 }) => {
   const todayIso = useMemo(() => getTodayIso(), []);
@@ -141,6 +154,7 @@ export const DemandasView: React.FC<DemandasViewProps> = ({
   // Modal de criação/edição
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingDemand, setEditingDemand] = useState<GestaoDemand | null>(null);
+  const [draftLinks, setDraftLinks] = useState<PendingResourceLinkDraft[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [formState, setFormState] = useState<DemandFormState>({
@@ -262,6 +276,7 @@ export const DemandasView: React.FC<DemandasViewProps> = ({
       : 'todo';
 
     setEditingDemand(null);
+    setDraftLinks([]);
     setFormError(null);
     setFormState({
       title: '',
@@ -293,6 +308,7 @@ export const DemandasView: React.FC<DemandasViewProps> = ({
       : demand.kanbanColumn || 'todo';
 
     setEditingDemand(demand);
+    setDraftLinks([]);
     setFormError(null);
     setFormState({
       title: demand.title,
@@ -373,7 +389,7 @@ export const DemandasView: React.FC<DemandasViewProps> = ({
         });
         onNotify('Demanda atualizada com sucesso.', 'success');
       } else {
-        await onCreateDemand({
+        const created = await onCreateDemand({
           title: trimmedTitle,
           description: formState.description.trim(),
           difficulty: formState.difficulty,
@@ -392,7 +408,28 @@ export const DemandasView: React.FC<DemandasViewProps> = ({
               }
             : {}),
         });
-        onNotify('Demanda criada com sucesso.', 'success');
+        if (draftLinks.length > 0) {
+          const { attachedLinks, failedCount } = await attachDraftResourceLinks(
+            'demand',
+            created.id,
+            draftLinks,
+            created.resourceLinks ?? []
+          );
+          if (attachedLinks.length > 0) {
+            onDemandLinksChanged?.(created.id, attachedLinks);
+          }
+          setDraftLinks([]);
+          if (failedCount > 0) {
+            onNotify(
+              `Demanda criada, mas ${failedCount} referência(s) não puderam ser vinculadas.`,
+              'error'
+            );
+          } else {
+            onNotify('Demanda criada com sucesso.', 'success');
+          }
+        } else {
+          onNotify('Demanda criada com sucesso.', 'success');
+        }
       }
       setIsFormOpen(false);
     } catch (err) {
@@ -497,6 +534,31 @@ export const DemandasView: React.FC<DemandasViewProps> = ({
   const editingAssigneeMissing =
     Boolean(editingDemand?.assignedUserId) &&
     !assignableUsers.some((u) => u.id === editingDemand?.assignedUserId);
+
+  const liveEditingDemand = useMemo(
+    () =>
+      editingDemand
+        ? demands.find((d) => d.id === editingDemand.id) ?? editingDemand
+        : null,
+    [editingDemand, demands]
+  );
+
+  const handleAddDraftLink = (draft: PendingResourceLinkDraft) => {
+    const key = buildResourceLinkKey(draft.resourceType, draft.resourceId);
+    setDraftLinks((prev) =>
+      prev.some((item) => buildResourceLinkKey(item.resourceType, item.resourceId) === key)
+        ? prev
+        : [...prev, draft]
+    );
+  };
+
+  const handleRemoveDraftLink = (resourceType: ResourceLinkType, resourceId: string) => {
+    setDraftLinks((prev) =>
+      prev.filter(
+        (item) => !(item.resourceType === resourceType && item.resourceId === resourceId)
+      )
+    );
+  };
 
   const selectedFormBoard = useMemo(
     () =>
@@ -972,6 +1034,17 @@ export const DemandasView: React.FC<DemandasViewProps> = ({
                     ))}
                   </div>
                 )}
+
+                <ResourceLinksSection
+                  entityType="demand"
+                  entityId={demand.id}
+                  links={demand.resourceLinks}
+                  canAdd={demand.canEdit}
+                  currentUser={currentUser}
+                  onLinksChanged={(links) => onDemandLinksChanged?.(demand.id, links)}
+                  onOpenOrigin={onOpenResourceOrigin}
+                  onNotify={onNotify}
+                />
               </article>
             );
           })}
@@ -1295,6 +1368,44 @@ export const DemandasView: React.FC<DemandasViewProps> = ({
                     </div>
                   </>
                 )}
+
+                <div
+                  className="gestao-form-field gestao-form-field-full"
+                  onKeyDown={(e) => {
+                    if (
+                      e.key === 'Enter' &&
+                      (e.target as HTMLElement | null)?.classList.contains('rl-search-input')
+                    ) {
+                      e.preventDefault();
+                    }
+                  }}
+                >
+                  {liveEditingDemand ? (
+                    <ResourceLinksSection
+                      entityType="demand"
+                      entityId={liveEditingDemand.id}
+                      links={liveEditingDemand.resourceLinks}
+                      canAdd={liveEditingDemand.canEdit}
+                      currentUser={currentUser}
+                      onLinksChanged={(links) =>
+                        onDemandLinksChanged?.(liveEditingDemand.id, links)
+                      }
+                      onOpenOrigin={onOpenResourceOrigin}
+                      onNotify={onNotify}
+                    />
+                  ) : (
+                    <ResourceLinksSection
+                      entityType="demand"
+                      draftLinks={draftLinks}
+                      canAdd={true}
+                      currentUser={currentUser}
+                      onAddDraft={handleAddDraftLink}
+                      onRemoveDraft={handleRemoveDraftLink}
+                      onOpenOrigin={onOpenResourceOrigin}
+                      onNotify={onNotify}
+                    />
+                  )}
+                </div>
               </div>
 
               <div className="gestao-modal-actions">

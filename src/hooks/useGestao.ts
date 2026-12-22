@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiRequest } from '../utils/apiClient';
 import { getMonthKeyFromIso, getTodayIso } from '../utils/gestao';
+import type { ResourceLinkSummary } from '../types/resourceLinks';
 import type {
   CreateDemandInput,
   CreateKanbanBoardInput,
@@ -81,6 +82,11 @@ export interface UseGestaoReturn {
   deleteScheduleItem: (id: string) => Promise<void>;
   upsertDailyReport: (input: UpsertDailyReportInput) => Promise<GestaoDailyReport>;
   deleteDailyReport: (id: string) => Promise<void>;
+  setEntityResourceLinks: (
+    entityType: 'demand' | 'pop' | 'schedule_item',
+    entityId: string,
+    links: ResourceLinkSummary[]
+  ) => void;
 }
 
 export function useGestao(
@@ -506,6 +512,34 @@ export function useGestao(
     }
   }, []);
 
+  const setEntityResourceLinks = useCallback(
+    (
+      entityType: 'demand' | 'pop' | 'schedule_item',
+      entityId: string,
+      links: ResourceLinkSummary[]
+    ) => {
+      if (entityType === 'demand') {
+        setDemands((prev) =>
+          prev.map((d) => (d.id === entityId ? { ...d, resourceLinks: links } : d))
+        );
+        onDemandsChangedRef.current?.();
+        return;
+      }
+      if (entityType === 'pop') {
+        setPops((prev) =>
+          prev.map((p) => (p.id === entityId ? { ...p, resourceLinks: links } : p))
+        );
+        return;
+      }
+      if (entityType === 'schedule_item') {
+        setScheduleItems((prev) =>
+          prev.map((s) => (s.id === entityId ? { ...s, resourceLinks: links } : s))
+        );
+      }
+    },
+    []
+  );
+
   return {
     demands,
     pops,
@@ -543,5 +577,6 @@ export function useGestao(
     deleteScheduleItem,
     upsertDailyReport,
     deleteDailyReport,
+    setEntityResourceLinks,
   };
 }
