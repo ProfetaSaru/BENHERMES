@@ -46,6 +46,7 @@ describe('RBAC e Visibilidade de Abas por Perfil', () => {
       'arquivos',
       'historico',
       'usuarios',
+      'auditoria',
       'configuracoes',
     ]);
     expect(canSeeTool('admin', 'gestao')).toBe(true);
@@ -93,10 +94,10 @@ describe('RBAC e Visibilidade de Abas por Perfil', () => {
     expect(canCreateTasks('operador')).toBe(false);
   });
 
-  it('restringe Escala, URA, Ranking, Bases, Crachás e Usuários exclusivamente para Admin e padroniza os badges', () => {
-    expect(ADMIN_ONLY_TOOL_IDS).toEqual(['usuarios', 'escala', 'relatorio-ura', 'ranking', 'bases', 'crachas']);
+  it('restringe Escala, URA, Ranking, Bases, Crachás, Usuários e Auditoria exclusivamente para Admin e padroniza os badges', () => {
+    expect(ADMIN_ONLY_TOOL_IDS).toEqual(['usuarios', 'auditoria', 'escala', 'relatorio-ura', 'ranking', 'bases', 'crachas']);
 
-    for (const toolId of ['escala', 'relatorio-ura', 'ranking', 'bases', 'crachas'] as const) {
+    for (const toolId of ['auditoria', 'escala', 'relatorio-ura', 'ranking', 'bases', 'crachas'] as const) {
       expect(canSeeTool('admin', toolId)).toBe(true);
       expect(canSeeTool('gerente', toolId)).toBe(false);
       expect(canSeeTool('supervisor', toolId)).toBe(false);
@@ -104,7 +105,7 @@ describe('RBAC e Visibilidade de Abas por Perfil', () => {
     }
 
     const adminItems = getNavigationItems(0, 0, 'admin');
-    for (const toolId of ['escala', 'relatorio-ura', 'ranking', 'bases', 'crachas'] as const) {
+    for (const toolId of ['auditoria', 'escala', 'relatorio-ura', 'ranking', 'bases', 'crachas'] as const) {
       const item = adminItems.find((i) => i.id === toolId);
       expect(item).toBeDefined();
       expect(item?.badge).toBe('Admin');
@@ -121,6 +122,7 @@ describe('RBAC e Visibilidade de Abas por Perfil', () => {
     expect(defaultIds).not.toContain('bases');
     expect(defaultIds).not.toContain('crachas');
     expect(defaultIds).not.toContain('usuarios');
+    expect(defaultIds).not.toContain('auditoria');
   });
 
   it('restringe modelos de relatórios para operador exclusivamente para atividades e tma', () => {
