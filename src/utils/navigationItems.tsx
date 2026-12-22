@@ -14,6 +14,7 @@ import {
   Database,
   IdCard,
   Layers,
+  ShieldCheck,
 } from 'lucide-react';
 import { NavigationItem } from '../types/navigation';
 import { canSeeTool, UserRole } from '../types/auth';
@@ -191,6 +192,18 @@ export const getNavigationItems = (
       badgeVariant: 'primary',
       isReady: true,
       icon: <Users size={20} />,
+    },
+    {
+      id: 'auditoria',
+      name: 'Auditoria',
+      fullName: 'Log Centralizado de Auditoria',
+      shortName: 'Auditoria',
+      description: 'Histórico centralizado e imutável de ações dos usuários com filtros avançados e exportação.',
+      category: 'sistema',
+      badge: 'Admin',
+      badgeVariant: 'primary',
+      isReady: true,
+      icon: <ShieldCheck size={20} />,
     },
     {
       id: 'configuracoes',

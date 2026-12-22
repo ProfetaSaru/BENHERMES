@@ -51,6 +51,9 @@ const ConfiguracoesHub = lazy(() =>
 const UsersManagementHub = lazy(() =>
   import('./components/users/UsersManagementHub').then((m) => ({ default: m.UsersManagementHub }))
 );
+const AuditLogHub = lazy(() =>
+  import('./components/audit/AuditLogHub').then((m) => ({ default: m.AuditLogHub }))
+);
 const NotesHub = lazy(() =>
   import('./components/notes/NotesHub').then((m) => ({ default: m.NotesHub }))
 );
@@ -855,6 +858,10 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
               ) : activeToolId === 'usuarios' && currentUser.role === 'admin' ? (
                 <main className="container" style={{ maxWidth: '1480px', padding: '0 16px', boxSizing: 'border-box', width: '100%' }}>
                   <UsersManagementHub currentUser={currentUser} onNotify={notify} />
+                </main>
+              ) : activeToolId === 'auditoria' && currentUser.role === 'admin' ? (
+                <main className="container" style={{ maxWidth: '1480px', padding: '0 16px', boxSizing: 'border-box', width: '100%' }}>
+                  <AuditLogHub onNotify={notify} />
                 </main>
               ) : activeToolId === 'configuracoes' ? (
                 <main className="container" style={{ maxWidth: '1100px', padding: '0 16px' }}>

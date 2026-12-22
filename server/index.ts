@@ -5,6 +5,8 @@ import { AppDatabase } from './db.ts';
 import { createApiHandler } from './apiRouter.ts';
 import { enforceIpWhitelist, getAllowedIpsFromEnv } from './ipFilter.ts';
 import { criarIntegracaoBenCalls } from './integracaoBenCalls.ts';
+import { recordDirectAuditEvent } from './auditLog.ts';
+import { getDisplayClientIp } from './shareGrant.ts';
 
 const PORT = Number(process.env.PORT || 3000);
 const DIST_DIR = path.resolve(process.cwd(), 'dist');
@@ -34,6 +36,30 @@ if (integracao.saidaAtiva) setInterval(() => void integracao.esvaziar(), 60_000)
 const server = http.createServer(async (req, res) => {
   // 1. Verifica a whitelist de IPs (IPv4 e CIDR IPv6 /48) antes de qualquer rota ou arquivo estático
   if (!enforceIpWhitelist(req, res)) {
+    try {
+      let blockedPath = '';
+      try {
+        blockedPath = new URL(req.url || '/', 'http://localhost').pathname;
+      } catch {
+        blockedPath = String(req.url || '/').split(/[?#]/)[0];
+      }
+      if (blockedPath === '/api' || blockedPath.startsWith('/api/')) {
+        recordDirectAuditEvent(appDb.db, {
+          actorRole: 'anonymous',
+          clientIp: getDisplayClientIp(req),
+          userAgent: typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : null,
+          method: (req.method || 'GET').toUpperCase(),
+          path: blockedPath,
+          module: 'security',
+          action: 'security.ip_blocked',
+          statusCode: 403,
+          outcome: 'denied',
+          summary: 'Acesso bloqueado pela whitelist de IP',
+        });
+      }
+    } catch (err) {
+      console.error('[BENHERMES][AUDIT] Falha ao auditar IP bloqueado:', err);
+    }
     return;
   }
 

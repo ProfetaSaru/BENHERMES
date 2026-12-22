@@ -18,7 +18,7 @@ export const ROLE_LABELS: Record<UserRole, string> = {
   operador: 'Operador',
 };
 
-export const ADMIN_ONLY_TOOL_IDS = ['usuarios', 'escala', 'relatorio-ura', 'ranking', 'bases', 'crachas'] as const;
+export const ADMIN_ONLY_TOOL_IDS = ['usuarios', 'auditoria', 'escala', 'relatorio-ura', 'ranking', 'bases', 'crachas'] as const;
 
 export function canAccessGestao(role: UserRole): boolean {
   return role === 'admin' || role === 'gerente' || role === 'supervisor';
