@@ -40,6 +40,8 @@ export interface FilesHubProps {
   onNotify: (message: string, type: 'success' | 'error' | '') => void;
   initialFolderId?: string | null;
   onInitialFolderConsumed?: () => void;
+  initialFileId?: string | null;
+  onInitialFileConsumed?: () => void;
 }
 const isProtectedFolder = (folder: SharedFolder | null | undefined): boolean =>
   Boolean(folder?.isSystem || folder?.systemKey?.toLowerCase() === 'crachas');
@@ -168,6 +170,8 @@ export const FilesHub: React.FC<FilesHubProps> = ({
   onNotify,
   initialFolderId,
   onInitialFolderConsumed,
+  initialFileId,
+  onInitialFileConsumed,
 }) => {
   const [currentFolderId, setCurrentFolderId] = useState<string | null>(initialFolderId ?? null);
   const [currentFolder, setCurrentFolder] = useState<SharedFolder | null>(null);
@@ -176,6 +180,9 @@ export const FilesHub: React.FC<FilesHubProps> = ({
   const [folders, setFolders] = useState<SharedFolder[]>([]);
   const [files, setFiles] = useState<SharedFile[]>([]);
   const [loading, setLoading] = useState(false);
+  const [lastLoadedKey, setLastLoadedKey] = useState<string | null>(null);
+  const pendingFileIdRef = useRef<string | null>(null);
+  const pendingFileFolderRef = useRef<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   // Drag and drop state
@@ -267,6 +274,7 @@ export const FilesHub: React.FC<FilesHubProps> = ({
         setFiles(res.files || []);
         setBreadcrumbs(res.breadcrumbs || [{ id: null, name: 'Início' }]);
         setCurrentFolder(res.currentFolder || null);
+        setLastLoadedKey(`${folderId ?? '__root__'}::${search.trim()}`);
       } catch (err: any) {
         onNotify(err.message || 'Erro ao carregar arquivos.', 'error');
       } finally {
@@ -276,12 +284,46 @@ export const FilesHub: React.FC<FilesHubProps> = ({
     [onNotify]
   );
   useEffect(() => {
+    if (initialFileId) {
+      const targetFolder = initialFolderId ?? null;
+      pendingFileIdRef.current = initialFileId;
+      pendingFileFolderRef.current = targetFolder;
+      setCurrentFolderId(targetFolder);
+      setSearchQuery('');
+      return;
+    }
+
     if (initialFolderId) {
       setCurrentFolderId(initialFolderId);
       setSearchQuery('');
       onInitialFolderConsumed?.();
     }
-  }, [initialFolderId, onInitialFolderConsumed]);
+  }, [initialFolderId, initialFileId, onInitialFolderConsumed]);
+
+  useEffect(() => {
+    const targetFileId = pendingFileIdRef.current;
+    if (!targetFileId || loading) return;
+
+    const expectedKey = `${pendingFileFolderRef.current ?? '__root__'}::`;
+    if (lastLoadedKey !== expectedKey) return;
+
+    pendingFileIdRef.current = null;
+    pendingFileFolderRef.current = null;
+
+    const found = files.find((f) => f.id === targetFileId);
+    if (found) {
+      const meta = getFileMeta(found.name, found.mimeType);
+      if (meta.previewable) {
+        setPreviewFile(found);
+      } else {
+        onNotify(`Arquivo "${found.name}" localizado na pasta atual.`, '');
+      }
+    } else {
+      onNotify('Não foi possível localizar o arquivo vinculado nesta pasta.', 'error');
+    }
+    onInitialFolderConsumed?.();
+    onInitialFileConsumed?.();
+  }, [files, loading, lastLoadedKey, onInitialFolderConsumed, onInitialFileConsumed, onNotify]);
   useEffect(() => {
     if (isInsideProtectedFolder) {
       dragCounterRef.current = 0;
