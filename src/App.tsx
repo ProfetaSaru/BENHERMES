@@ -21,6 +21,7 @@ import { Modal } from './components/common/Modal';
 import { NewReportChoiceModal } from './components/common/NewReportChoiceModal';
 import { Task, SavedReport, SaveReportParams } from './types/task';
 import { AuthUser, canSeeTool, isTemplateAllowedForRole, formatOperatorReportTitle } from './types/auth';
+import type { OpenResourceOriginTarget } from './types/resourceLinks';
 import { getNavigationItems } from './utils/navigationItems';
 import { renderTemplate } from './utils/markdownTemplateParser';
 import { apiRequest, setStoredAuthToken } from './utils/apiClient';
@@ -281,8 +282,47 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
   // Navegação e Layout
   const [activeToolId, setActiveToolId] = useState<string>('dashboard');
   const [filesInitialFolderId, setFilesInitialFolderId] = useState<string | null>(null);
+  const [filesInitialFileId, setFilesInitialFileId] = useState<string | null>(null);
+  const [notesInitialNoteId, setNotesInitialNoteId] = useState<string | null>(null);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
+
+  const handleConsumeFilesInitialFolder = useCallback(() => {
+    setFilesInitialFolderId(null);
+  }, []);
+
+  const handleConsumeFilesInitialFile = useCallback(() => {
+    setFilesInitialFileId(null);
+  }, []);
+
+  const handleConsumeNotesInitialNote = useCallback(() => {
+    setNotesInitialNoteId(null);
+  }, []);
+
+  const handleOpenResourceOrigin = useCallback(
+    (target: OpenResourceOriginTarget) => {
+      if (!currentUser) return;
+      if (target.resourceType === 'note') {
+        if (!canSeeTool(currentUser.role, 'anotacoes')) return;
+        setNotesInitialNoteId(target.resourceId);
+        setActiveToolId('anotacoes');
+        return;
+      }
+      if (!canSeeTool(currentUser.role, 'arquivos')) return;
+      if (target.resourceType === 'folder') {
+        setFilesInitialFileId(null);
+        setFilesInitialFolderId(target.folderId ?? target.resourceId);
+        setActiveToolId('arquivos');
+        return;
+      }
+      if (target.resourceType === 'file') {
+        setFilesInitialFolderId(target.folderId ?? null);
+        setFilesInitialFileId(target.resourceId);
+        setActiveToolId('arquivos');
+      }
+    },
+    [currentUser]
+  );
 
   // Garante que a aba ativa seja permitida para o perfil logado
   useEffect(() => {
@@ -770,7 +810,9 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
                     currentUser={currentUser}
                     onNotify={notify}
                     initialFolderId={filesInitialFolderId}
-                    onInitialFolderConsumed={() => setFilesInitialFolderId(null)}
+                    onInitialFolderConsumed={handleConsumeFilesInitialFolder}
+                    initialFileId={filesInitialFileId}
+                    onInitialFileConsumed={handleConsumeFilesInitialFile}
                   />
                 </main>
               ) : activeToolId === 'historico' ? (
@@ -797,6 +839,7 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
                         ? () => setActiveToolId('gestao')
                         : undefined
                     }
+                    onOpenResourceOrigin={handleOpenResourceOrigin}
                   />
                 </main>
               ) : activeToolId === 'anotacoes' ? (
@@ -805,6 +848,8 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
                     currentUser={currentUser}
                     onNotify={notify}
                     onUnreadCountChanged={refreshUnreadNotes}
+                    initialNoteId={notesInitialNoteId}
+                    onInitialNoteConsumed={handleConsumeNotesInitialNote}
                   />
                 </main>
               ) : activeToolId === 'usuarios' && currentUser.role === 'admin' ? (
@@ -843,6 +888,7 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
                     savedReports={savedReports}
                     onNotify={notify}
                     onDemandsChanged={refreshPendingAssignedTasks}
+                    onOpenResourceOrigin={handleOpenResourceOrigin}
                   />
                 </main>
               ) : activeToolId === 'crachas' && currentUser.role === 'admin' ? (

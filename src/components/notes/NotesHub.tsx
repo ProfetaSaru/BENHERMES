@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   StickyNote,
   Plus,
@@ -28,12 +28,16 @@ interface NotesHubProps {
   currentUser: AuthUser;
   onNotify?: (message: string, type?: 'success' | 'error' | 'info') => void;
   onUnreadCountChanged?: () => void;
+  initialNoteId?: string | null;
+  onInitialNoteConsumed?: () => void;
 }
 
 export const NotesHub: React.FC<NotesHubProps> = ({
   currentUser,
   onNotify,
   onUnreadCountChanged,
+  initialNoteId,
+  onInitialNoteConsumed,
 }) => {
   const [notes, setNotes] = useState<NoteItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -56,6 +60,7 @@ export const NotesHub: React.FC<NotesHubProps> = ({
   const [detailNote, setDetailNote] = useState<NoteItem | null>(null);
   const [noteToDelete, setNoteToDelete] = useState<NoteItem | null>(null);
   const [shareNote, setShareNote] = useState<NoteItem | null>(null);
+  const consumedNoteIdRef = useRef<string | null>(null);
 
   const fetchNotes = useCallback(async () => {
     try {
@@ -127,14 +132,56 @@ export const NotesHub: React.FC<NotesHubProps> = ({
     setIsEditorOpen(true);
   };
 
-  const handleOpenDetailModal = (note: NoteItem) => {
+  const handleOpenDetailModal = useCallback((note: NoteItem) => {
     setDetailNote(note);
     if (note.unreadCommentsCount > 0) {
       setNotes((prev) =>
         prev.map((n) => (n.id === note.id ? { ...n, unreadCommentsCount: 0 } : n))
       );
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    if (!initialNoteId) {
+      consumedNoteIdRef.current = null;
+      return;
+    }
+    if (isLoading || consumedNoteIdRef.current === initialNoteId) {
+      return;
+    }
+
+    consumedNoteIdRef.current = initialNoteId;
+    const found = notes.find((n) => n.id === initialNoteId);
+    if (found) {
+      handleOpenDetailModal(found);
+      onInitialNoteConsumed?.();
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await apiRequest<{ note: NoteItem }>(
+          `/api/notes/${encodeURIComponent(initialNoteId)}`
+        );
+        if (!cancelled && res.note) {
+          handleOpenDetailModal(res.note);
+        }
+      } catch (err: any) {
+        if (!cancelled) {
+          onNotify?.(err.message || 'Não foi possível abrir a anotação vinculada.', 'error');
+        }
+      } finally {
+        if (!cancelled) {
+          onInitialNoteConsumed?.();
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [initialNoteId, isLoading, notes, handleOpenDetailModal, onInitialNoteConsumed, onNotify]);
 
   const handleOpenEditModal = (note: NoteItem) => {
     setNoteToEdit(note);

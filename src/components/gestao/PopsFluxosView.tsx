@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import type { AuthUser } from '../../types/auth';
 import type { NotificationType } from '../../types/task';
+import type { OnOpenResourceOrigin, ResourceLinkSummary } from '../../types/resourceLinks';
 import {
   DEMAND_DIFFICULTY_LABELS,
   DEMAND_PRIORITY_LABELS,
@@ -50,6 +51,7 @@ import {
 } from '../../utils/popFlowLayout';
 import { Button } from '../common/Button';
 import { Modal } from '../common/Modal';
+import { ResourceLinksSection } from '../links/ResourceLinksSection';
 import { PopFlowDiagram } from './PopFlowDiagram';
 import {
   PopFlowStudioSidebar,
@@ -65,6 +67,8 @@ export interface PopsFluxosViewProps {
   onCreatePop: (input: CreatePopInput) => Promise<GestaoPop>;
   onUpdatePop: (id: string, input: UpdatePopInput) => Promise<GestaoPop>;
   onDeletePop: (id: string) => Promise<void>;
+  onOpenResourceOrigin?: OnOpenResourceOrigin;
+  onPopLinksChanged?: (popId: string, links: ResourceLinkSummary[]) => void;
   onNotify: (message: string, type?: NotificationType) => void;
 }
 
@@ -243,6 +247,8 @@ export const PopsFluxosView: React.FC<PopsFluxosViewProps> = ({
   onCreatePop,
   onUpdatePop,
   onDeletePop,
+  onOpenResourceOrigin,
+  onPopLinksChanged,
   onNotify,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
@@ -296,7 +302,14 @@ export const PopsFluxosView: React.FC<PopsFluxosViewProps> = ({
       if (areaFilter !== 'all' && pop.area.trim() !== areaFilter) return false;
       if (categoryFilter !== 'all' && pop.category.trim() !== categoryFilter) return false;
       if (q) {
-        const haystack = [pop.code, pop.title, pop.area, pop.category, pop.ownerName]
+        const haystack = [
+          pop.code,
+          pop.title,
+          pop.area,
+          pop.category,
+          pop.ownerName,
+          (pop.resourceLinks ?? []).map((l) => l.title).join(' '),
+        ]
           .join(' ')
           .toLowerCase();
         if (!haystack.includes(q)) return false;
@@ -1039,6 +1052,9 @@ export const PopsFluxosView: React.FC<PopsFluxosViewProps> = ({
                     <div className="gestao-pop-card-footer">
                       <span className="gestao-pop-card-steps">
                         {pop.steps.length} {pop.steps.length === 1 ? 'etapa' : 'etapas'}
+                        {(pop.resourceLinks?.length ?? 0) > 0 && (
+                          <> · {pop.resourceLinks!.length} ref.</>
+                        )}
                       </span>
                       <span className="gestao-pop-card-visibility">
                         {pop.isShared ? (
@@ -1147,6 +1163,19 @@ export const PopsFluxosView: React.FC<PopsFluxosViewProps> = ({
                 <p className="gestao-pop-objective">
                   {selectedPop.objective.trim() || 'Nenhum objetivo cadastrado para este POP.'}
                 </p>
+              </section>
+
+              <section className="gestao-pop-section" aria-label="Referências vinculadas ao POP">
+                <ResourceLinksSection
+                  entityType="pop"
+                  entityId={selectedPop.id}
+                  links={selectedPop.resourceLinks}
+                  canAdd={selectedPop.canEdit}
+                  currentUser={currentUser}
+                  onLinksChanged={(links) => onPopLinksChanged?.(selectedPop.id, links)}
+                  onOpenOrigin={onOpenResourceOrigin}
+                  onNotify={onNotify}
+                />
               </section>
 
               {/* Card lançador do Fluxograma em Tela Cheia (sem pré-visualização inline) */}

@@ -40,6 +40,7 @@ import {
   type UpdateScheduleItemInput,
 } from '../../types/gestao';
 import type { NotificationType } from '../../types/task';
+import type { OnOpenResourceOrigin, ResourceLinkSummary } from '../../types/resourceLinks';
 import {
   formatDateTimeCompact,
   formatDurationMinutes,
@@ -50,6 +51,7 @@ import {
 } from '../../utils/gestao';
 import { Button } from '../common/Button';
 import { Modal } from '../common/Modal';
+import { ResourceLinksSection } from '../links/ResourceLinksSection';
 
 export interface CronogramaDiarioViewProps {
   currentUser: AuthUser;
@@ -63,6 +65,8 @@ export interface CronogramaDiarioViewProps {
   onUpdateItem: (id: string, input: UpdateScheduleItemInput) => Promise<GestaoScheduleItem>;
   onDeleteItem: (id: string) => Promise<void>;
   onOpenDayInCalendar: (dateIso: string) => void;
+  onOpenResourceOrigin?: OnOpenResourceOrigin;
+  onScheduleLinksChanged?: (itemId: string, links: ResourceLinkSummary[]) => void;
   onNotify: (message: string, type?: NotificationType) => void;
 }
 
@@ -114,6 +118,8 @@ export const CronogramaDiarioView: React.FC<CronogramaDiarioViewProps> = ({
   onUpdateItem,
   onDeleteItem,
   onOpenDayInCalendar,
+  onOpenResourceOrigin,
+  onScheduleLinksChanged,
   onNotify,
 }) => {
   const todayIso = getTodayIso();
@@ -387,6 +393,14 @@ export const CronogramaDiarioView: React.FC<CronogramaDiarioViewProps> = ({
       editCompletedAt.trim() || null
     );
   }, [editingItem, editStartedAt, editCompletedAt]);
+
+  const liveEditingItem = useMemo(
+    () =>
+      editingItem
+        ? scheduleItems.find((s) => s.id === editingItem.id) ?? editingItem
+        : null,
+    [editingItem, scheduleItems]
+  );
 
   return (
     <div className="gestao-cronograma-view">
@@ -727,6 +741,18 @@ export const CronogramaDiarioView: React.FC<CronogramaDiarioViewProps> = ({
                           <strong>Qualificação:</strong> {item.qualificationNotes}
                         </p>
                       )}
+
+                      <ResourceLinksSection
+                        compact
+                        entityType="schedule_item"
+                        entityId={item.id}
+                        links={item.resourceLinks}
+                        canAdd={item.canEdit}
+                        currentUser={currentUser}
+                        onLinksChanged={(links) => onScheduleLinksChanged?.(item.id, links)}
+                        onOpenOrigin={onOpenResourceOrigin}
+                        onNotify={onNotify}
+                      />
                     </div>
                   </div>
 
@@ -1132,6 +1158,32 @@ export const CronogramaDiarioView: React.FC<CronogramaDiarioViewProps> = ({
                   />
                 </div>
               </div>
+
+              {liveEditingItem && (
+                <div
+                  onKeyDown={(e) => {
+                    if (
+                      e.key === 'Enter' &&
+                      (e.target as HTMLElement | null)?.classList.contains('rl-search-input')
+                    ) {
+                      e.preventDefault();
+                    }
+                  }}
+                >
+                  <ResourceLinksSection
+                    entityType="schedule_item"
+                    entityId={liveEditingItem.id}
+                    links={liveEditingItem.resourceLinks}
+                    canAdd={liveEditingItem.canEdit}
+                    currentUser={currentUser}
+                    onLinksChanged={(links) =>
+                      onScheduleLinksChanged?.(liveEditingItem.id, links)
+                    }
+                    onOpenOrigin={onOpenResourceOrigin}
+                    onNotify={onNotify}
+                  />
+                </div>
+              )}
 
               <div className="modal-footer">
                 <Button variant="secondary" onClick={closeQualificationModal} disabled={saving}>

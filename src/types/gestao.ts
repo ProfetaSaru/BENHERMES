@@ -1,3 +1,5 @@
+import type { ResourceLinkSummary } from './resourceLinks';
+
 export type GestaoUserRole = 'admin' | 'gerente' | 'supervisor' | 'operador';
 
 export type GestaoSubTab = 'demandas' | 'kanban' | 'pops' | 'cronograma' | 'calendario';
@@ -369,6 +371,7 @@ export interface GestaoDemand {
   popCode: string | null;
   popTitle: string | null;
   taskId?: string | null;
+  resourceLinks?: ResourceLinkSummary[];
   createdAt: string;
   updatedAt: string;
   canEdit: boolean;
@@ -454,6 +457,7 @@ export interface GestaoPop {
   status: PopStatus;
   isShared: boolean;
   steps: PopStep[];
+  resourceLinks?: ResourceLinkSummary[];
   createdAt: string;
   updatedAt: string;
   canEdit: boolean;
@@ -506,6 +510,7 @@ export interface GestaoScheduleItem {
   qualificationScore: number | null; // 1..5
   qualificationNotes: string;
   orderIndex: number;
+  resourceLinks?: ResourceLinkSummary[];
   createdAt: string;
   updatedAt: string;
   canEdit: boolean;

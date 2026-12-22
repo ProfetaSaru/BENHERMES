@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { AuthUser, ROLE_LABELS } from '../../types/auth';
 import { NotificationType, SavedReport } from '../../types/task';
+import type { OnOpenResourceOrigin, ResourceLinkSummary } from '../../types/resourceLinks';
 import {
   DEFAULT_KANBAN_BOARD_ID,
   type GestaoDemand,
@@ -29,6 +30,7 @@ export interface GestaoHubProps {
   savedReports: SavedReport[];
   onNotify: (message: string, type?: NotificationType) => void;
   onDemandsChanged?: () => void;
+  onOpenResourceOrigin?: OnOpenResourceOrigin;
 }
 
 const SUB_TABS: { id: GestaoSubTab; label: string; icon: React.ReactNode }[] = [
@@ -44,10 +46,33 @@ export const GestaoHub: React.FC<GestaoHubProps> = ({
   savedReports,
   onNotify,
   onDemandsChanged,
+  onOpenResourceOrigin,
 }) => {
   const [activeTab, setActiveTab] = useState<GestaoSubTab>('demandas');
   const [selectedKanbanBoardId, setSelectedKanbanBoardId] = useState<string>(DEFAULT_KANBAN_BOARD_ID);
   const gestao = useGestao(currentUser.id, { onDemandsChanged });
+  const { setEntityResourceLinks } = gestao;
+
+  const handleDemandLinksChanged = useCallback(
+    (demandId: string, links: ResourceLinkSummary[]) => {
+      setEntityResourceLinks('demand', demandId, links);
+    },
+    [setEntityResourceLinks]
+  );
+
+  const handlePopLinksChanged = useCallback(
+    (popId: string, links: ResourceLinkSummary[]) => {
+      setEntityResourceLinks('pop', popId, links);
+    },
+    [setEntityResourceLinks]
+  );
+
+  const handleScheduleLinksChanged = useCallback(
+    (itemId: string, links: ResourceLinkSummary[]) => {
+      setEntityResourceLinks('schedule_item', itemId, links);
+    },
+    [setEntityResourceLinks]
+  );
 
   const canFilterTeam = currentUser.role !== 'operador' && gestao.teamUsers.length > 1;
 
@@ -322,6 +347,8 @@ export const GestaoHub: React.FC<GestaoHubProps> = ({
               onOpenInKanban={handleOpenInKanban}
               onMoveToKanban={handleMoveToKanban}
               onAddToSchedule={handleAddToSchedule}
+              onOpenResourceOrigin={onOpenResourceOrigin}
+              onDemandLinksChanged={handleDemandLinksChanged}
               onNotify={onNotify}
             />
           )}
@@ -350,6 +377,8 @@ export const GestaoHub: React.FC<GestaoHubProps> = ({
               onUpdateKanban={gestao.updateDemandKanban}
               onDeleteDemand={gestao.deleteDemand}
               onAddToSchedule={handleAddToSchedule}
+              onOpenResourceOrigin={onOpenResourceOrigin}
+              onDemandLinksChanged={handleDemandLinksChanged}
               onNotify={onNotify}
             />
           )}
@@ -363,6 +392,8 @@ export const GestaoHub: React.FC<GestaoHubProps> = ({
               onCreatePop={gestao.createPop}
               onUpdatePop={gestao.updatePop}
               onDeletePop={gestao.deletePop}
+              onOpenResourceOrigin={onOpenResourceOrigin}
+              onPopLinksChanged={handlePopLinksChanged}
               onNotify={onNotify}
             />
           )}
@@ -380,6 +411,8 @@ export const GestaoHub: React.FC<GestaoHubProps> = ({
               onUpdateItem={gestao.updateScheduleItem}
               onDeleteItem={gestao.deleteScheduleItem}
               onOpenDayInCalendar={handleOpenDayInCalendar}
+              onOpenResourceOrigin={onOpenResourceOrigin}
+              onScheduleLinksChanged={handleScheduleLinksChanged}
               onNotify={onNotify}
             />
           )}

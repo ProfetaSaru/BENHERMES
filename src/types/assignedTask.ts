@@ -1,4 +1,5 @@
 import type { DemandStatus, KanbanColumnColor } from './gestao';
+import type { ResourceLinkSummary } from './resourceLinks';
 
 export type TaskUserRole = 'admin' | 'gerente' | 'supervisor' | 'operador';
 
@@ -64,6 +65,7 @@ export interface AssignedTask {
   completedAt: string | null;
   demandId?: string | null;
   kanban?: AssignedTaskKanbanMeta | null;
+  resourceLinks?: ResourceLinkSummary[];
 }
 
 export interface CreateAssignedTaskInput {
@@ -256,6 +258,42 @@ export function canChangeTaskKanbanColumn(
     actor.id === task.createdById ||
     actor.id === task.assigneeId
   );
+}
+
+/**
+ * Permite vincular referências (Anotações, Arquivos, Pastas) a uma tarefa:
+ * - admin, criador da tarefa ou responsável pela execução (inclusive Operador, restrito às suas próprias anotações),
+ *   desde que o ator esteja ativo e tenha visibilidade sobre a tarefa.
+ * - Em tarefas sincronizadas com Demanda (`demandId` presente), editores da demanda na Gestão
+ *   (`gerente` ou `supervisor` do operador responsável) também podem vincular referências.
+ */
+export function canManageTaskResourceLinks(
+  actor: TaskUserLike,
+  task: Pick<
+    AssignedTask,
+    'createdById' | 'assigneeId' | 'assigneeRole' | 'assigneeSupervisorId' | 'demandId'
+  >
+): boolean {
+  if (!actor || !task || actor.active === false) return false;
+  if (!canViewAssignedTask(actor, task)) return false;
+  if (
+    actor.role === 'admin' ||
+    actor.id === task.createdById ||
+    actor.id === task.assigneeId
+  ) {
+    return true;
+  }
+  if (task.demandId) {
+    if (actor.role === 'gerente') return true;
+    if (
+      actor.role === 'supervisor' &&
+      task.assigneeRole === 'operador' &&
+      task.assigneeSupervisorId === actor.id
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**

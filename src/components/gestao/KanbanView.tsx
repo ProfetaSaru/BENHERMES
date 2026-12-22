@@ -24,6 +24,13 @@ import {
 import { AuthUser, ROLE_LABELS } from '../../types/auth';
 import { NotificationType } from '../../types/task';
 import {
+  buildResourceLinkKey,
+  type OnOpenResourceOrigin,
+  type PendingResourceLinkDraft,
+  type ResourceLinkSummary,
+  type ResourceLinkType,
+} from '../../types/resourceLinks';
+import {
   CreateDemandInput,
   CreateKanbanBoardInput,
   CreateKanbanColumnDraft,
@@ -59,6 +66,7 @@ import {
   validateDateRange,
 } from '../../types/gestao';
 import {
+  attachDraftResourceLinks,
   filterDemands,
   formatIsoToBr,
   getTodayIso,
@@ -67,6 +75,7 @@ import {
 } from '../../utils/gestao';
 import { Button } from '../common/Button';
 import { Modal } from '../common/Modal';
+import { ResourceLinksSection } from '../links/ResourceLinksSection';
 
 export interface KanbanViewProps {
   currentUser: AuthUser;
@@ -105,6 +114,8 @@ export interface KanbanViewProps {
   onUpdateKanban: (id: string, input: UpdateKanbanInput) => Promise<GestaoDemand>;
   onDeleteDemand: (id: string) => Promise<void>;
   onAddToSchedule: (demand: GestaoDemand, targetDate: string, targetUserId?: string) => Promise<void>;
+  onOpenResourceOrigin?: OnOpenResourceOrigin;
+  onDemandLinksChanged?: (demandId: string, links: ResourceLinkSummary[]) => void;
   onNotify: (message: string, type?: NotificationType) => void;
 }
 
@@ -215,6 +226,8 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
   onUpdateKanban,
   onDeleteDemand,
   onAddToSchedule,
+  onOpenResourceOrigin,
+  onDemandLinksChanged,
   onNotify,
 }) => {
   const todayIso = useMemo(() => getTodayIso(), []);
@@ -279,6 +292,7 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
   // Modal de criação/edição de tarefa complexa
   const [isTaskModalOpen, setIsTaskModalOpen] = useState(false);
   const [editingCard, setEditingCard] = useState<GestaoDemand | null>(null);
+  const [draftLinks, setDraftLinks] = useState<PendingResourceLinkDraft[]>([]);
   const [submittingTask, setSubmittingTask] = useState(false);
   const [taskFormError, setTaskFormError] = useState<string | null>(null);
   const [taskForm, setTaskForm] = useState<ComplexTaskFormState>({
@@ -723,6 +737,7 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
     const firstColId = activeColumns[0]?.id || 'backlog';
 
     setEditingCard(null);
+    setDraftLinks([]);
     setTaskFormError(null);
     setTaskForm({
       title: '',
@@ -750,6 +765,7 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
       : card.kanbanColumn;
 
     setEditingCard(card);
+    setDraftLinks([]);
     setTaskFormError(null);
     setTaskForm({
       title: card.title,
@@ -828,7 +844,7 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
         onNotify('Tarefa Kanban atualizada com sucesso.', 'success');
       } else {
         const checklist = parseInitialChecklist(taskForm.initialChecklistText);
-        await onCreateDemand({
+        const created = await onCreateDemand({
           title: trimmedTitle,
           description: taskForm.description.trim(),
           difficulty: taskForm.difficulty,
@@ -846,7 +862,28 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
         if (targetBoardId !== activeBoard?.id) {
           onSelectBoardId(targetBoardId);
         }
-        onNotify('Tarefa complexa adicionada ao Kanban.', 'success');
+        if (draftLinks.length > 0) {
+          const { attachedLinks, failedCount } = await attachDraftResourceLinks(
+            'demand',
+            created.id,
+            draftLinks,
+            created.resourceLinks ?? []
+          );
+          if (attachedLinks.length > 0) {
+            onDemandLinksChanged?.(created.id, attachedLinks);
+          }
+          setDraftLinks([]);
+          if (failedCount > 0) {
+            onNotify(
+              `Tarefa complexa adicionada ao Kanban, mas ${failedCount} referência(s) não puderam ser vinculadas.`,
+              'error'
+            );
+          } else {
+            onNotify('Tarefa complexa adicionada ao Kanban.', 'success');
+          }
+        } else {
+          onNotify('Tarefa complexa adicionada ao Kanban.', 'success');
+        }
       }
       setIsTaskModalOpen(false);
     } catch (err) {
@@ -1059,6 +1096,31 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
   const editingAssigneeMissing =
     Boolean(editingCard?.assignedUserId) &&
     !assignableUsers.some((u) => u.id === editingCard?.assignedUserId);
+
+  const liveEditingCard = useMemo(
+    () =>
+      editingCard
+        ? demands.find((d) => d.id === editingCard.id) ?? editingCard
+        : null,
+    [editingCard, demands]
+  );
+
+  const handleAddDraftLink = (draft: PendingResourceLinkDraft) => {
+    const key = buildResourceLinkKey(draft.resourceType, draft.resourceId);
+    setDraftLinks((prev) =>
+      prev.some((item) => buildResourceLinkKey(item.resourceType, item.resourceId) === key)
+        ? prev
+        : [...prev, draft]
+    );
+  };
+
+  const handleRemoveDraftLink = (resourceType: ResourceLinkType, resourceId: string) => {
+    setDraftLinks((prev) =>
+      prev.filter(
+        (item) => !(item.resourceType === resourceType && item.resourceId === resourceId)
+      )
+    );
+  };
 
   const cardsInColumnToDelete = useMemo(() => {
     if (!activeBoard || !columnToDelete) return 0;
@@ -1595,6 +1657,30 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
                             )}
                           </div>
                         )}
+
+                        {/* Referências vinculadas */}
+                        <div
+                          className="gestao-kanban-card-links"
+                          draggable={false}
+                          onMouseDown={(e) => e.stopPropagation()}
+                          onClick={(e) => e.stopPropagation()}
+                          onDragStart={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                          }}
+                        >
+                          <ResourceLinksSection
+                            compact
+                            entityType="demand"
+                            entityId={card.id}
+                            links={card.resourceLinks}
+                            canAdd={card.canEdit}
+                            currentUser={currentUser}
+                            onLinksChanged={(links) => onDemandLinksChanged?.(card.id, links)}
+                            onOpenOrigin={onOpenResourceOrigin}
+                            onNotify={onNotify}
+                          />
+                        </div>
 
                         <div className="gestao-kanban-card-actions">
                           <button
@@ -2586,6 +2672,44 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
                     />
                   </div>
                 )}
+
+                <div
+                  className="gestao-form-field gestao-form-field-full"
+                  onKeyDown={(e) => {
+                    if (
+                      e.key === 'Enter' &&
+                      (e.target as HTMLElement | null)?.classList.contains('rl-search-input')
+                    ) {
+                      e.preventDefault();
+                    }
+                  }}
+                >
+                  {liveEditingCard ? (
+                    <ResourceLinksSection
+                      entityType="demand"
+                      entityId={liveEditingCard.id}
+                      links={liveEditingCard.resourceLinks}
+                      canAdd={liveEditingCard.canEdit}
+                      currentUser={currentUser}
+                      onLinksChanged={(links) =>
+                        onDemandLinksChanged?.(liveEditingCard.id, links)
+                      }
+                      onOpenOrigin={onOpenResourceOrigin}
+                      onNotify={onNotify}
+                    />
+                  ) : (
+                    <ResourceLinksSection
+                      entityType="demand"
+                      draftLinks={draftLinks}
+                      canAdd={true}
+                      currentUser={currentUser}
+                      onAddDraft={handleAddDraftLink}
+                      onRemoveDraft={handleRemoveDraftLink}
+                      onOpenOrigin={onOpenResourceOrigin}
+                      onNotify={onNotify}
+                    />
+                  )}
+                </div>
               </div>
 
               <div className="gestao-modal-actions">

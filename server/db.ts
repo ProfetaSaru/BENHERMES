@@ -15,6 +15,13 @@ import {
   TaskSyncError,
 } from './taskDemandSync.ts';
 import {
+  attachResourceLinksToTasks,
+  deleteResourceLinksForEntity,
+  deleteResourceLinksForResource,
+  deleteResourceLinksForUser,
+  ensureResourceLinksSchema,
+} from './resourceLinks.ts';
+import {
   canAssignTask,
   canChangeTaskKanbanColumn,
   canCreateAssignedTasks,
@@ -570,6 +577,7 @@ export class AppDatabase {
 
     this.migrateGeneratedBasesSchema();
     this.migrateShareLinksResourceTypeCheck();
+    ensureResourceLinksSchema(this.db);
   }
 
   private migrateGeneratedBasesSchema(): void {
@@ -1009,36 +1017,39 @@ export class AppDatabase {
   }
 
   public deleteUser(id: string): void {
-    // Limpa links de compartilhamento das notas, arquivos e pastas pertencentes ao usuário (incluindo subárvores de pastas)
-    this.db
-      .prepare(
-        `DELETE FROM share_links
-         WHERE (resource_type = 'note' AND resource_id IN (SELECT id FROM notes WHERE user_id = ?))
-            OR (resource_type = 'file' AND resource_id IN (
-              SELECT id FROM shared_files
-              WHERE user_id = ?
-                 OR folder_id IN (
-                   WITH RECURSIVE user_folders AS (
-                     SELECT id FROM shared_folders WHERE user_id = ?
-                     UNION ALL
-                     SELECT f.id FROM shared_folders f JOIN user_folders uf ON f.parent_id = uf.id
+    runInTransaction(this.db, () => {
+      // Limpa links de compartilhamento das notas, arquivos e pastas pertencentes ao usuário (incluindo subárvores de pastas)
+      this.db
+        .prepare(
+          `DELETE FROM share_links
+           WHERE (resource_type = 'note' AND resource_id IN (SELECT id FROM notes WHERE user_id = ?))
+              OR (resource_type = 'file' AND resource_id IN (
+                SELECT id FROM shared_files
+                WHERE user_id = ?
+                   OR folder_id IN (
+                     WITH RECURSIVE user_folders AS (
+                       SELECT id FROM shared_folders WHERE user_id = ?
+                       UNION ALL
+                       SELECT f.id FROM shared_folders f JOIN user_folders uf ON f.parent_id = uf.id
+                     )
+                     SELECT id FROM user_folders
                    )
-                   SELECT id FROM user_folders
-                 )
-            ))
-            OR (resource_type = 'folder' AND resource_id IN (
-              WITH RECURSIVE user_folders AS (
-                SELECT id FROM shared_folders WHERE user_id = ?
-                UNION ALL
-                SELECT f.id FROM shared_folders f JOIN user_folders uf ON f.parent_id = uf.id
-              )
-              SELECT id FROM user_folders
-            ))`
-      )
-      .run(id, id, id, id);
-    // Desvincula operadores caso um supervisor seja removido
-    this.db.prepare(`UPDATE users SET supervisor_id = NULL WHERE supervisor_id = ?`).run(id);
-    this.db.prepare(`DELETE FROM users WHERE id = ?`).run(id);
+              ))
+              OR (resource_type = 'folder' AND resource_id IN (
+                WITH RECURSIVE user_folders AS (
+                  SELECT id FROM shared_folders WHERE user_id = ?
+                  UNION ALL
+                  SELECT f.id FROM shared_folders f JOIN user_folders uf ON f.parent_id = uf.id
+                )
+                SELECT id FROM user_folders
+              ))`
+        )
+        .run(id, id, id, id);
+      deleteResourceLinksForUser(this.db, id);
+      // Desvincula operadores caso um supervisor seja removido
+      this.db.prepare(`UPDATE users SET supervisor_id = NULL WHERE supervisor_id = ?`).run(id);
+      this.db.prepare(`DELETE FROM users WHERE id = ?`).run(id);
+    });
   }
 
   public changeUserPassword(userId: string, currentPass: string, newPass: string): void {
@@ -1583,8 +1594,11 @@ export class AppDatabase {
       throw new Error('Apenas o autor ou o Administrador podem excluir esta anotação.');
     }
 
-    this.db.prepare(`DELETE FROM share_links WHERE resource_type = 'note' AND resource_id = ?`).run(id);
-    this.db.prepare(`DELETE FROM notes WHERE id = ?`).run(id);
+    runInTransaction(this.db, () => {
+      this.db.prepare(`DELETE FROM share_links WHERE resource_type = 'note' AND resource_id = ?`).run(id);
+      deleteResourceLinksForResource(this.db, 'note', [id]);
+      this.db.prepare(`DELETE FROM notes WHERE id = ?`).run(id);
+    });
   }
 
   public listNoteComments(noteId: string, user: PublicUser): StoredNoteCommentRow[] {
@@ -2197,52 +2211,64 @@ export class AppDatabase {
       throw new ShareOperationError(403, 'Você não tem permissão para excluir esta pasta.');
     }
 
-    const subfolderRows = this.db
-      .prepare(
-        `WITH RECURSIVE subfolders AS (
-           SELECT id FROM shared_folders WHERE id = ?
-           UNION ALL
-           SELECT f.id FROM shared_folders f JOIN subfolders s ON f.parent_id = s.id
-         )
-         SELECT id FROM subfolders`
-      )
-      .all(folderId) as { id: string }[];
+    const storagePathsToUnlink: string[] = [];
 
-    const folderIds = subfolderRows.map((r) => r.id);
-    if (folderIds.length > 0) {
-      const placeholders = folderIds.map(() => '?').join(',');
-      const fileRows = this.db
-        .prepare(`SELECT id, storage_path FROM shared_files WHERE folder_id IN (${placeholders})`)
-        .all(...folderIds) as { id: string; storage_path: string }[];
+    runInTransaction(this.db, () => {
+      const subfolderRows = this.db
+        .prepare(
+          `WITH RECURSIVE subfolders(id, depth, visited_path) AS (
+             SELECT id, 0, ',' || id || ',' FROM shared_folders WHERE id = ?
+             UNION ALL
+             SELECT f.id, s.depth + 1, s.visited_path || f.id || ','
+             FROM shared_folders f
+             JOIN subfolders s ON f.parent_id = s.id
+             WHERE s.depth < 64
+               AND INSTR(s.visited_path, ',' || f.id || ',') = 0
+           )
+           SELECT id FROM subfolders`
+        )
+        .all(folderId) as { id: string }[];
 
-      const fileIds: string[] = [];
-      for (const row of fileRows) {
-        if (row.id) fileIds.push(row.id);
-        if (row.storage_path) {
-          const filePath = path.join(this.uploadsDir, path.basename(row.storage_path));
-          try {
-            if (fs.existsSync(filePath)) {
-              fs.unlinkSync(filePath);
-            }
-          } catch {
-            // Ignora erro ao excluir arquivo em disco
-          }
+      const folderIds = subfolderRows.map((r) => r.id);
+      if (folderIds.length > 0) {
+        const placeholders = folderIds.map(() => '?').join(',');
+        const fileRows = this.db
+          .prepare(`SELECT id, storage_path FROM shared_files WHERE folder_id IN (${placeholders})`)
+          .all(...folderIds) as { id: string; storage_path: string }[];
+
+        const fileIds: string[] = [];
+        for (const row of fileRows) {
+          if (row.id) fileIds.push(row.id);
+          if (row.storage_path) storagePathsToUnlink.push(row.storage_path);
         }
-      }
 
-      if (fileIds.length > 0) {
-        const filePlaceholders = fileIds.map(() => '?').join(',');
+        if (fileIds.length > 0) {
+          const filePlaceholders = fileIds.map(() => '?').join(',');
+          this.db
+            .prepare(`DELETE FROM share_links WHERE resource_type = 'file' AND resource_id IN (${filePlaceholders})`)
+            .run(...fileIds);
+          deleteResourceLinksForResource(this.db, 'file', fileIds);
+        }
+
         this.db
-          .prepare(`DELETE FROM share_links WHERE resource_type = 'file' AND resource_id IN (${filePlaceholders})`)
-          .run(...fileIds);
+          .prepare(`DELETE FROM share_links WHERE resource_type = 'folder' AND resource_id IN (${placeholders})`)
+          .run(...folderIds);
+        deleteResourceLinksForResource(this.db, 'folder', folderIds);
       }
 
-      this.db
-        .prepare(`DELETE FROM share_links WHERE resource_type = 'folder' AND resource_id IN (${placeholders})`)
-        .run(...folderIds);
-    }
+      this.db.prepare(`DELETE FROM shared_folders WHERE id = ?`).run(folderId);
+    });
 
-    this.db.prepare(`DELETE FROM shared_folders WHERE id = ?`).run(folderId);
+    for (const storagePath of storagePathsToUnlink) {
+      const filePath = path.join(this.uploadsDir, path.basename(storagePath));
+      try {
+        if (fs.existsSync(filePath)) {
+          fs.unlinkSync(filePath);
+        }
+      } catch {
+        // Ignora erro ao excluir arquivo em disco
+      }
+    }
 
     return { ok: true };
   }
@@ -2352,8 +2378,14 @@ export class AppDatabase {
       throw new Error('Você não tem permissão para excluir este arquivo.');
     }
 
+    runInTransaction(this.db, () => {
+      this.db.prepare(`DELETE FROM share_links WHERE resource_type = 'file' AND resource_id = ?`).run(fileId);
+      deleteResourceLinksForResource(this.db, 'file', [fileId]);
+      this.db.prepare(`DELETE FROM shared_files WHERE id = ?`).run(fileId);
+    });
+
     if (file.storage_path) {
-      const filePath = path.join(this.uploadsDir, file.storage_path);
+      const filePath = path.join(this.uploadsDir, path.basename(file.storage_path));
       try {
         if (fs.existsSync(filePath)) {
           fs.unlinkSync(filePath);
@@ -2363,8 +2395,6 @@ export class AppDatabase {
       }
     }
 
-    this.db.prepare(`DELETE FROM share_links WHERE resource_type = 'file' AND resource_id = ?`).run(fileId);
-    this.db.prepare(`DELETE FROM shared_files WHERE id = ?`).run(fileId);
     return { ok: true };
   }
 
@@ -2567,7 +2597,8 @@ export class AppDatabase {
         return true;
       });
 
-    return attachKanbanMetaToTasks(this.db, visibleTasks);
+    const withKanban = attachKanbanMetaToTasks(this.db, visibleTasks);
+    return attachResourceLinksToTasks(this.db, user, withKanban);
   }
 
   public getPendingAssignedTasksCountForUser(user: PublicUser): number {
@@ -2593,7 +2624,8 @@ export class AppDatabase {
     if (user && !canViewAssignedTask(user, task)) {
       return null;
     }
-    return attachKanbanMetaToTasks(this.db, [task])[0];
+    const withKanban = attachKanbanMetaToTasks(this.db, [task]);
+    return attachResourceLinksToTasks(this.db, user, withKanban)[0];
   }
 
   public createAssignedTask(creator: PublicUser, input: CreateAssignedTaskInput): AssignedTask {
@@ -2664,7 +2696,7 @@ export class AppDatabase {
           demandId
         );
 
-      return this.getAssignedTaskById(id)!;
+      return this.getAssignedTaskById(id, creator) ?? this.getAssignedTaskById(id)!;
     });
   }
 
@@ -2836,7 +2868,7 @@ export class AppDatabase {
           id
         );
 
-      return this.getAssignedTaskById(id)!;
+      return this.getAssignedTaskById(id, actor) ?? this.getAssignedTaskById(id)!;
     });
   }
 
@@ -2854,6 +2886,10 @@ export class AppDatabase {
     }
 
     return runInTransaction(this.db, () => {
+      deleteResourceLinksForEntity(this.db, 'task', id);
+      if (existing.demandId) {
+        deleteResourceLinksForEntity(this.db, 'demand', existing.demandId);
+      }
       this.db.prepare(`DELETE FROM assigned_tasks WHERE id = ?`).run(id);
       deleteSyncedDemandForTask(this.db, existing.demandId);
       return true;

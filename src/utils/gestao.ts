@@ -19,6 +19,12 @@ import {
   type PopStep,
 } from '../types/gestao';
 import type { SavedReport } from '../types/task';
+import type {
+  PendingResourceLinkDraft,
+  ResourceLinkEntityType,
+  ResourceLinkSummary,
+} from '../types/resourceLinks';
+import { createResourceLink, ResourceLinkApiError } from './resourceLinksApi';
 
 export function getTodayIso(now: Date = new Date()): string {
   const yyyy = now.getFullYear();
@@ -140,6 +146,7 @@ export function filterDemands(demands: GestaoDemand[], filters: DemandFilterOpti
         d.popCode || '',
         d.popTitle || '',
         ...d.tags,
+        ...(d.resourceLinks?.map((l) => l.title) ?? []),
       ]
         .join(' ')
         .toLowerCase();
@@ -474,4 +481,46 @@ export function formatDailyReportAsText(report: GestaoDailyReport): string {
     lines.push('', 'PRÓXIMOS PASSOS:', report.nextSteps.trim());
   }
   return lines.join('\n');
+}
+
+/**
+ * Vincula referências em fila logo após a criação de uma entidade (ex.: Demanda/Card Kanban),
+ * consolidando os vínculos criados sem abortar o fluxo em caso de falha parcial.
+ */
+export async function attachDraftResourceLinks(
+  entityType: ResourceLinkEntityType,
+  entityId: string,
+  draftLinks: readonly PendingResourceLinkDraft[],
+  existingLinks: readonly ResourceLinkSummary[] = []
+): Promise<{ attachedLinks: ResourceLinkSummary[]; failedCount: number }> {
+  const attachedLinks: ResourceLinkSummary[] = [...existingLinks];
+  let failedCount = 0;
+
+  for (const draft of draftLinks) {
+    try {
+      const link = await createResourceLink({
+        entityType,
+        entityId,
+        resourceType: draft.resourceType,
+        resourceId: draft.resourceId,
+      });
+      if (!attachedLinks.some((item) => item.id === link.id)) {
+        attachedLinks.push(link);
+      }
+    } catch (err) {
+      if (
+        err instanceof ResourceLinkApiError &&
+        (err.status === 409 || err.code === 'already_linked') &&
+        err.existingLink
+      ) {
+        if (!attachedLinks.some((item) => item.id === err.existingLink?.id)) {
+          attachedLinks.push(err.existingLink);
+        }
+      } else {
+        failedCount += 1;
+      }
+    }
+  }
+
+  return { attachedLinks, failedCount };
 }

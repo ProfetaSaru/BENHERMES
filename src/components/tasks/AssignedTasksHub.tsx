@@ -34,17 +34,21 @@ import {
   canTransitionTaskStatus,
   canEditOrDeleteAssignedTask,
   canChangeTaskKanbanColumn,
+  canManageTaskResourceLinks,
   validateAssignedTaskPayload,
   formatTaskDuration,
 } from '../../types/assignedTask';
+import type { OnOpenResourceOrigin, ResourceLinkSummary } from '../../types/resourceLinks';
 import { apiRequest } from '../../utils/apiClient';
 import { Modal } from '../common/Modal';
+import { ResourceLinksSection } from '../links/ResourceLinksSection';
 
 interface AssignedTasksHubProps {
   currentUser: AuthUser;
   onNotify?: (message: string, type?: NotificationType) => void;
   onPendingCountChanged?: () => void;
   onNavigateToGestao?: () => void;
+  onOpenResourceOrigin?: OnOpenResourceOrigin;
 }
 
 type TaskScopeTab = 'all' | 'mine' | 'created';
@@ -82,6 +86,7 @@ export const AssignedTasksHub: React.FC<AssignedTasksHubProps> = ({
   onNotify,
   onPendingCountChanged,
   onNavigateToGestao,
+  onOpenResourceOrigin,
 }) => {
   const userCanCreate = canCreateTasks(currentUser.role);
   const isOperator = currentUser.role === 'operador';
@@ -221,14 +226,27 @@ export const AssignedTasksHub: React.FC<AssignedTasksHubProps> = ({
       if (statusFilter !== 'all' && t.status !== statusFilter) return false;
       if (!isOperator && assigneeFilter !== 'all' && t.assigneeId !== assigneeFilter) return false;
       if (term) {
+        const linksText = (t.resourceLinks ?? []).map((l) => l.title).join(' ');
         const hay = `${t.title} ${t.description} ${t.assigneeName} ${t.createdByName} ${
           t.kanban?.boardTitle ?? ''
-        } ${t.kanban?.columnTitle ?? ''}`.toLowerCase();
+        } ${t.kanban?.columnTitle ?? ''} ${linksText}`.toLowerCase();
         if (!hay.includes(term)) return false;
       }
       return true;
     });
   }, [scopeTasks, statusFilter, assigneeFilter, searchTerm, isOperator]);
+
+  const handleTaskLinksChanged = useCallback(
+    (taskId: string, nextLinks: ResourceLinkSummary[]) => {
+      setTasks((prev) =>
+        prev.map((t) => (t.id === taskId ? { ...t, resourceLinks: nextLinks } : t))
+      );
+      setEditingTask((prev) =>
+        prev && prev.id === taskId ? { ...prev, resourceLinks: nextLinks } : prev
+      );
+    },
+    []
+  );
 
   const handleOpenEditModal = (task: AssignedTask) => {
     setEditingTask(task);
@@ -810,6 +828,17 @@ export const AssignedTasksHub: React.FC<AssignedTasksHubProps> = ({
                       </span>
                     )}
                   </div>
+
+                  <ResourceLinksSection
+                    entityType="task"
+                    entityId={task.id}
+                    links={task.resourceLinks}
+                    canAdd={canManageTaskResourceLinks(currentUser, task)}
+                    currentUser={currentUser}
+                    onLinksChanged={(nextLinks) => handleTaskLinksChanged(task.id, nextLinks)}
+                    onOpenOrigin={onOpenResourceOrigin}
+                    onNotify={onNotify}
+                  />
                 </article>
               );
             })}
@@ -973,6 +1002,19 @@ export const AssignedTasksHub: React.FC<AssignedTasksHubProps> = ({
                   placeholder="Detalhe orientações, prioridades ou observações para execução..."
                   value={formDescription}
                   onChange={(e) => setFormDescription(e.target.value)}
+                />
+              </div>
+
+              <div className="task-form-field">
+                <ResourceLinksSection
+                  entityType="task"
+                  entityId={editingTask.id}
+                  links={editingTask.resourceLinks}
+                  canAdd={canManageTaskResourceLinks(currentUser, editingTask)}
+                  currentUser={currentUser}
+                  onLinksChanged={(nextLinks) => handleTaskLinksChanged(editingTask.id, nextLinks)}
+                  onOpenOrigin={onOpenResourceOrigin}
+                  onNotify={onNotify}
                 />
               </div>
 
