@@ -1264,9 +1264,30 @@
   color: #10b981;
 }
 
-.active-header-badge.tasks-count {
+.active-header-badge.direct {
+  background: rgba(99, 102, 241, 0.12);
+  color: #6366f1;
+}
+
+.active-header-badge.tasks-count,
+.active-header-badge.category {
   background: rgba(37, 99, 235, 0.1);
   color: var(--blue);
+}
+
+.active-header-badge.category.cat-incidentes {
+  background: rgba(239, 68, 68, 0.12);
+  color: #dc2626;
+}
+
+.active-header-badge.category.cat-operacional {
+  background: rgba(245, 158, 11, 0.14);
+  color: #b45309;
+}
+
+.active-header-badge.category.cat-personalizado {
+  background: rgba(219, 39, 119, 0.12);
+  color: #ec4899;
 }
 
 .active-header-badge.custom {
@@ -1285,6 +1306,10 @@
   gap: 8px;
   align-items: center;
   flex-shrink: 0;
+}
+
+.active-header-actions .btn {
+  white-space: nowrap;
 }
 
 /* Painel de Campos Adicionais para Modelos Expansíveis */
@@ -1324,6 +1349,18 @@
 
   .selector-groups-container {
     max-height: 320px;
+  }
+}
+
+@media (max-width: 768px) {
+  .report-active-header-banner {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+
+  .active-header-actions {
+    width: 100%;
+    flex-wrap: wrap;
   }
 }
 
@@ -1368,9 +1405,30 @@
   color: var(--yellow);
 }
 
-:root[data-theme="dark"] .active-header-badge.tasks-count {
+:root[data-theme="dark"] .active-header-badge.direct {
+  background: rgba(129, 140, 248, 0.16);
+  color: #a5b4fc;
+}
+
+:root[data-theme="dark"] .active-header-badge.tasks-count,
+:root[data-theme="dark"] .active-header-badge.category {
   background: rgba(234, 179, 8, 0.15);
   color: var(--yellow);
+}
+
+:root[data-theme="dark"] .active-header-badge.category.cat-incidentes {
+  background: rgba(248, 113, 113, 0.16);
+  color: #fca5a5;
+}
+
+:root[data-theme="dark"] .active-header-badge.category.cat-operacional {
+  background: rgba(234, 179, 8, 0.15);
+  color: var(--yellow);
+}
+
+:root[data-theme="dark"] .active-header-badge.category.cat-personalizado {
+  background: rgba(236, 72, 153, 0.16);
+  color: #f472b6;
 }
 
 :root[data-theme="dark"] .selector-drawer-panel {
