@@ -89,6 +89,7 @@
 .sidebar-collapse-btn {
   width: 30px;
   height: 30px;
+  flex-shrink: 0;
   border-radius: var(--radius-sm);
   background: rgba(255, 255, 255, 0.05);
   border: 1px solid rgba(255, 255, 255, 0.08);
@@ -101,6 +102,38 @@
 
 .sidebar-collapse-btn:hover {
   background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+
+.app-sidebar.collapsed .sidebar-header {
+  position: relative;
+  padding: 0;
+  justify-content: center;
+  gap: 0;
+}
+
+.app-sidebar.collapsed .sidebar-brand {
+  overflow: visible;
+  justify-content: center;
+}
+
+.app-sidebar.collapsed .sidebar-collapse-btn {
+  position: absolute;
+  top: 50%;
+  right: -13px;
+  transform: translateY(-50%);
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-full);
+  background: var(--sidebar-surface);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  z-index: 10;
+}
+
+.app-sidebar.collapsed .sidebar-collapse-btn:hover {
+  background: #172554;
+  border-color: var(--sidebar-text-hover);
   color: #ffffff;
 }
 
