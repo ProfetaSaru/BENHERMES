@@ -4,6 +4,7 @@ import {
   aplicarLoteComTrocas,
   basesLivresParaTroca,
   desfazerUltimaTroca,
+  liberarForaDoCadastro,
   manterTrocasValidas,
   quemEstaNaBase,
   trocarBase,
@@ -85,6 +86,25 @@ describe('troca de base do supervisor', () => {
     const semSaida = aplicarLoteComTrocas(depois, 'NOTA 0', true, '16:00', ['NOTA 3', 'NOTA 0']);
     expect(semSaida.trocas).toEqual(depois.trocas);
     expect(semSaida.avisos.join()).toContain('não há base livre para ANA');
+  });
+
+  it('quem saiu do cadastro libera a base, sem mexer nos outros', () => {
+    const cheia = dia();
+    cheia.atribuicoes[3].responsavel = 'DIEGO';
+    cheia.atribuicoes[4].responsavel = 'ELISA';
+    expect(basesLivresParaTroca(cheia)).toEqual([]);
+    const r = liberarForaDoCadastro(cheia, ['ANA', 'BRUNO', 'CARLA']);
+    expect(r.atribuicoes).toEqual(dia().atribuicoes);
+    expect(basesLivresParaTroca(r)).toEqual(['NOTA 3', 'NOTA 4']);
+  });
+
+  it('não libera sozinho com nome corrigido, cadastro vazio, ninguém fora ou quem já trocou hoje', () => {
+    const d = dia();
+    expect(liberarForaDoCadastro(d, ['ANA', 'BRUNO SILVA', 'CARLA'])).toBe(d);
+    expect(liberarForaDoCadastro(d, [])).toBe(d);
+    expect(liberarForaDoCadastro(d, ['ANA', 'BRUNO', 'CARLA'])).toBe(d);
+    const trocou = trocarBase(d, 'NOTA 1', 'NOTA 3', '14:05');
+    expect(liberarForaDoCadastro(trocou, ['ANA', 'CARLA'])).toBe(trocou);
   });
 
   it('desfaz a última troca e a base volta a ficar livre', () => {

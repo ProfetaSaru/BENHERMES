@@ -39,6 +39,7 @@ import {
   aplicarLoteComTrocas,
   basesLivresParaTroca,
   desfazerUltimaTroca,
+  liberarForaDoCadastro,
   manterTrocasValidas,
   quemEstaNaBase,
   trocarBase,
@@ -117,6 +118,16 @@ export const EscalaBasesHub: React.FC<EscalaBasesHubProps> = ({ onNotify }) => {
           avisos: [],
         }
       : null);
+
+  // Tirou alguém do cadastro: a base dele na escala de hoje vira reserva (as outras não mudam)
+  useEffect(() => {
+    if (!resultado || data !== hojeIso()) return;
+    const novo = liberarForaDoCadastro(resultado, cadastro.pessoas);
+    if (novo === resultado) return;
+    const liberadas = novo.atribuicoes.filter((a, i) => a.responsavel !== resultado.atribuicoes[i].responsavel).map((a) => a.base);
+    salvarSorteio(novo);
+    onNotify(`Escala de hoje atualizada pelo cadastro. Virou reserva: ${liberadas.join(', ')}.`, 'info');
+  }, [cadastro.pessoas, resultados, historico, data]);
 
   const basesDaTabela = cadastro.bases.length > 0 ? cadastro.bases : [...new Set(historico.map((r) => r.base))];
   const ultimos = ultimosSorteios(historico, basesDaTabela);
@@ -512,9 +523,11 @@ export const EscalaBasesHub: React.FC<EscalaBasesHubProps> = ({ onNotify }) => {
                           <button
                             type="button"
                             className="btn btn-secondary escala-botao-lote"
-                            disabled={livres.length === 0}
-                            title={livres.length === 0 ? 'Todas as bases com lote já foram trabalhadas hoje' : undefined}
-                            onClick={() => setTrocando(a.base)}
+                            onClick={() =>
+                              livres.length > 0
+                                ? setTrocando(a.base)
+                                : onNotify('Não há base livre para troca: todas já têm responsável hoje ou estão sem lote.', 'info')
+                            }
                           >
                             <ArrowLeftRight size={14} />
                             Trocar base
