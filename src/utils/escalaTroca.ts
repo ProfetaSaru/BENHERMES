@@ -45,6 +45,26 @@ export const trocarBase = (
   return { ...resultado, trocas: [...(resultado.trocas ?? []), troca] };
 };
 
+/**
+ * Escala do dia depois que alguém saiu do cadastro: a base dessa pessoa vira reserva e as outras não mudam.
+ * Quem já trocou de base hoje fica, porque trabalhou. Com gente nova no cadastro (ou nome corrigido) nada
+ * muda sozinho: é caso de refazer a escala. Devolve o mesmo objeto quando não há o que liberar.
+ */
+export const liberarForaDoCadastro = (resultado: ResultadoSorteio, pessoas: string[]): ResultadoSorteio => {
+  const naEscala = [...resultado.atribuicoes.map((a) => a.responsavel), ...resultado.ausentes, ...resultado.semBase];
+  if (pessoas.length === 0 || pessoas.some((p) => !contem(naEscala, p))) return resultado;
+  const saiu = (nome: string) =>
+    nome !== RESERVA &&
+    nome !== SEM_LOTE &&
+    !contem(pessoas, nome) &&
+    !(resultado.trocas ?? []).some((t) => igual(t.responsavel, nome));
+  if (!resultado.atribuicoes.some((a) => saiu(a.responsavel))) return resultado;
+  return {
+    ...resultado,
+    atribuicoes: resultado.atribuicoes.map((a) => (saiu(a.responsavel) ? { ...a, responsavel: RESERVA } : a)),
+  };
+};
+
 /** Desfaz a última troca do dia (clique errado) */
 export const desfazerUltimaTroca = (resultado: ResultadoSorteio): ResultadoSorteio => ({
   ...resultado,
