@@ -8,20 +8,21 @@ import { Button } from '../common/Button';
 import { SaveReportModal } from '../common/SaveReportModal';
 import { ReportPreview } from './ReportPreview';
 import { generateReport } from '../../utils/formatReport';
+import { copyTextToClipboard } from '../../utils/clipboard';
 
 interface ReportPanelProps {
   tasks: Task[];
   onEditTask: (task: Task) => void;
   onDeleteTask: (id: string, title: string) => void;
   onRequestClearAll: () => void;
-  onSaveReportQuick: (customText?: string) => void;
+  onSaveReportQuick: (customText?: string) => void | Promise<void>;
   onSaveReportCustom: (params: {
     title: string;
     date: string;
     time: string;
     note?: string;
     customText?: string;
-  }) => void;
+  }) => void | Promise<void>;
   onNotify: (message: string, type: 'success' | 'error') => void;
   onNavigateToTemplates?: () => void;
   activeTemplateText?: string;
@@ -81,12 +82,12 @@ export const ReportPanel: React.FC<ReportPanelProps> = ({
       return;
     }
 
-    try {
-      await navigator.clipboard.writeText(currentReportText);
+    const ok = await copyTextToClipboard(currentReportText);
+    if (ok) {
       setCopied(true);
       onNotify('Relatório copiado com sucesso!', 'success');
       setTimeout(() => setCopied(false), 2000);
-    } catch {
+    } else {
       onNotify('Não foi possível copiar o relatório.', 'error');
     }
   };

@@ -28,13 +28,16 @@ import { SavedReport } from '../../types/task';
 import { AuthUser, canDeleteReports, ROLE_LABELS } from '../../types/auth';
 import { ReportVisualRenderer, ReportVisualMode } from '../task/ReportVisualRenderer';
 import { renderNovoColaboradorReport } from '../../utils/markdownTemplateParser';
+import type { ReportSyncResult } from '../../hooks/useSavedReports';
+import { useConfirm } from '../common/ConfirmDialogProvider';
+import { copyTextToClipboard } from '../../utils/clipboard';
 
 interface ReportsHistoryHubProps {
   savedReports: SavedReport[];
-  onDeleteReport: (id: string) => void;
-  onRenameReport: (id: string, newTitle: string) => void;
-  onClearAllReports: () => void;
-  onRestoreReport: (report: SavedReport) => void;
+  onDeleteReport: (id: string) => Promise<ReportSyncResult> | void;
+  onRenameReport: (id: string, newTitle: string) => Promise<ReportSyncResult> | void;
+  onClearAllReports: () => Promise<ReportSyncResult> | void;
+  onRestoreReport: (report: SavedReport) => void | Promise<void>;
   onNotify: (message: string, type: 'success' | 'error' | '') => void;
   onNavigateToGenerator: () => void;
   currentUser?: AuthUser | null;
@@ -127,6 +130,17 @@ export const ReportsHistoryHub: React.FC<ReportsHistoryHubProps> = ({
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [reportVisualModes, setReportVisualModes] = useState<Record<string, ReportVisualMode>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const confirm = useConfirm();
+
+  // Retorna true quando a operação foi confirmada pelo servidor (ou não reportou falha).
+  const syncOk = (res: ReportSyncResult | void): boolean => {
+    if (res && res.ok === false) {
+      onNotify(res.error || 'Erro ao sincronizar com o servidor.', 'error');
+      return false;
+    }
+    return true;
+  };
 
   // Edição inline de título
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -237,7 +251,7 @@ export const ReportsHistoryHub: React.FC<ReportsHistoryHubProps> = ({
         report.templateId === 'novo-colaborador' && report.fieldValues
           ? renderNovoColaboradorReport(report.fieldValues)
           : report.reportText;
-      await navigator.clipboard.writeText(textToCopy);
+      if (!(await copyTextToClipboard(textToCopy))) throw new Error('clipboard');
       setCopiedId(report.id);
       onNotify('Relatório copiado para o chat com sucesso!', 'success');
       setTimeout(() => setCopiedId(null), 2000);
@@ -246,15 +260,33 @@ export const ReportsHistoryHub: React.FC<ReportsHistoryHubProps> = ({
     }
   };
 
-  const handleRestore = (report: SavedReport) => {
-    onRestoreReport(report);
+  const handleRestore = async (report: SavedReport) => {
+    try {
+      await onRestoreReport(report);
+    } catch (err: any) {
+      onNotify(err?.message || 'Erro ao restaurar o relatório.', 'error');
+    }
   };
 
-  const handleDelete = (report: SavedReport) => {
-    const confirmed = window.confirm(`Excluir o relatório "${report.title}" permanentemente?`);
-    if (confirmed) {
-      onDeleteReport(report.id);
-      onNotify('Relatório excluído do histórico.', '');
+  const handleDelete = async (report: SavedReport) => {
+    if (busyAction) return;
+    const confirmed = await confirm({
+      title: 'Excluir relatório?',
+      message: `Excluir o relatório "${report.title}" permanentemente?`,
+      confirmLabel: 'Excluir',
+      cancelLabel: 'Cancelar',
+      variant: 'danger',
+    });
+    if (!confirmed) return;
+    setBusyAction(`delete:${report.id}`);
+    try {
+      if (syncOk(await onDeleteReport(report.id))) {
+        onNotify('Relatório excluído do histórico.', '');
+      }
+    } catch (err: any) {
+      onNotify(err?.message || 'Erro ao sincronizar com o servidor.', 'error');
+    } finally {
+      setBusyAction(null);
     }
   };
 
@@ -264,22 +296,43 @@ export const ReportsHistoryHub: React.FC<ReportsHistoryHubProps> = ({
     setEditTitleValue(report.title);
   };
 
-  const handleSaveRename = (id: string) => {
-    if (editTitleValue.trim()) {
-      onRenameReport(id, editTitleValue.trim());
-      onNotify('Título do relatório atualizado.', 'success');
-    }
+  const handleSaveRename = async (id: string) => {
+    if (busyAction) return;
+    const title = editTitleValue.trim();
     setEditingId(null);
+    if (!title) return;
+    setBusyAction(`rename:${id}`);
+    try {
+      if (syncOk(await onRenameReport(id, title))) {
+        onNotify('Título do relatório atualizado.', 'success');
+      }
+    } catch (err: any) {
+      onNotify(err?.message || 'Erro ao sincronizar com o servidor.', 'error');
+    } finally {
+      setBusyAction(null);
+    }
   };
 
-  const handleClearAll = () => {
-    if (savedReports.length === 0) return;
-    const confirmed = window.confirm(
-      'Tem certeza de que deseja excluir TODOS os relatórios salvos no histórico? Esta ação não pode ser desfeita.'
-    );
-    if (confirmed) {
-      onClearAllReports();
-      onNotify('Todo o histórico de relatórios foi limpo.', '');
+  const handleClearAll = async () => {
+    if (savedReports.length === 0 || busyAction) return;
+    const confirmed = await confirm({
+      title: 'Limpar todo o histórico?',
+      message:
+        'Tem certeza de que deseja excluir TODOS os relatórios salvos no histórico? Esta ação não pode ser desfeita.',
+      confirmLabel: 'Excluir tudo',
+      cancelLabel: 'Cancelar',
+      variant: 'danger',
+    });
+    if (!confirmed) return;
+    setBusyAction('clear');
+    try {
+      if (syncOk(await onClearAllReports())) {
+        onNotify('Todo o histórico de relatórios foi limpo.', '');
+      }
+    } catch (err: any) {
+      onNotify(err?.message || 'Erro ao sincronizar com o servidor.', 'error');
+    } finally {
+      setBusyAction(null);
     }
   };
 
@@ -312,6 +365,7 @@ export const ReportsHistoryHub: React.FC<ReportsHistoryHubProps> = ({
               className="btn btn-secondary"
               style={{ fontSize: '0.78rem', padding: '6px 12px' }}
               onClick={handleClearAll}
+              disabled={busyAction !== null}
               title="Excluir todos os relatórios do histórico"
             >
               <Trash2 size={13} style={{ color: 'var(--red)' }} />
@@ -644,6 +698,7 @@ export const ReportsHistoryHub: React.FC<ReportsHistoryHubProps> = ({
                         type="button"
                         className="btn-history-action delete"
                         onClick={() => handleDelete(report)}
+                        disabled={busyAction !== null}
                         title="Excluir este relatório do histórico"
                       >
                         <Trash2 size={14} />

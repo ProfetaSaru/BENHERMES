@@ -30,6 +30,8 @@ import {
 import { ReportVisualRenderer, ReportVisualMode } from '../task/ReportVisualRenderer';
 import { campoGeraSenha, gerarSenhaParaCampo } from '../../utils/senhas/gerarNoNavegador';
 import { apiRequest } from '../../utils/apiClient';
+import { copyTextToClipboard } from '../../utils/clipboard';
+import { useConfirm } from '../common/ConfirmDialogProvider';
 import { NovoColaboradorLoginsEditor } from './NovoColaboradorLoginsEditor';
 import {
   NOVO_COLABORADOR_ITEMS_KEY,
@@ -69,8 +71,8 @@ interface Props {
   onResetFields: () => void;
   onOpenSelector?: () => void;
   onStartNewReport?: () => void;
-  onSaveQuick: (params: SaveReportParams) => void;
-  onSaveCustom: (params: SaveReportParams) => void;
+  onSaveQuick: (params: SaveReportParams) => void | Promise<void>;
+  onSaveCustom: (params: SaveReportParams) => void | Promise<void>;
   onNotify: (message: string, type?: 'success' | 'error' | '') => void;
   userRole?: UserRole;
 }
@@ -88,6 +90,7 @@ export const MarkdownTemplateRunner: React.FC<Props> = ({
   onNotify,
   userRole,
 }) => {
+  const confirm = useConfirm();
   const [copied, setCopied] = useState(false);
   const [visualMode, setVisualMode] = useState<ReportVisualMode>('terminal');
   const [visiblePasswords, setVisiblePasswords] = useState<Record<string, boolean>>({});
@@ -428,7 +431,22 @@ export const MarkdownTemplateRunner: React.FC<Props> = ({
     }
   };
 
-  const handleReset = () => {
+  const handleReset = async () => {
+    const hasContent = template.fields.some(
+      (f) => !f.isSystemAuto && (fieldValues[f.id] || '').trim().length > 0
+    );
+    if (hasContent) {
+      const confirmed = await confirm({
+        title: 'Limpar campos?',
+        kicker: 'Atenção',
+        message: 'Os campos preenchidos deste modelo serão apagados.',
+        confirmLabel: 'Limpar campos',
+        cancelLabel: 'Cancelar',
+        variant: 'danger',
+      });
+      if (!confirmed) return;
+    }
+
     setIsNomeBenhubCustom(false);
     setIsEmailBenhubCustom(false);
     setCustomAutoFillMap({});
@@ -453,12 +471,12 @@ export const MarkdownTemplateRunner: React.FC<Props> = ({
   }, [template.templateBody, template.meta.id, effectiveFieldValues, tasks]);
 
   const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(renderedText);
+    const ok = await copyTextToClipboard(renderedText);
+    if (ok) {
       setCopied(true);
       onNotify('Relatório copiado para o chat da empresa com sucesso!', 'success');
       setTimeout(() => setCopied(false), 2000);
-    } catch {
+    } else {
       onNotify('Erro ao copiar relatório.', 'error');
     }
   };
@@ -473,7 +491,6 @@ export const MarkdownTemplateRunner: React.FC<Props> = ({
       tasks: [],
       reportText: renderedText,
     });
-    onNotify('Relatório salvo no Histórico com sucesso!', 'success');
   };
 
   const handleOpenSaveAs = () => {
@@ -499,7 +516,6 @@ export const MarkdownTemplateRunner: React.FC<Props> = ({
       time: data.time,
       note: data.note,
     });
-    onNotify('Relatório personalizado salvo no Histórico!', 'success');
   };
 
   const defaultSaveTitle = useMemo(() => {
@@ -691,7 +707,7 @@ export const MarkdownTemplateRunner: React.FC<Props> = ({
                             right: '8px',
                             background: 'none',
                             border: 'none',
-                            color: 'var(--text-muted)',
+                            color: 'var(--muted)',
                             cursor: 'pointer',
                             padding: '4px',
                             display: 'flex',
@@ -775,6 +791,7 @@ export const MarkdownTemplateRunner: React.FC<Props> = ({
                 fieldValues={effectiveFieldValues}
                 rawReportText={renderedText}
                 title={template.meta.title}
+                onNotify={onNotify}
               />
             </div>
 

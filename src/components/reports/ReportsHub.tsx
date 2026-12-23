@@ -4,6 +4,7 @@ import {
   FolderKanban,
   CheckCircle2,
   FilePlus2,
+  AlertTriangle,
 } from 'lucide-react';
 import { Task, TaskFormData, NotificationState, NotificationType, SaveReportParams } from '../../types/task';
 import { AuthUser } from '../../types/auth';
@@ -11,10 +12,10 @@ import { VerticalReportSelector } from './VerticalReportSelector';
 import { TaskForm } from '../task/TaskForm';
 import { ReportPanel } from '../task/ReportPanel';
 import { MarkdownTemplateRunner } from '../templates/MarkdownTemplateRunner';
-import { NotificationToast } from '../common/NotificationToast';
 import { Panel } from '../common/Panel';
 import { SectionHeading } from '../common/SectionHeading';
 import { Button } from '../common/Button';
+import { useConfirm } from '../common/ConfirmDialogProvider';
 import { useMarkdownTemplates } from '../../hooks/useMarkdownTemplates';
 import { renderTemplate } from '../../utils/markdownTemplateParser';
 
@@ -28,13 +29,15 @@ interface Props {
   onEditTask: (task: Task) => void;
   onDeleteTask: (id: string, title: string) => void;
   onRequestClearAll: () => void;
-  onSaveReportQuick: (params: SaveReportParams) => void;
-  onSaveReportCustom: (params: SaveReportParams) => void;
+  onSaveReportQuick: (params: SaveReportParams) => void | Promise<void>;
+  onSaveReportCustom: (params: SaveReportParams) => void | Promise<void>;
   notification: NotificationState;
   onNotify: (message: string, type?: NotificationType) => void;
   templateControls: ReturnType<typeof useMarkdownTemplates>;
   getTemplateTaskCount?: (templateId: string) => number;
-  autoSaveStatus?: 'idle' | 'saving' | 'saved';
+  autoSaveStatus?: 'idle' | 'saving' | 'saved' | 'error';
+  autoSaveError?: string | null;
+  onRetryAutoSave?: () => void;
   lastAutoSavedTime?: string | null;
   onStartNewReport?: () => void;
   currentUser?: AuthUser | null;
@@ -57,6 +60,8 @@ export const ReportsHub: React.FC<Props> = ({
   templateControls,
   getTemplateTaskCount,
   autoSaveStatus = 'idle',
+  autoSaveError,
+  onRetryAutoSave,
   lastAutoSavedTime,
   onStartNewReport,
   currentUser,
@@ -71,6 +76,7 @@ export const ReportsHub: React.FC<Props> = ({
     selectTemplate,
   } = templateControls;
 
+  const confirm = useConfirm();
   // Drawer do Seletor de Modelos (escondido por padrão até o usuário clicar)
   const [isSelectorOpen, setIsSelectorOpen] = useState(false);
 
@@ -101,11 +107,43 @@ export const ReportsHub: React.FC<Props> = ({
     return parsedActiveTemplate.fields.filter((f) => !f.isSystemAuto);
   }, [parsedActiveTemplate.fields]);
 
+  const handleSelectTemplate = async (id: string) => {
+    if (id !== activeTemplateId && (isEditing || formData.title.trim() || formData.description.trim())) {
+      const confirmed = await confirm({
+        title: 'Trocar de modelo?',
+        kicker: 'Atenção',
+        message:
+          'Você está digitando uma tarefa. Ao trocar de modelo, a tarefa que está sendo digitada será descartada.',
+        confirmLabel: 'Trocar de modelo',
+        cancelLabel: 'Continuar editando',
+        variant: 'danger',
+      });
+      if (!confirmed) return;
+    }
+    selectTemplate(id);
+    setIsSelectorOpen(false);
+  };
+
+  const handleResetFields = async () => {
+    const hasContent = manualFieldsForExpandable.some(
+      (f) => (fieldValues[f.id] || '').trim().length > 0
+    );
+    if (hasContent) {
+      const confirmed = await confirm({
+        title: 'Limpar campos?',
+        kicker: 'Atenção',
+        message: 'Os campos preenchidos deste modelo serão apagados.',
+        confirmLabel: 'Limpar campos',
+        cancelLabel: 'Cancelar',
+        variant: 'danger',
+      });
+      if (!confirmed) return;
+    }
+    resetFieldValues();
+  };
+
   return (
     <div className="reports-hub-unified-container">
-      {notification.message && (
-        <NotificationToast message={notification.message} type={notification.type} />
-      )}
 
       {/* Drawer / Painel Suspenso com o Seletor de Modelos */}
       {isSelectorOpen && (
@@ -115,13 +153,17 @@ export const ReportsHub: React.FC<Props> = ({
           aria-modal="true"
           role="dialog"
         >
-          <div className="selector-drawer-panel" onClick={(e) => e.stopPropagation()}>
+          <div
+            className="selector-drawer-panel"
+            tabIndex={-1}
+            aria-label="Selecionar modelo de relatório"
+            onClick={(e) => e.stopPropagation()}
+          >
             <VerticalReportSelector
               templates={templates}
               activeTemplateId={activeTemplateId}
               onSelectTemplate={(id) => {
-                selectTemplate(id);
-                setIsSelectorOpen(false);
+                void handleSelectTemplate(id);
               }}
               onClose={() => setIsSelectorOpen(false)}
               taskCount={tasks.length}
@@ -156,6 +198,33 @@ export const ReportsHub: React.FC<Props> = ({
                       >
                         <CheckCircle2 size={12} />
                         Salvo automaticamente às {lastAutoSavedTime}
+                      </span>
+                    )}
+                    {autoSaveStatus === 'error' && (
+                      <span
+                        className="active-header-badge"
+                        role="alert"
+                        title={autoSaveError || undefined}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          color: 'var(--status-danger-ink)',
+                          background: 'var(--red-soft)',
+                          borderColor: 'var(--red)',
+                        }}
+                      >
+                        <AlertTriangle size={12} />
+                        Falha ao salvar automaticamente
+                        {onRetryAutoSave && (
+                          <button
+                            type="button"
+                            className="runner-reset-btn"
+                            onClick={onRetryAutoSave}
+                          >
+                            Tentar novamente
+                          </button>
+                        )}
                       </span>
                     )}
                   </div>
@@ -197,7 +266,7 @@ export const ReportsHub: React.FC<Props> = ({
                     <button
                       type="button"
                       className="runner-reset-btn"
-                      onClick={resetFieldValues}
+                      onClick={handleResetFields}
                       title="Limpar campos do modelo"
                     >
                       <RotateCcw size={13} />
@@ -249,7 +318,7 @@ export const ReportsHub: React.FC<Props> = ({
                 <TaskForm
                   formData={formData}
                   isEditing={isEditing}
-                  notification={notification}
+                  notification={{ message: '', type: notification.type }}
                   onFieldChange={onFieldChange}
                   onSubmit={onSubmitTask}
                   onCancelEdit={onCancelEditTask}

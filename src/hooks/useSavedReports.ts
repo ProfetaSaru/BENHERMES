@@ -85,10 +85,22 @@ function buildReportPayload(
   };
 }
 
+export interface ReportSyncResult {
+  ok: boolean;
+  report?: SavedReport;
+  error?: string;
+}
+
+function errorMessage(err: unknown, fallback: string): string {
+  return err instanceof Error && err.message ? err.message : fallback;
+}
+
 export function useSavedReports(currentUserOrId?: AuthUser | string | null) {
   const currentUser = typeof currentUserOrId === 'object' ? currentUserOrId : null;
   const currentUserId = typeof currentUserOrId === 'string' ? currentUserOrId : currentUser?.id;
   const [savedReports, setSavedReports] = useState<SavedReport[]>([]);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const clearSyncError = useCallback(() => setSyncError(null), []);
 
   const refreshReports = useCallback(async () => {
     if (!currentUserId) {
@@ -100,8 +112,9 @@ export function useSavedReports(currentUserOrId?: AuthUser | string | null) {
       if (Array.isArray(res.reports)) {
         setSavedReports(res.reports);
       }
-    } catch {
-      // Mantém lista atual caso offline em ambiente de teste
+      setSyncError(null);
+    } catch (err) {
+      setSyncError(errorMessage(err, 'Não foi possível carregar os relatórios.'));
     }
   }, [currentUserId]);
 
@@ -126,7 +139,9 @@ export function useSavedReports(currentUserOrId?: AuthUser | string | null) {
    * Salvamento automático (atualiza o relatório ativo da conta logada ou cria um novo exclusivo dessa conta).
    */
   const autoSaveReport = useCallback(
-    async (params: SaveReportParams): Promise<SavedReport> => {
+    async (
+      params: SaveReportParams
+    ): Promise<{ report: SavedReport; synced: boolean; error?: string }> => {
       const payload = buildReportPayload(params, false, currentUser);
       try {
         const res = await apiRequest<{ report: SavedReport }>('/api/reports/autosave', {
@@ -135,10 +150,11 @@ export function useSavedReports(currentUserOrId?: AuthUser | string | null) {
         });
         const saved = res.report || payload;
         upsertInState(saved);
-        return saved;
-      } catch {
-        upsertInState(payload);
-        return payload;
+        return { report: saved, synced: true };
+      } catch (err) {
+        const msg = errorMessage(err, 'Não foi possível sincronizar o relatório.');
+        setSyncError(msg);
+        return { report: payload, synced: false, error: msg };
       }
     },
     [currentUser, upsertInState]
@@ -148,20 +164,21 @@ export function useSavedReports(currentUserOrId?: AuthUser | string | null) {
    * Salvamento rápido (1 clique) com metadados estruturados.
    */
   const saveReportQuick = useCallback(
-    (params: SaveReportParams): SavedReport => {
+    async (params: SaveReportParams): Promise<ReportSyncResult> => {
       const newReport = buildReportPayload(params, false, currentUser);
-      upsertInState(newReport);
-
-      void apiRequest<{ report: SavedReport }>('/api/reports', {
-        method: 'POST',
-        body: newReport,
-      })
-        .then((res) => {
-          if (res.report) upsertInState(res.report);
-        })
-        .catch(() => {});
-
-      return newReport;
+      try {
+        const res = await apiRequest<{ report?: SavedReport }>('/api/reports', {
+          method: 'POST',
+          body: newReport,
+        });
+        const saved = res.report || newReport;
+        upsertInState(saved);
+        return { ok: true, report: saved };
+      } catch (err) {
+        const msg = errorMessage(err, 'Não foi possível salvar o relatório.');
+        setSyncError(msg);
+        return { ok: false, error: msg };
+      }
     },
     [currentUser, upsertInState]
   );
@@ -170,24 +187,25 @@ export function useSavedReports(currentUserOrId?: AuthUser | string | null) {
    * Salvamento customizado (Salvar Como): sempre cria um novo relatório com um novo ID exclusivo.
    */
   const saveReportCustom = useCallback(
-    (params: SaveReportParams): SavedReport => {
+    async (params: SaveReportParams): Promise<ReportSyncResult> => {
       const payloadParams: SaveReportParams = {
         ...params,
         id: crypto.randomUUID(),
       };
       const newReport = buildReportPayload(payloadParams, true, currentUser);
-      upsertInState(newReport);
-
-      void apiRequest<{ report: SavedReport }>('/api/reports', {
-        method: 'POST',
-        body: newReport,
-      })
-        .then((res) => {
-          if (res.report) upsertInState(res.report);
-        })
-        .catch(() => {});
-
-      return newReport;
+      try {
+        const res = await apiRequest<{ report?: SavedReport }>('/api/reports', {
+          method: 'POST',
+          body: newReport,
+        });
+        const saved = res.report || newReport;
+        upsertInState(saved);
+        return { ok: true, report: saved };
+      } catch (err) {
+        const msg = errorMessage(err, 'Não foi possível salvar o relatório.');
+        setSyncError(msg);
+        return { ok: false, error: msg };
+      }
     },
     [currentUser, upsertInState]
   );
@@ -195,39 +213,58 @@ export function useSavedReports(currentUserOrId?: AuthUser | string | null) {
   /**
    * Excluir relatório arquivado por ID.
    */
-  const deleteReport = useCallback((id: string) => {
-    setSavedReports((prev) => prev.filter((r) => r.id !== id));
-    void apiRequest(`/api/reports/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-    }).catch(() => {});
+  const deleteReport = useCallback(async (id: string): Promise<ReportSyncResult> => {
+    try {
+      await apiRequest(`/api/reports/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      setSavedReports((prev) => prev.filter((r) => r.id !== id));
+      return { ok: true };
+    } catch (err) {
+      const msg = errorMessage(err, 'Não foi possível excluir o relatório.');
+      setSyncError(msg);
+      return { ok: false, error: msg };
+    }
   }, []);
 
   /**
    * Renomear título de relatório arquivado.
    */
-  const renameReport = useCallback((id: string, newTitle: string) => {
+  const renameReport = useCallback(async (id: string, newTitle: string): Promise<ReportSyncResult> => {
     const trimmed = newTitle.trim();
-    setSavedReports((prev) =>
-      prev.map((r) => (r.id === id ? { ...r, title: trimmed || r.title } : r))
-    );
-    void apiRequest(`/api/reports/${encodeURIComponent(id)}`, {
-      method: 'PUT',
-      body: { title: trimmed },
-    }).catch(() => {});
+    try {
+      await apiRequest(`/api/reports/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        body: { title: trimmed },
+      });
+      setSavedReports((prev) =>
+        prev.map((r) => (r.id === id ? { ...r, title: trimmed || r.title } : r))
+      );
+      return { ok: true };
+    } catch (err) {
+      const msg = errorMessage(err, 'Não foi possível renomear o relatório.');
+      setSyncError(msg);
+      return { ok: false, error: msg };
+    }
   }, []);
 
   /**
    * Limpar todos os relatórios arquivados.
    */
-  const clearAllReports = useCallback(() => {
-    setSavedReports([]);
-    void apiRequest('/api/reports', {
-      method: 'DELETE',
-    }).catch(() => {});
+  const clearAllReports = useCallback(async (): Promise<ReportSyncResult> => {
+    try {
+      await apiRequest('/api/reports', { method: 'DELETE' });
+      setSavedReports([]);
+      return { ok: true };
+    } catch (err) {
+      const msg = errorMessage(err, 'Não foi possível limpar os relatórios.');
+      setSyncError(msg);
+      return { ok: false, error: msg };
+    }
   }, []);
 
   return {
     savedReports,
+    syncError,
+    clearSyncError,
     refreshReports,
     autoSaveReport,
     saveReportQuick,

@@ -7,12 +7,11 @@ import { FormField } from '../common/FormField';
 import { Input } from '../common/Input';
 import { Textarea } from '../common/Textarea';
 import { Button } from '../common/Button';
-import { NotificationToast } from '../common/NotificationToast';
 
 interface TaskFormProps {
   formData: TaskFormData;
   isEditing: boolean;
-  notification: NotificationState;
+  notification?: NotificationState;
   onFieldChange: (field: keyof TaskFormData, value: string) => void;
   onSubmit: (e: React.FormEvent) => void;
   onCancelEdit: () => void;
@@ -23,7 +22,6 @@ interface TaskFormProps {
 export const TaskForm: React.FC<TaskFormProps> = ({
   formData,
   isEditing,
-  notification,
   onFieldChange,
   onSubmit,
   onCancelEdit,
@@ -179,8 +177,6 @@ export const TaskForm: React.FC<TaskFormProps> = ({
           {submitLabel}
         </Button>
       </form>
-
-      <NotificationToast message={notification.message} type={notification.type} />
     </Panel>
   );
 };

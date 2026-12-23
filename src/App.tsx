@@ -19,12 +19,14 @@ import { ReportsHub } from './components/reports/ReportsHub';
 import { LoginScreen } from './components/auth/LoginScreen';
 import { Modal } from './components/common/Modal';
 import { NewReportChoiceModal } from './components/common/NewReportChoiceModal';
+import { ErrorBoundary } from './components/common/ErrorBoundary';
+import { ConfirmDialogProvider, useConfirm } from './components/common/ConfirmDialogProvider';
 import { Task, SavedReport, SaveReportParams } from './types/task';
 import { AuthUser, canSeeTool, isTemplateAllowedForRole, formatOperatorReportTitle } from './types/auth';
 import type { OpenResourceOriginTarget } from './types/resourceLinks';
 import { getNavigationItems } from './utils/navigationItems';
 import { renderTemplate } from './utils/markdownTemplateParser';
-import { apiRequest, setStoredAuthToken } from './utils/apiClient';
+import { AUTH_EXPIRED_EVENT, apiRequest, setStoredAuthToken } from './utils/apiClient';
 
 // Lazy loading das ferramentas secundárias para otimização de bundle e code-splitting
 const DashboardHub = lazy(() =>
@@ -81,6 +83,15 @@ interface ServerUserDrafts {
   theme?: 'light' | 'dark';
 }
 
+const SIDEBAR_COLLAPSED_STORAGE_KEY = 'benhermes:sidebar-collapsed';
+
+function readToolIdFromHash(): string {
+  if (typeof window === 'undefined') return 'dashboard';
+  const raw = window.location.hash || '';
+  const cleaned = raw.replace(/^#\/?/, '').trim();
+  return cleaned || 'dashboard';
+}
+
 interface AuthenticatedDashboardProps {
   theme: ThemeMode;
   setTheme: (theme: ThemeMode) => void;
@@ -92,9 +103,15 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
   setTheme,
   toggleTheme,
 }) => {
+  const confirm = useConfirm();
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [authChecking, setAuthChecking] = useState<boolean>(true);
+  const [loginInitialError, setLoginInitialError] = useState<string>('');
   const [draftsHydratedForUser, setDraftsHydratedForUser] = useState<string | null>(null);
+  const [draftsLoadError, setDraftsLoadError] = useState<string | null>(null);
+  const [draftsSyncError, setDraftsSyncError] = useState<string | null>(null);
+  const [draftsReloadNonce, setDraftsReloadNonce] = useState(0);
+  const draftsSyncNotifiedRef = useRef(false);
 
   const templateControls = useMarkdownTemplates(currentUser?.role);
   const {
@@ -136,7 +153,9 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
     Record<string, { originalTitle: string; pendingNameUpdate: boolean }>
   >({});
   const [isNewReportChoiceModalOpen, setIsNewReportChoiceModalOpen] = useState(false);
-  const [autoSaveStatus, setAutoSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const [autoSaveStatus, setAutoSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [autoSaveError, setAutoSaveError] = useState<string | null>(null);
+  const [autoSaveRetryNonce, setAutoSaveRetryNonce] = useState(0);
   const [lastAutoSavedTime, setLastAutoSavedTime] = useState<string | null>(null);
   const [unreadNotesCount, setUnreadNotesCount] = useState(0);
   const [pendingAssignedTasksCount, setPendingAssignedTasksCount] = useState(0);
@@ -144,6 +163,9 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
 
   const clearWorkingReportState = useCallback(() => {
     setDraftsHydratedForUser(null);
+    setDraftsLoadError(null);
+    setDraftsSyncError(null);
+    draftsSyncNotifiedRef.current = false;
     resetAllTasks();
     templateControls.resetAllDrafts();
     setActiveReportIds({});
@@ -151,6 +173,7 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
     setIsNewReportChoiceModalOpen(false);
     lastSignatureByTemplateRef.current = {};
     setAutoSaveStatus('idle');
+    setAutoSaveError(null);
     setLastAutoSavedTime(null);
     resetForm();
   }, [resetAllTasks, templateControls.resetAllDrafts, resetForm]);
@@ -176,6 +199,11 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
     return () => {
       active = false;
     };
+  }, []);
+
+  const retryLoadDrafts = useCallback(() => {
+    setDraftsLoadError(null);
+    setDraftsReloadNonce((n) => n + 1);
   }, []);
 
   // Carrega os rascunhos isolados da conta logada a partir do banco SQLite (/api/drafts)
@@ -220,20 +248,19 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
           replaceAllTasksByTemplate(nextTasks);
           setActiveReportIds(nextIds);
         }
+        setDraftsLoadError(null);
+        setDraftsHydratedForUser(currentUser.id);
       })
-      .catch(() => {
-        // Inicia com estado limpo caso servidor de rascunhos não responda (ex.: ambiente de teste)
-      })
-      .finally(() => {
-        if (active) {
-          setDraftsHydratedForUser(currentUser.id);
-        }
+      .catch((err) => {
+        if (!active) return;
+        const msg = err instanceof Error && err.message ? err.message : 'Falha ao carregar rascunhos do servidor.';
+        setDraftsLoadError(msg);
       });
 
     return () => {
       active = false;
     };
-  }, [currentUser?.id, clearWorkingReportState, templateControls.hydrateDrafts, replaceAllTasksByTemplate, setTheme]);
+  }, [currentUser?.id, draftsReloadNonce, clearWorkingReportState, templateControls.hydrateDrafts, replaceAllTasksByTemplate, setTheme]);
 
   // Sincroniza o rascunho exclusivo do usuário logado no servidor (/api/drafts)
   useEffect(() => {
@@ -249,7 +276,19 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
           activeReportIds,
           theme,
         },
-      }).catch(() => {});
+      })
+        .then(() => {
+          setDraftsSyncError(null);
+          draftsSyncNotifiedRef.current = false;
+        })
+        .catch((err) => {
+          const msg = err instanceof Error && err.message ? err.message : 'Falha ao sincronizar rascunhos com o servidor.';
+          setDraftsSyncError(msg);
+          if (!draftsSyncNotifiedRef.current) {
+            draftsSyncNotifiedRef.current = true;
+            notify(msg, 'error');
+          }
+        });
     }, 400);
 
     return () => window.clearTimeout(timer);
@@ -263,7 +302,35 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
     theme,
   ]);
 
+  const {
+    notification,
+    notify,
+    clearNotification,
+    pauseNotification,
+    resumeNotification,
+  } = useNotification();
+  const [isClearModalOpen, setIsClearModalOpen] = useState(false);
+
   const handleLogout = useCallback(async () => {
+    const hasUnsavedWork =
+      autoSaveStatus === 'saving' ||
+      Boolean(draftsSyncError) ||
+      isEditing ||
+      Boolean(formData.title.trim() || formData.description.trim());
+
+    if (hasUnsavedWork) {
+      const confirmed = await confirm({
+        title: 'Sair da conta?',
+        kicker: 'Alterações não salvas',
+        message:
+          'Existem alterações em andamento ou não sincronizadas. Deseja realmente sair da conta agora?',
+        confirmLabel: 'Sair mesmo assim',
+        cancelLabel: 'Continuar no sistema',
+        variant: 'danger',
+      });
+      if (!confirmed) return;
+    }
+
     try {
       await apiRequest('/api/auth/logout', { method: 'POST' });
     } catch {
@@ -271,24 +338,96 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
     }
     setStoredAuthToken(null);
     clearWorkingReportState();
+    setLoginInitialError('');
     setCurrentUser(null);
-  }, [clearWorkingReportState]);
+  }, [
+    autoSaveStatus,
+    draftsSyncError,
+    isEditing,
+    formData.title,
+    formData.description,
+    confirm,
+    clearWorkingReportState,
+  ]);
+
+  useEffect(() => {
+    const handleAuthExpired = () => {
+      if (!currentUser) return;
+      setStoredAuthToken(null);
+      clearWorkingReportState();
+      setLoginInitialError('Sua sessão expirou. Faça login novamente para continuar.');
+      setCurrentUser(null);
+      notify('Sua sessão expirou. Faça login novamente para continuar.', 'error');
+    };
+    window.addEventListener(AUTH_EXPIRED_EVENT, handleAuthExpired);
+    return () => window.removeEventListener(AUTH_EXPIRED_EVENT, handleAuthExpired);
+  }, [currentUser, clearWorkingReportState, notify]);
+
+  useEffect(() => {
+    if (!currentUser) return;
+    const hasPendingExitRisk =
+      autoSaveStatus === 'saving' ||
+      isEditing ||
+      Boolean(formData.title.trim() || formData.description.trim()) ||
+      Boolean(draftsSyncError);
+    if (!hasPendingExitRisk) return;
+
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [currentUser, autoSaveStatus, isEditing, formData.title, formData.description, draftsSyncError]);
 
   // Reseta o formulário de cadastro de tarefas ao mudar de modelo
   useEffect(() => {
     resetForm();
   }, [templateControls.activeTemplateId, resetForm]);
 
-  const { notification, notify } = useNotification();
-  const [isClearModalOpen, setIsClearModalOpen] = useState(false);
-
   // Navegação e Layout
-  const [activeToolId, setActiveToolId] = useState<string>('dashboard');
+  const [activeToolId, setActiveToolId] = useState<string>(() => readToolIdFromHash());
   const [filesInitialFolderId, setFilesInitialFolderId] = useState<string | null>(null);
   const [filesInitialFileId, setFilesInitialFileId] = useState<string | null>(null);
   const [notesInitialNoteId, setNotesInitialNoteId] = useState<string | null>(null);
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, String(isSidebarCollapsed));
+    } catch {
+      // ignore storage errors
+    }
+  }, [isSidebarCollapsed]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (extractShareTokenFromPathname(window.location.pathname)) return;
+    const expectedHash = `#/${activeToolId}`;
+    if (window.location.hash !== expectedHash) {
+      window.location.hash = expectedHash;
+    }
+  }, [activeToolId]);
+
+  useEffect(() => {
+    const handleHashChange = () => {
+      const nextTool = readToolIdFromHash();
+      if (currentUser && !canSeeTool(currentUser.role, nextTool)) {
+        setActiveToolId('dashboard');
+        return;
+      }
+      setActiveToolId(nextTool);
+    };
+    window.addEventListener('hashchange', handleHashChange);
+    return () => window.removeEventListener('hashchange', handleHashChange);
+  }, [currentUser]);
 
   const handleConsumeFilesInitialFolder = useCallback(() => {
     setFilesInitialFolderId(null);
@@ -383,6 +522,7 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
     }
 
     setAutoSaveStatus('saving');
+    setAutoSaveError(null);
     const timer = window.setTimeout(async () => {
       const reportId = getOrAssignActiveReportId(tplId);
       const parsed = templateControls.parsedActiveTemplate;
@@ -409,7 +549,7 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
         }));
       }
 
-      const saved = await autoSaveReport({
+      const res = await autoSaveReport({
         id: reportId,
         templateId: parsed.meta.id,
         templateTitle: parsed.meta.title,
@@ -421,11 +561,20 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
         title: titleToUse,
       });
 
-      if (saved && saved.id && saved.id !== reportId) {
-        setActiveReportIds((prev) => ({ ...prev, [tplId]: saved.id }));
+      if (!res.synced) {
+        const msg = res.error || 'Falha ao salvar automaticamente.';
+        setAutoSaveStatus('error');
+        setAutoSaveError(msg);
+        notify(msg, 'error');
+        return;
+      }
+
+      if (res.report && res.report.id && res.report.id !== reportId) {
+        setActiveReportIds((prev) => ({ ...prev, [tplId]: res.report.id }));
       }
 
       lastSignatureByTemplateRef.current[tplId] = signature;
+      setAutoSaveError(null);
       setAutoSaveStatus('saved');
       setLastAutoSavedTime(getFormattedTime(new Date()));
     }, 1500);
@@ -441,7 +590,16 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
     getOrAssignActiveReportId,
     autoSaveReport,
     restoredTracking,
+    autoSaveRetryNonce,
+    notify,
   ]);
+
+  const retryAutoSave = useCallback(() => {
+    const tplId = templateControls.activeTemplateId;
+    delete lastSignatureByTemplateRef.current[tplId];
+    setAutoSaveError(null);
+    setAutoSaveRetryNonce((n) => n + 1);
+  }, [templateControls.activeTemplateId]);
 
   const handleStartNewReport = useCallback(() => {
     const tplId = templateControls.activeTemplateId;
@@ -556,7 +714,7 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
     : [];
   const activeItem = navItems.find((item) => item.id === activeToolId) || navItems[0];
 
-  const handleSaveReportQuick = (params: SaveReportParams) => {
+  const handleSaveReportQuick = async (params: SaveReportParams) => {
     const reportId = getOrAssignActiveReportId(params.templateId);
     const now = new Date();
     const dateStr = getFormattedDate(now);
@@ -571,6 +729,19 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
         timeStr,
         currentUser
       );
+    } else if (currentUser?.role === 'operador') {
+      reportTitle = formatOperatorReportTitle(currentUser, dateStr, timeStr);
+    } else {
+      reportTitle = params.title;
+    }
+
+    const res = await saveReportQuick({ ...params, id: reportId, title: reportTitle });
+    if (!res.ok) {
+      notify(res.error || 'Falha ao salvar relatório.', 'error');
+      return;
+    }
+
+    if (restoredTracking[params.templateId]?.pendingNameUpdate && reportTitle) {
       setRestoredTracking((prev) => ({
         ...prev,
         [params.templateId]: {
@@ -578,26 +749,32 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
           pendingNameUpdate: false,
         },
       }));
-    } else if (currentUser?.role === 'operador') {
-      reportTitle = formatOperatorReportTitle(currentUser, dateStr, timeStr);
-    } else {
-      reportTitle = params.title;
     }
-
-    saveReportQuick({ ...params, id: reportId, title: reportTitle });
+    if (res.report?.id) {
+      setActiveReportIds((prev) => ({ ...prev, [params.templateId]: res.report!.id }));
+    }
+    setAutoSaveError(null);
     setAutoSaveStatus('saved');
     setLastAutoSavedTime(getFormattedTime(now));
     notify('Relatório salvo com sucesso no Histórico!', 'success');
   };
 
-  const handleSaveReportCustom = (params: SaveReportParams) => {
-    const saved = saveReportCustom(params);
-    setActiveReportIds((prev) => ({ ...prev, [params.templateId]: saved.id }));
+  const handleSaveReportCustom = async (params: SaveReportParams) => {
+    const res = await saveReportCustom(params);
+    if (!res.ok) {
+      notify(res.error || 'Falha ao salvar relatório.', 'error');
+      return;
+    }
+
+    if (res.report?.id) {
+      setActiveReportIds((prev) => ({ ...prev, [params.templateId]: res.report!.id }));
+    }
     setRestoredTracking((prev) => {
       const copy = { ...prev };
       delete copy[params.templateId];
       return copy;
     });
+    setAutoSaveError(null);
     setAutoSaveStatus('saved');
     setLastAutoSavedTime(getFormattedTime(new Date()));
     notify('Novo relatório salvo no Histórico com sucesso!', 'success');
@@ -608,7 +785,7 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
    * Se o relatório pertencer a outro usuário (ex.: Admin/Supervisor visualizando histórico),
    * gera um novo ID próprio para não sobrescrever o relatório da outra conta.
    */
-  const handleRestoreReport = (report: SavedReport) => {
+  const handleRestoreReport = async (report: SavedReport) => {
     if (currentUser?.role === 'operador' && !isTemplateAllowedForRole('operador', report.templateId)) {
       notify('Operadores só têm acesso aos relatórios de Atividades e TMA.', 'error');
       return;
@@ -618,9 +795,14 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
       tasks.length > 0 || Object.keys(templateControls.fieldValues).length > 0;
 
     if (hasCurrentData) {
-      const confirmed = window.confirm(
-        `Deseja restaurar o relatório "${report.title}" no Gerador?\n\nO modelo correspondente ("${report.templateTitle}") será selecionado e os dados atuais do formulário serão substituídos.`
-      );
+      const confirmed = await confirm({
+        title: `Restaurar "${report.title}"?`,
+        kicker: 'Substituir rascunho atual',
+        message: `O modelo correspondente ("${report.templateTitle}") será selecionado e os dados atuais do formulário serão substituídos.`,
+        confirmLabel: 'Restaurar relatório',
+        cancelLabel: 'Cancelar',
+        variant: 'primary',
+      });
       if (!confirmed) return;
     }
 
@@ -672,8 +854,15 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
     startEditing(task);
   };
 
-  const handleDeleteTask = (id: string, title: string) => {
-    const confirmed = window.confirm(`Excluir a tarefa "${title}"?`);
+  const handleDeleteTask = async (id: string, title: string) => {
+    const confirmed = await confirm({
+      title: 'Excluir tarefa?',
+      kicker: 'Atenção',
+      message: `Deseja realmente excluir a tarefa "${title}"?`,
+      confirmLabel: 'Excluir',
+      cancelLabel: 'Cancelar',
+      variant: 'danger',
+    });
     if (!confirmed) {
       return;
     }
@@ -707,8 +896,8 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          background: 'var(--bg-primary)',
-          color: 'var(--text-secondary)',
+          background: 'var(--bg-page)',
+          color: 'var(--muted)',
         }}
       >
         Carregando BENHERMES...
@@ -721,11 +910,13 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
       <LoginScreen
         onLoginSuccess={(user) => {
           clearWorkingReportState();
+          setLoginInitialError('');
           setCurrentUser(user);
-          setActiveToolId('dashboard');
+          setActiveToolId((prev) => (canSeeTool(user.role, prev) ? prev : 'dashboard'));
         }}
         theme={theme}
         onToggleTheme={toggleTheme}
+        initialError={loginInitialError}
       />
     );
   }
@@ -757,44 +948,65 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
             taskCount={tasks.length}
             currentUser={currentUser}
             onLogout={handleLogout}
+            syncError={draftsSyncError || draftsLoadError || autoSaveError}
           />
         )}
 
         <div className="dashboard-content-area">
-          {activeToolId === 'relatorios' || activeToolId === 'modelos' ? (
-            <main className="container" style={{ maxWidth: '1480px', padding: '0 16px' }}>
-              <ReportsHub
-                tasks={tasks}
-                formData={formData}
-                isEditing={isEditing}
-                onFieldChange={setFieldValue}
-                onSubmitTask={handleSubmit}
-                onCancelEditTask={resetForm}
-                onEditTask={handleEditTask}
-                onDeleteTask={handleDeleteTask}
-                onRequestClearAll={handleOpenClearModal}
-                onSaveReportQuick={handleSaveReportQuick}
-                onSaveReportCustom={handleSaveReportCustom}
-                notification={notification}
-                onNotify={notify}
-                templateControls={templateControls}
-                getTemplateTaskCount={getTemplateTaskCount}
-                autoSaveStatus={autoSaveStatus}
-                lastAutoSavedTime={lastAutoSavedTime}
-                onStartNewReport={handleStartNewReport}
-                currentUser={currentUser}
-              />
-            </main>
-          ) : (
+          {draftsLoadError && (
+            <div className="container page-container" style={{ marginBottom: '1rem' }}>
+              <div className="sync-error-banner" role="alert">
+                <span className="sync-error-banner__message">
+                  Não foi possível carregar seus rascunhos salvos: {draftsLoadError}
+                </span>
+                <button type="button" onClick={retryLoadDrafts}>
+                  Tentar novamente
+                </button>
+              </div>
+            </div>
+          )}
+
+          <ErrorBoundary
+            moduleName={activeItem?.fullName || activeItem?.name}
+            resetKey={activeToolId}
+            onGoHome={() => setActiveToolId('dashboard')}
+          >
+            {activeToolId === 'relatorios' || activeToolId === 'modelos' ? (
+              <main className="container page-container">
+                <ReportsHub
+                  tasks={tasks}
+                  formData={formData}
+                  isEditing={isEditing}
+                  onFieldChange={setFieldValue}
+                  onSubmitTask={handleSubmit}
+                  onCancelEditTask={resetForm}
+                  onEditTask={handleEditTask}
+                  onDeleteTask={handleDeleteTask}
+                  onRequestClearAll={handleOpenClearModal}
+                  onSaveReportQuick={handleSaveReportQuick}
+                  onSaveReportCustom={handleSaveReportCustom}
+                  notification={notification}
+                  onNotify={notify}
+                  templateControls={templateControls}
+                  getTemplateTaskCount={getTemplateTaskCount}
+                  autoSaveStatus={autoSaveStatus}
+                  autoSaveError={autoSaveError}
+                  onRetryAutoSave={retryAutoSave}
+                  lastAutoSavedTime={lastAutoSavedTime}
+                  onStartNewReport={handleStartNewReport}
+                  currentUser={currentUser}
+                />
+              </main>
+            ) : (
             <Suspense
               fallback={
-                <div style={{ padding: '3rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
+                <div style={{ padding: '3rem', textAlign: 'center', color: 'var(--muted)' }}>
                   Carregando módulo...
                 </div>
               }
             >
               {activeToolId === 'dashboard' ? (
-                <main className="container" style={{ maxWidth: '1480px', padding: '0 16px', boxSizing: 'border-box', width: '100%' }}>
+                <main className="container page-container">
                   <DashboardHub
                     currentUser={currentUser}
                     onSelectTool={(toolId) => {
@@ -808,7 +1020,7 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
                   />
                 </main>
               ) : activeToolId === 'arquivos' && currentUser.role !== 'operador' ? (
-                <main className="container" style={{ maxWidth: '1480px', padding: '0 16px', boxSizing: 'border-box', width: '100%' }}>
+                <main className="container page-container">
                   <FilesHub
                     currentUser={currentUser}
                     onNotify={notify}
@@ -819,7 +1031,7 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
                   />
                 </main>
               ) : activeToolId === 'historico' ? (
-                <main className="container" style={{ maxWidth: '1200px' }}>
+                <main className="container page-container page-container--narrow">
                   <ReportsHistoryHub
                     savedReports={savedReports}
                     onDeleteReport={deleteReport}
@@ -832,7 +1044,7 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
                   />
                 </main>
               ) : activeToolId === 'tarefas' ? (
-                <main className="container" style={{ maxWidth: '1480px', padding: '0 16px', boxSizing: 'border-box', width: '100%' }}>
+                <main className="container page-container">
                   <AssignedTasksHub
                     currentUser={currentUser}
                     onNotify={notify}
@@ -846,7 +1058,7 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
                   />
                 </main>
               ) : activeToolId === 'anotacoes' ? (
-                <main className="container" style={{ maxWidth: '1480px', padding: '0 16px', boxSizing: 'border-box', width: '100%' }}>
+                <main className="container page-container">
                   <NotesHub
                     currentUser={currentUser}
                     onNotify={notify}
@@ -856,15 +1068,15 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
                   />
                 </main>
               ) : activeToolId === 'usuarios' && currentUser.role === 'admin' ? (
-                <main className="container" style={{ maxWidth: '1480px', padding: '0 16px', boxSizing: 'border-box', width: '100%' }}>
+                <main className="container page-container">
                   <UsersManagementHub currentUser={currentUser} onNotify={notify} />
                 </main>
               ) : activeToolId === 'auditoria' && currentUser.role === 'admin' ? (
-                <main className="container" style={{ maxWidth: '1480px', padding: '0 16px', boxSizing: 'border-box', width: '100%' }}>
+                <main className="container page-container">
                   <AuditLogHub onNotify={notify} />
                 </main>
               ) : activeToolId === 'configuracoes' ? (
-                <main className="container" style={{ maxWidth: '1100px', padding: '0 16px' }}>
+                <main className="container page-container page-container--narrow">
                   <ConfiguracoesHub
                     onNotify={notify}
                     currentUser={currentUser}
@@ -873,23 +1085,23 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
                   />
                 </main>
               ) : activeToolId === 'escala' && currentUser.role === 'admin' ? (
-                <main className="container" style={{ maxWidth: '1200px', padding: '0 16px' }}>
+                <main className="container page-container page-container--narrow">
                   <EscalaBasesHub onNotify={notify} />
                 </main>
               ) : activeToolId === 'relatorio-ura' && currentUser.role === 'admin' ? (
-                <main className="container" style={{ maxWidth: '1480px', padding: '0 16px' }}>
+                <main className="container page-container">
                   <RelatorioUraHub onNotify={notify} />
                 </main>
               ) : activeToolId === 'ranking' && currentUser.role === 'admin' ? (
-                <main className="container" style={{ maxWidth: '1480px', padding: '0 16px' }}>
+                <main className="container page-container">
                   <RankingHub onNotify={notify} usuario={currentUser.displayName || currentUser.username} />
                 </main>
               ) : activeToolId === 'bases' && currentUser.role === 'admin' ? (
-                <main className="container" style={{ maxWidth: '1480px', padding: '0 16px' }}>
+                <main className="container page-container">
                   <BasesHub onNotify={notify} />
                 </main>
               ) : activeToolId === 'gestao' && canSeeTool(currentUser.role, 'gestao') ? (
-                <main className="container" style={{ maxWidth: '1480px', padding: '0 16px', boxSizing: 'border-box', width: '100%' }}>
+                <main className="container page-container">
                   <GestaoHub
                     currentUser={currentUser}
                     savedReports={savedReports}
@@ -899,7 +1111,7 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
                   />
                 </main>
               ) : activeToolId === 'crachas' && currentUser.role === 'admin' ? (
-                <main className="container" style={{ maxWidth: '1480px', padding: '0 16px', boxSizing: 'border-box', width: '100%' }}>
+                <main className="container page-container">
                   <BadgesHub
                     currentUser={currentUser}
                     onNotify={notify}
@@ -917,10 +1129,18 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
               ) : null}
             </Suspense>
           )}
+          </ErrorBoundary>
         </div>
       </div>
 
-      {avisoFlutuanteNaTela(activeToolId) && <AvisoFlutuante notification={notification} />}
+      {avisoFlutuanteNaTela(activeToolId) && (
+        <AvisoFlutuante
+          notification={notification}
+          onClose={clearNotification}
+          onMouseEnter={pauseNotification}
+          onMouseLeave={resumeNotification}
+        />
+      )}
 
       <Modal
         isOpen={isClearModalOpen}
@@ -966,38 +1186,46 @@ export const App: React.FC = () => {
 
   if (shareToken) {
     return (
-      <Suspense
-        fallback={
-          <div
-            style={{
-              minHeight: '100vh',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              background: 'var(--bg-page)',
-              color: 'var(--muted)',
-            }}
+      <ErrorBoundary>
+        <ConfirmDialogProvider>
+          <Suspense
+            fallback={
+              <div
+                style={{
+                  minHeight: '100vh',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  background: 'var(--bg-page)',
+                  color: 'var(--muted)',
+                }}
+              >
+                Carregando conteúdo compartilhado...
+              </div>
+            }
           >
-            Carregando conteúdo compartilhado...
-          </div>
-        }
-      >
-        <SharedResourcePage
-          token={shareToken}
-          theme={theme}
-          onToggleTheme={toggleTheme}
-          onGoHome={handleGoHome}
-        />
-      </Suspense>
+            <SharedResourcePage
+              token={shareToken}
+              theme={theme}
+              onToggleTheme={toggleTheme}
+              onGoHome={handleGoHome}
+            />
+          </Suspense>
+        </ConfirmDialogProvider>
+      </ErrorBoundary>
     );
   }
 
   return (
-    <AuthenticatedDashboard
-      theme={theme}
-      setTheme={setTheme}
-      toggleTheme={toggleTheme}
-    />
+    <ErrorBoundary>
+      <ConfirmDialogProvider>
+        <AuthenticatedDashboard
+          theme={theme}
+          setTheme={setTheme}
+          toggleTheme={toggleTheme}
+        />
+      </ConfirmDialogProvider>
+    </ErrorBoundary>
   );
 };
 
