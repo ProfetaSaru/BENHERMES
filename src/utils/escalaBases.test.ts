@@ -159,10 +159,10 @@ describe('título da escala', () => {
   });
 });
 
-describe('quinta base, reserva do dia e lote acabou', () => {
+describe('quinta base e reserva do dia', () => {
   const CINCO = [...NOTAS, 'INSS - LOTE - 5 - C6'];
   const SEMANA = ['2026-11-23', '2026-11-24', '2026-11-25', '2026-11-26', '2026-11-27'];
-  const cadastro = (semLote: string[] = []) => ({ bases: CINCO, pessoas: PESSOAS, semLote });
+  const cadastro = () => ({ bases: CINCO, pessoas: PESSOAS });
 
   const semana = (inicio: EscalaRegistro[] = []) => {
     let historico = inicio;
@@ -190,41 +190,13 @@ describe('quinta base, reserva do dia e lote acabou', () => {
     for (const p of PESSOAS) expect(new Set(dias.map((r) => r.atribuicoes.find((a) => a.responsavel === p)!.base)).size).toBe(5);
   });
 
-  it('lote acabou: a equipe da base vai para a reserva do dia e a base fica SEM LOTE', () => {
-    const antes = realizarSorteio(cadastro(), [], SEMANA[0], []);
-    const daEquipe = antes.atribuicoes.find((a) => a.responsavel === 'ANA')!.base;
-    const reserva = antes.atribuicoes.find((a) => a.responsavel === RESERVA)!.base;
-    const depois = realizarSorteio(cadastro([daEquipe]), [], SEMANA[0], []);
-    expect(depois.atribuicoes.find((a) => a.base === daEquipe)!.responsavel).toBe(SEM_LOTE);
-    expect(depois.atribuicoes.find((a) => a.base === reserva)!.responsavel).toBe('ANA');
-    expect(depois.avisos.join(' ')).toMatch(/ANA.*reserva/i);
-  });
-
-  it('lote acabou sem reserva livre: aviso e a equipe fica sem base', () => {
-    const r0 = realizarSorteio(cadastro(), [], SEMANA[0], []);
-    const daAna = r0.atribuicoes.find((a) => a.responsavel === 'ANA')!.base;
-    const reserva = r0.atribuicoes.find((a) => a.responsavel === RESERVA)!.base;
-    const r = realizarSorteio(cadastro([daAna, reserva]), [], SEMANA[0], []);
-    expect(r.semBase).toContain('ANA');
-    expect(r.avisos.join(' ')).toMatch(/sem reserva.*lote novo/i);
-  });
-
-  it('base sem lote nos dias seguintes: a roda continua contando os dias certos', () => {
-    let historico = dia('2026-11-20', ['ANA', 'BRUNO', 'CARLA', 'DIEGO', RESERVA], CINCO);
-    const semLote = [CINCO[1]];
-    const comSemLote = SEMANA.map((data) => {
-      const r = realizarSorteio(cadastro(semLote), historico, data, []);
-      historico = registrarSorteio(historico, r);
-      return r;
-    });
-    const normal = semana(dia('2026-11-20', ['ANA', 'BRUNO', 'CARLA', 'DIEGO', RESERVA], CINCO));
-    // Quem não caiu na base sem lote fica exatamente onde ficaria
-    comSemLote.forEach((r, i) => {
-      for (const a of normal[i].atribuicoes) {
-        if (a.base === CINCO[1] || a.responsavel === RESERVA) continue;
-        expect(r.atribuicoes.find((x) => x.base === a.base)!.responsavel, `${SEMANA[i]} ${a.base}`).toBe(a.responsavel);
-      }
-    });
+  it('dia antigo com SEM LOTE não serve de partida: a roda conta a partir do último dia completo', () => {
+    const historico = [
+      ...dia('2026-11-20', ['ANA', 'BRUNO', 'CARLA', 'DIEGO', RESERVA], CINCO),
+      ...dia('2026-11-23', ['ANA', SEM_LOTE, 'BRUNO', 'CARLA', 'DIEGO'], CINCO),
+    ];
+    const r = realizarSorteio(cadastro(), historico, '2026-11-24', []);
+    expect(nomesDe(r.atribuicoes)).toEqual(['DIEGO', RESERVA, 'ANA', 'BRUNO', 'CARLA']);
   });
 
   it('ao cadastrar a 5ª base, a roda continua de onde parou (dia antigo sem a base nova conta como reserva)', () => {
@@ -239,7 +211,7 @@ describe('quinta base, reserva do dia e lote acabou', () => {
       ...dia('2026-12-01', [RESERVA, 'ANA', 'BRUNO', 'CARLA', 'DIEGO'], CINCO),
       ...dia('2026-12-02', ['DIEGO', RESERVA, 'ANA', 'BRUNO', 'CARLA'], CINCO),
     ];
-    const com5 = { bases: CINCO, pessoas: [...PESSOAS, 'EDU'], semLote: [] };
+    const com5 = { bases: CINCO, pessoas: [...PESSOAS, 'EDU'] };
     const r1 = realizarSorteio(com5, historico, '2026-12-03', []);
     // sem a EDU seria [CARLA, DIEGO, RESERVA, ANA, BRUNO]: ela fica no lugar da reserva
     expect(nomesDe(r1.atribuicoes)).toEqual(['CARLA', 'DIEGO', 'EDU', 'ANA', 'BRUNO']);
@@ -247,14 +219,9 @@ describe('quinta base, reserva do dia e lote acabou', () => {
     expect(nomesDe(r2.atribuicoes)).toEqual(['BRUNO', 'CARLA', 'DIEGO', 'EDU', 'ANA']);
   });
 
-  it('texto do chat: reserva e sem lote em linhas próprias', () => {
-    const r0 = realizarSorteio(cadastro(), [], SEMANA[0], []);
-    const daAna = r0.atribuicoes.find((a) => a.responsavel === 'ANA')!.base;
-    const texto = textoDaEscala(realizarSorteio(cadastro([daAna]), [], SEMANA[0], []));
-    expect(texto).toContain(`Sem lote: ${daAna}`);
+  it('texto do chat: reserva em linha própria', () => {
+    const texto = textoDaEscala(realizarSorteio(cadastro(), [], SEMANA[0], []));
+    expect(texto).toMatch(/\nReserva: INSS/);
     expect(texto).not.toContain(`: ${RESERVA}`);
-    expect(texto).not.toContain(`: ${SEM_LOTE}`);
-    const semNada = textoDaEscala(r0);
-    expect(semNada).toMatch(/\nReserva: INSS/);
   });
 });

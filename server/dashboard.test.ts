@@ -253,7 +253,7 @@ describe('GET /api/dashboard/summary — RBAC, Agregação e Segurança', () => 
       ],
     });
 
-    // Escala com base sem lote
+    // Escala com sorteio hoje (semLote: marcação antiga, ignorada)
     db.setAppState('escala_bases', {
       cadastro: { bases: ['BASE1', 'BASE2'], pessoas: ['Alpha', 'Beta'], semLote: ['BASE2'] },
       historico: [{ data: today, base: 'BASE1', responsavel: 'Alpha' }],
@@ -319,12 +319,11 @@ describe('GET /api/dashboard/summary — RBAC, Agregação e Segurança', () => 
     const adminSum = adminRes.data.summary;
     expect(adminSum.todayHoliday).toEqual({ data: today, descricao: 'Aniversário da Cidade' });
     expect(adminSum.operations).toBeTruthy();
-    expect(adminSum.operations.escala.semLoteCount).toBe(1);
     expect(adminSum.operations.escala.hasTodayDraw).toBe(true);
     expect(adminSum.operations.ura.leads).toBe(400);
     expect(adminSum.operations.ranking.progressPct).toBe(80);
     expect(adminSum.operations.activeUsersCount).toBeGreaterThanOrEqual(5);
-    expect(adminSum.actionQueue.some((a: any) => a.source === 'escala')).toBe(true);
+    expect(adminSum.actionQueue.some((a: any) => a.source === 'escala')).toBe(false);
     // A aba WhatsApps foi migrada para o BenCalls: o Dashboard não traz mais esse resumo.
     expect(adminSum.whatsapp).toBeUndefined();
     expect(adminSum.actionQueue.some((a: any) => a.source === 'whatsapp' || a.source === 'bencalls')).toBe(false);

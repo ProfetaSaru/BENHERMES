@@ -67,8 +67,7 @@ function buildOperationsSummary(
   appDb: AppDatabase,
   integracao: IntegracaoBenCalls,
   todayIso: string
-): { operations: DashboardOperationsSummary; escalaAlerts: DashboardActionItem[] } {
-  const escalaAlerts: DashboardActionItem[] = [];
+): { operations: DashboardOperationsSummary } {
 
   // 1. Escala de Bases
   const escalaRaw = appDb.getAppState<any | null>('escala_bases', null);
@@ -77,9 +76,6 @@ function buildOperationsSummary(
     : [];
   const pessoasList: string[] = Array.isArray(escalaRaw?.cadastro?.pessoas)
     ? escalaRaw.cadastro.pessoas
-    : [];
-  const semLoteList: string[] = Array.isArray(escalaRaw?.cadastro?.semLote)
-    ? escalaRaw.cadastro.semLote.filter((b: unknown) => typeof b === 'string' && b.trim())
     : [];
   const resultadosObj =
     escalaRaw?.resultados && typeof escalaRaw.resultados === 'object' ? escalaRaw.resultados : {};
@@ -97,21 +93,6 @@ function buildOperationsSummary(
     ...historicoEscala.map((h) => h?.data).filter((d): d is string => typeof d === 'string'),
   ].sort();
   const lastDrawDate = drawDates.length > 0 ? drawDates[drawDates.length - 1] : null;
-
-  if (semLoteList.length > 0) {
-    escalaAlerts.push({
-      id: 'escala-sem-lote',
-      severity: 'warning',
-      source: 'escala',
-      title: `${semLoteList.length} base(s) sem lote na Escala`,
-      description: `Bases aguardando lote novo: ${semLoteList.slice(0, 5).join(', ')}${
-        semLoteList.length > 5 ? ` (+${semLoteList.length - 5})` : ''
-      }.`,
-      targetToolId: 'escala',
-      badge: 'Sem lote',
-      timestamp: null,
-    });
-  }
 
   // 2. Relatório URA
   const uraRaw = appDb.getAppState<any | null>('relatorio_ura', null);
@@ -208,8 +189,6 @@ function buildOperationsSummary(
       escala: {
         totalBases: basesList.length,
         totalPessoas: pessoasList.length,
-        semLoteCount: semLoteList.length,
-        semLoteBases: semLoteList.slice(0, 10),
         hasTodayDraw,
         todayAssignmentsCount,
         lastDrawDate,
@@ -229,7 +208,6 @@ function buildOperationsSummary(
         ultimoErro: bcStatus.ultimoErro ?? null,
       },
     },
-    escalaAlerts,
   };
 }
 
@@ -441,7 +419,6 @@ export function buildDashboardSummary(
   if (currentUser.role === 'admin') {
     const ops = buildOperationsSummary(appDb, integracao, todayIso);
     operations = ops.operations;
-    actionQueue.push(...ops.escalaAlerts);
   }
 
   // Ordenar fila de ações: critical -> warning -> info, depois timestamp mais antigo/recente

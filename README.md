@@ -103,10 +103,9 @@ A escala é um **rodízio**: a cada dia, cada pessoa anda **uma base para frente
 fica como **Reserva do dia**, e ela muda todo dia. Com 5 bases, em 5 dias úteis seguidos ninguém repete base: a semana
 inteira sem trabalhar duas vezes o mesmo lote.
 
-**Lote acabou.** Na escala do dia, cada base tem o botão **Lote acabou**: a base fica **Sem lote** e a equipe dela vai
-na hora para a reserva do dia (o texto do chat sai com "Sem lote: ..."). A base continua sem lote nos dias seguintes,
-e quem cair nela no rodízio vai para a reserva, até alguém clicar em **Lote novo**. Sem reserva com lote, aparece o
-aviso para pedir lote novo.
+**Trocar base.** A partir das 14:00, o supervisor pode pedir outra base: na escala de hoje, **Trocar base** mostra só as
+bases que ninguém trabalhou no dia. A troca fica anotada com a hora (e sai no texto do chat e na planilha), sem mexer no
+rodízio dos próximos dias.
 
 <details>
 <summary><b>📐 Regras completas do rodízio</b></summary>

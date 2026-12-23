@@ -63,7 +63,6 @@ export const DashboardOperationsCard: React.FC<DashboardOperationsCardProps> = (
             {escala.hasTodayDraw
               ? `${escala.todayAssignmentsCount} atribuição(ões)`
               : `Última: ${formatBrDate(escala.lastDrawDate)}`}
-            {escala.semLoteCount > 0 ? ` · ${escala.semLoteCount} sem lote` : ''}
           </span>
         </button>
 

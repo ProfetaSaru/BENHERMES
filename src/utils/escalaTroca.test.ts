@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ResultadoSorteio } from '../types/escala';
 import {
-  aplicarLoteComTrocas,
   basesLivresParaTroca,
   desfazerUltimaTroca,
   liberarForaDoCadastro,
@@ -32,8 +31,7 @@ describe('troca de base do supervisor', () => {
     expect(basesLivresParaTroca(dia())).toEqual(['NOTA 3', 'NOTA 4']);
   });
 
-  it('não oferece base sem lote', () => {
-    expect(basesLivresParaTroca(dia(), ['NOTA 3'])).toEqual(['NOTA 4']);
+  it('não oferece base marcada como sem lote (escala antiga)', () => {
     const comMarcador = dia();
     comMarcador.atribuicoes[4] = { base: 'NOTA 4', responsavel: SEM_LOTE };
     expect(basesLivresParaTroca(comMarcador)).toEqual(['NOTA 3']);
@@ -65,7 +63,7 @@ describe('troca de base do supervisor', () => {
 
   it('ao refazer a escala, mantém só as trocas que ainda valem', () => {
     const antigo = trocarBase(trocarBase(dia(), 'NOTA 1', 'NOTA 3', '14:05'), 'NOTA 2', 'NOTA 4', '14:30');
-    // NOTA 4 ficou sem lote no novo resultado: a troca da CARLA cai, a do BRUNO fica
+    // NOTA 4 não está livre no novo resultado: a troca da CARLA cai, a do BRUNO fica
     const novo = dia();
     novo.atribuicoes[4] = { base: 'NOTA 4', responsavel: SEM_LOTE };
     const mantido = manterTrocasValidas(novo, antigo.trocas ?? []);
@@ -77,15 +75,6 @@ describe('troca de base do supervisor', () => {
     expect(texto).toContain('Trocas de base:');
     expect(texto).toContain('• BRUNO: NOTA 1 → NOTA 3 (14:05)');
     expect(texto).toContain('Reserva: NOTA 4');
-  });
-
-  it('lote que acaba depois de uma troca leva a pessoa para a base livre, sem perder as outras trocas', () => {
-    const r = trocarBase(dia(), 'NOTA 1', 'NOTA 3', '14:05');
-    const depois = aplicarLoteComTrocas(r, 'NOTA 3', true, '15:00', ['NOTA 3']);
-    expect(quemEstaNaBase(depois, 'NOTA 4')).toBe('BRUNO');
-    const semSaida = aplicarLoteComTrocas(depois, 'NOTA 0', true, '16:00', ['NOTA 3', 'NOTA 0']);
-    expect(semSaida.trocas).toEqual(depois.trocas);
-    expect(semSaida.avisos.join()).toContain('não há base livre para ANA');
   });
 
   it('quem saiu do cadastro libera a base, sem mexer nos outros', () => {

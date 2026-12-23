@@ -111,19 +111,10 @@
   border-color: var(--red);
 }
 
-.escala-linha-sem-lote td:first-child {
-  text-decoration: line-through;
-  color: var(--muted);
-}
-
-.escala-botao-lote {
+.escala-botao-pequeno {
   width: auto;
   padding: 4px 10px;
   font-size: 0.8rem;
-}
-
-.escala-botao-lote.acabou {
-  color: var(--red);
 }
 
 /* Troca da base do dia */
