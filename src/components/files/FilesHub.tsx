@@ -35,6 +35,7 @@ import { AuthUser, ROLE_LABELS } from '../../types/auth';
 import { getShareFilePreviewInfo } from '../../types/shareLinks';
 import { apiRequest, getStoredAuthToken } from '../../utils/apiClient';
 import { ShareLinkModal } from '../share/ShareLinkModal';
+import { useConfirm } from '../common/ConfirmDialogProvider';
 export interface FilesHubProps {
   currentUser: AuthUser;
   onNotify: (message: string, type: 'success' | 'error' | '') => void;
@@ -225,6 +226,68 @@ export const FilesHub: React.FC<FilesHubProps> = ({
   } | null>(null);
   const [deletingFile, setDeletingFile] = useState<SharedFile | null>(null);
   const [previewFile, setPreviewFile] = useState<SharedFile | null>(null);
+  const confirm = useConfirm();
+  const confirmDiscardFiles = () =>
+    confirm({
+      title: 'Descartar alterações?',
+      message: 'Existem alterações não salvas neste formulário. Deseja fechar e descartar?',
+      confirmLabel: 'Descartar',
+      cancelLabel: 'Continuar editando',
+      variant: 'danger',
+    });
+
+  const requestCloseNewFolder = async () => {
+    if (newFolderName.trim() !== '' || newFolderNote.trim() !== '') {
+      if (!(await confirmDiscardFiles())) return;
+    }
+    setIsNewFolderModalOpen(false);
+  };
+  const requestCloseRename = async () => {
+    if (renamingItem && renameInputValue !== renamingItem.name) {
+      if (!(await confirmDiscardFiles())) return;
+    }
+    setRenamingItem(null);
+  };
+  const requestCloseNote = async () => {
+    if (savingNote) return;
+    if (editingNoteItem && noteInputValue !== editingNoteItem.note) {
+      if (!(await confirmDiscardFiles())) return;
+    }
+    setEditingNoteItem(null);
+  };
+
+  const escFilesRef = useRef<() => void>(() => {});
+  escFilesRef.current = () => {
+    if (previewFile) {
+      setPreviewFile(null);
+    } else if (deletingFile) {
+      setDeletingFile(null);
+    } else if (deletingFolder) {
+      setDeletingFolder(null);
+    } else if (editingNoteItem) {
+      void requestCloseNote();
+    } else if (renamingItem) {
+      void requestCloseRename();
+    } else if (isNewFolderModalOpen) {
+      void requestCloseNewFolder();
+    }
+  };
+
+  useEffect(() => {
+    const anyOpen =
+      Boolean(previewFile) ||
+      Boolean(deletingFile) ||
+      Boolean(deletingFolder) ||
+      Boolean(editingNoteItem) ||
+      Boolean(renamingItem) ||
+      isNewFolderModalOpen;
+    if (!anyOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') escFilesRef.current();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [previewFile, deletingFile, deletingFolder, editingNoteItem, renamingItem, isNewFolderModalOpen]);
   const [shareTarget, setShareTarget] = useState<{
     resourceType: 'file' | 'folder';
     resourceId: string;
@@ -1296,9 +1359,10 @@ export const FilesHub: React.FC<FilesHubProps> = ({
       </div>
 {/* MODAL: NOVA PASTA */}
       {isNewFolderModalOpen && (
-        <div className="preview-modal-backdrop" onClick={() => setIsNewFolderModalOpen(false)}>
+        <div className="preview-modal-backdrop" role="dialog" aria-modal="true" onClick={() => void requestCloseNewFolder()}>
           <div
             className="preview-modal-container"
+            tabIndex={-1}
             style={{ maxWidth: 460 }}
             onClick={(e) => e.stopPropagation()}
           >
@@ -1388,9 +1452,10 @@ export const FilesHub: React.FC<FilesHubProps> = ({
       )}
 {/* MODAL: RENOMEAR ITEM */}
       {renamingItem && (
-        <div className="preview-modal-backdrop" onClick={() => setRenamingItem(null)}>
+        <div className="preview-modal-backdrop" role="dialog" aria-modal="true" onClick={() => void requestCloseRename()}>
           <div
             className="preview-modal-container"
+            tabIndex={-1}
             style={{ maxWidth: 460 }}
             onClick={(e) => e.stopPropagation()}
           >
@@ -1643,12 +1708,13 @@ export const FilesHub: React.FC<FilesHubProps> = ({
       {editingNoteItem && (
         <div
           className="preview-modal-backdrop"
-          onClick={() => {
-            if (!savingNote) setEditingNoteItem(null);
-          }}
+          role="dialog"
+          aria-modal="true"
+          onClick={() => void requestCloseNote()}
         >
           <div
             className="preview-modal-container"
+            tabIndex={-1}
             style={{ maxWidth: 480 }}
             onClick={(e) => e.stopPropagation()}
           >
@@ -1661,7 +1727,7 @@ export const FilesHub: React.FC<FilesHubProps> = ({
                 type="button"
                 className="btn-icon-subtle"
                 disabled={savingNote}
-                onClick={() => setEditingNoteItem(null)}
+                onClick={() => void requestCloseNote()}
               >
                 <X size={18} />
               </button>
@@ -1734,7 +1800,7 @@ export const FilesHub: React.FC<FilesHubProps> = ({
                     type="button"
                     className="btn-file-action btn-file-secondary"
                     disabled={savingNote}
-                    onClick={() => setEditingNoteItem(null)}
+                    onClick={() => void requestCloseNote()}
                   >
                     Cancelar
                   </button>

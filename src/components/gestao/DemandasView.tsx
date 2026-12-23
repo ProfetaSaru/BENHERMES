@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useConfirm } from '../common/ConfirmDialogProvider';
 import {
   AlertTriangle,
   ArrowRightLeft,
@@ -183,17 +184,40 @@ export const DemandasView: React.FC<DemandasViewProps> = ({
   const [kanbanModalSubmitting, setKanbanModalSubmitting] = useState(false);
   const [kanbanModalError, setKanbanModalError] = useState<string | null>(null);
 
-  // Escape fecha modal de formulário
+  // Escape fecha modal de formulário (com guarda de alterações não salvas)
+  const confirm = useConfirm();
+  const formSnapshotRef = useRef('');
+  useEffect(() => {
+    if (isFormOpen) formSnapshotRef.current = JSON.stringify({ formState, links: draftLinks.length });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isFormOpen]);
+  const requestCloseForm = async () => {
+    if (submitting) return;
+    if (JSON.stringify({ formState, links: draftLinks.length }) !== formSnapshotRef.current) {
+      const discard = await confirm({
+        title: 'Descartar alterações?',
+        message: 'Existem alterações não salvas neste formulário. Deseja fechar e descartar?',
+        confirmLabel: 'Descartar',
+        cancelLabel: 'Continuar editando',
+        variant: 'danger',
+      });
+      if (!discard) return;
+    }
+    setIsFormOpen(false);
+  };
+  const requestCloseFormRef = useRef(requestCloseForm);
+  requestCloseFormRef.current = requestCloseForm;
+
   useEffect(() => {
     if (!isFormOpen) return;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !submitting) {
-        setIsFormOpen(false);
+      if (event.key === 'Escape') {
+        void requestCloseFormRef.current();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isFormOpen, submitting]);
+  }, [isFormOpen]);
 
   // Escape fecha modal de seleção de quadro/coluna Kanban
   useEffect(() => {
@@ -1059,8 +1083,8 @@ export const DemandasView: React.FC<DemandasViewProps> = ({
           aria-modal="true"
           aria-labelledby="gestao-demand-modal-title"
           onClick={(e) => {
-            if (e.target === e.currentTarget && !submitting) {
-              setIsFormOpen(false);
+            if (e.target === e.currentTarget) {
+              void requestCloseForm();
             }
           }}
         >
@@ -1075,7 +1099,7 @@ export const DemandasView: React.FC<DemandasViewProps> = ({
               <button
                 type="button"
                 className="gestao-modal-close"
-                onClick={() => !submitting && setIsFormOpen(false)}
+                onClick={() => void requestCloseForm()}
                 aria-label="Fechar modal"
               >
                 <X size={18} />
@@ -1412,7 +1436,7 @@ export const DemandasView: React.FC<DemandasViewProps> = ({
                 <Button
                   variant="secondary"
                   className="gestao-btn gestao-btn-secondary"
-                  onClick={() => setIsFormOpen(false)}
+                  onClick={() => void requestCloseForm()}
                   disabled={submitting}
                 >
                   Cancelar

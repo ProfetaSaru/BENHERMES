@@ -21,6 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import type { AuthUser } from '../../types/auth';
+import { copyTextToClipboard } from '../../utils/clipboard';
 import type { NotificationType } from '../../types/task';
 import type { OnOpenResourceOrigin, ResourceLinkSummary } from '../../types/resourceLinks';
 import {
@@ -491,14 +492,10 @@ export const PopsFluxosView: React.FC<PopsFluxosViewProps> = ({
 
   const handleCopyMarkdown = async (pop: GestaoPop) => {
     const markdown = formatPopAsMarkdown(pop);
-    try {
-      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(markdown);
-        onNotify(`POP ${pop.code} copiado em Markdown!`, 'success');
-      } else {
-        onNotify('Área de transferência indisponível neste navegador.', 'error');
-      }
-    } catch {
+    const copied = await copyTextToClipboard(markdown);
+    if (copied) {
+      onNotify(`POP ${pop.code} copiado em Markdown!`, 'success');
+    } else {
       onNotify('Não foi possível copiar o Markdown para a área de transferência.', 'error');
     }
   };

@@ -127,7 +127,11 @@ export const NoteDetailModal: React.FC<NoteDetailModalProps> = ({
               onCommentsUpdated();
             }
           })
-          .catch(() => {});
+          .catch((err: any) => {
+            const msg = err?.message || 'N\u00e3o foi poss\u00edvel marcar os coment\u00e1rios como lidos.';
+            if (onNotify) onNotify(msg, 'error');
+            else setErrorMsg(msg);
+          });
       }
     } catch (err: any) {
       setErrorMsg(err.message || 'Erro ao carregar comentários.');

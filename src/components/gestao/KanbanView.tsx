@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useConfirm } from '../common/ConfirmDialogProvider';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -356,7 +357,57 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
   // Modal de confirmação de exclusão de tarefa
   const [cardToDelete, setCardToDelete] = useState<GestaoDemand | null>(null);
 
-  // Escape fecha modais customizados
+  // Escape fecha modais customizados (com guarda de alterações não salvas nos formulários)
+  const confirm = useConfirm();
+  const taskSnapshotRef = useRef('');
+  const boardSnapshotRef = useRef('');
+  const columnSnapshotRef = useRef('');
+  useEffect(() => {
+    if (isTaskModalOpen) taskSnapshotRef.current = JSON.stringify({ taskForm, links: draftLinks.length });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isTaskModalOpen]);
+  useEffect(() => {
+    if (isBoardModalOpen) boardSnapshotRef.current = JSON.stringify(boardForm);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isBoardModalOpen]);
+  useEffect(() => {
+    if (isColumnModalOpen) columnSnapshotRef.current = JSON.stringify(columnForm);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isColumnModalOpen]);
+
+  const confirmDiscard = () =>
+    confirm({
+      title: 'Descartar alterações?',
+      message: 'Existem alterações não salvas neste formulário. Deseja fechar e descartar?',
+      confirmLabel: 'Descartar',
+      cancelLabel: 'Continuar editando',
+      variant: 'danger',
+    });
+
+  const requestCloseTaskModal = async () => {
+    if (submittingTask) return;
+    if (JSON.stringify({ taskForm, links: draftLinks.length }) !== taskSnapshotRef.current) {
+      if (!(await confirmDiscard())) return;
+    }
+    setIsTaskModalOpen(false);
+  };
+  const requestCloseBoardModal = async () => {
+    if (submittingBoard) return;
+    if (JSON.stringify(boardForm) !== boardSnapshotRef.current) {
+      if (!(await confirmDiscard())) return;
+    }
+    setIsBoardModalOpen(false);
+  };
+  const requestCloseColumnModal = async () => {
+    if (submittingColumn) return;
+    if (JSON.stringify(columnForm) !== columnSnapshotRef.current) {
+      if (!(await confirmDiscard())) return;
+    }
+    setIsColumnModalOpen(false);
+  };
+  const closeHandlersRef = useRef({ requestCloseTaskModal, requestCloseBoardModal, requestCloseColumnModal });
+  closeHandlersRef.current = { requestCloseTaskModal, requestCloseBoardModal, requestCloseColumnModal };
+
   useEffect(() => {
     const hasOpenCustomModal =
       isTaskModalOpen ||
@@ -369,11 +420,11 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
-      if (isTaskModalOpen && !submittingTask) setIsTaskModalOpen(false);
+      if (isTaskModalOpen) void closeHandlersRef.current.requestCloseTaskModal();
       if (isPromoteModalOpen && !promoting) setIsPromoteModalOpen(false);
-      if (isBoardModalOpen && !submittingBoard) setIsBoardModalOpen(false);
+      if (isBoardModalOpen) void closeHandlersRef.current.requestCloseBoardModal();
       if (boardToDelete && !deletingBoard) setBoardToDelete(null);
-      if (isColumnModalOpen && !submittingColumn) setIsColumnModalOpen(false);
+      if (isColumnModalOpen) void closeHandlersRef.current.requestCloseColumnModal();
       if (columnToDelete && !deletingColumn) setColumnToDelete(null);
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -385,11 +436,8 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
     boardToDelete,
     isColumnModalOpen,
     columnToDelete,
-    submittingTask,
     promoting,
-    submittingBoard,
     deletingBoard,
-    submittingColumn,
     deletingColumn,
   ]);
 
@@ -1762,8 +1810,8 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
           aria-modal="true"
           aria-labelledby="gestao-board-modal-title"
           onClick={(e) => {
-            if (e.target === e.currentTarget && !submittingBoard) {
-              setIsBoardModalOpen(false);
+            if (e.target === e.currentTarget) {
+              void requestCloseBoardModal();
             }
           }}
         >
@@ -1778,7 +1826,7 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
               <button
                 type="button"
                 className="gestao-modal-close"
-                onClick={() => !submittingBoard && setIsBoardModalOpen(false)}
+                onClick={() => void requestCloseBoardModal()}
                 aria-label="Fechar modal"
               >
                 <X size={18} />
@@ -2012,7 +2060,7 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
                 <Button
                   variant="secondary"
                   className="gestao-btn gestao-btn-secondary"
-                  onClick={() => setIsBoardModalOpen(false)}
+                  onClick={() => void requestCloseBoardModal()}
                   disabled={submittingBoard}
                 >
                   Cancelar
@@ -2167,8 +2215,8 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
           aria-modal="true"
           aria-labelledby="gestao-column-modal-title"
           onClick={(e) => {
-            if (e.target === e.currentTarget && !submittingColumn) {
-              setIsColumnModalOpen(false);
+            if (e.target === e.currentTarget) {
+              void requestCloseColumnModal();
             }
           }}
         >
@@ -2183,7 +2231,7 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
               <button
                 type="button"
                 className="gestao-modal-close"
-                onClick={() => !submittingColumn && setIsColumnModalOpen(false)}
+                onClick={() => void requestCloseColumnModal()}
                 aria-label="Fechar modal"
               >
                 <X size={18} />
@@ -2275,7 +2323,7 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
                 <Button
                   variant="secondary"
                   className="gestao-btn gestao-btn-secondary"
-                  onClick={() => setIsColumnModalOpen(false)}
+                  onClick={() => void requestCloseColumnModal()}
                   disabled={submittingColumn}
                 >
                   Cancelar
@@ -2391,8 +2439,8 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
           aria-modal="true"
           aria-labelledby="gestao-kanban-modal-title"
           onClick={(e) => {
-            if (e.target === e.currentTarget && !submittingTask) {
-              setIsTaskModalOpen(false);
+            if (e.target === e.currentTarget) {
+              void requestCloseTaskModal();
             }
           }}
         >
@@ -2407,7 +2455,7 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
               <button
                 type="button"
                 className="gestao-modal-close"
-                onClick={() => !submittingTask && setIsTaskModalOpen(false)}
+                onClick={() => void requestCloseTaskModal()}
                 aria-label="Fechar modal"
               >
                 <X size={18} />
@@ -2716,7 +2764,7 @@ export const KanbanView: React.FC<KanbanViewProps> = ({
                 <Button
                   variant="secondary"
                   className="gestao-btn gestao-btn-secondary"
-                  onClick={() => setIsTaskModalOpen(false)}
+                  onClick={() => void requestCloseTaskModal()}
                   disabled={submittingTask}
                 >
                   Cancelar
