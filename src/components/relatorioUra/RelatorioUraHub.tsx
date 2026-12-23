@@ -17,6 +17,8 @@ import {
 import { NotificationType } from '../../types/task';
 import { ArquivoCarregado, RegistroHistoricoUra, ResultadoUra, TipoExportacao } from '../../types/relatorioUra';
 import { useRelatorioUra } from '../../hooks/useRelatorioUra';
+import { useConfirm } from '../common/ConfirmDialogProvider';
+import { copyTextToClipboard } from '../../utils/clipboard';
 import { useFeriados } from '../../hooks/useFeriados';
 import { diaDaSemana, diaUtilAnterior, hojeIso, isoParaBr, normalizarNome } from '../../utils/calendario';
 import { baixarTexto } from '../../utils/csvTexto';
@@ -72,6 +74,7 @@ const Diferenca: React.FC<{ valor?: number; formato: 'dif_inteiro' | 'dif_reais'
 
 export const RelatorioUraHub: React.FC<RelatorioUraHubProps> = ({ onNotify }) => {
   const ura = useRelatorioUra();
+  const confirm = useConfirm();
   const { feriados } = useFeriados();
   const [arquivos, setArquivos] = useState<ArquivoCarregado[]>([]);
   // O relatório é sempre do dia útil anterior (feito em 20/10 -> relatório de 19/10)
@@ -307,16 +310,21 @@ export const RelatorioUraHub: React.FC<RelatorioUraHubProps> = ({ onNotify }) =>
     try {
       const html = htmlDoRelatorio(resultado, metas);
       const texto = textoDoRelatorio(resultado);
-      if (typeof ClipboardItem !== 'undefined' && navigator.clipboard.write) {
-        await navigator.clipboard.write([
-          new ClipboardItem({
-            'text/html': new Blob([html], { type: 'text/html' }),
-            'text/plain': new Blob([texto], { type: 'text/plain' }),
-          }),
-        ]);
-      } else {
-        await navigator.clipboard.writeText(texto);
+      let copiado = false;
+      if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+        try {
+          await navigator.clipboard.write([
+            new ClipboardItem({
+              'text/html': new Blob([html], { type: 'text/html' }),
+              'text/plain': new Blob([texto], { type: 'text/plain' }),
+            }),
+          ]);
+          copiado = true;
+        } catch {
+          copiado = false;
+        }
       }
+      if (!copiado && !(await copyTextToClipboard(texto))) throw new Error('clipboard');
       setIsCopied(true);
       setTimeout(() => setIsCopied(false), 2500);
       onNotify('Relatório copiado! Cole no Excel, no e-mail ou no chat.', 'success');
@@ -340,13 +348,27 @@ export const RelatorioUraHub: React.FC<RelatorioUraHubProps> = ({ onNotify }) =>
     onNotify('Histórico exportado (compatível com o BENZAITEN).', 'success');
   };
 
-  const handleRemoverDia = (data: string) => {
-    if (!window.confirm(`Apagar o relatório de ${isoParaBr(data)} do histórico?`)) return;
+  const handleRemoverDia = async (data: string) => {
+    const apagar = await confirm({
+      title: 'Apagar relatório?',
+      message: `Apagar o relatório de ${isoParaBr(data)} do histórico?`,
+      confirmLabel: 'Apagar',
+      cancelLabel: 'Cancelar',
+      variant: 'danger',
+    });
+    if (!apagar) return;
     ura.removerDia(data);
   };
 
-  const handleLimparHistorico = () => {
-    if (!window.confirm('Apagar TODO o histórico? Sem ele, a comparação com o dia anterior recomeça do zero.')) return;
+  const handleLimparHistorico = async () => {
+    const apagar = await confirm({
+      title: 'Apagar todo o histórico?',
+      message: 'Apagar TODO o histórico? Sem ele, a comparação com o dia anterior recomeça do zero.',
+      confirmLabel: 'Apagar tudo',
+      cancelLabel: 'Cancelar',
+      variant: 'danger',
+    });
+    if (!apagar) return;
     ura.limparHistorico();
   };
 
@@ -355,6 +377,14 @@ export const RelatorioUraHub: React.FC<RelatorioUraHubProps> = ({ onNotify }) =>
 
   return (
     <div className="formatter-root">
+      {(ura.erroDeCarga || ura.erroDeSync) && (
+        <div className="sync-error-banner" role="alert">
+          <span className="sync-error-banner__message">{ura.erroDeCarga || ura.erroDeSync}</span>
+          <button type="button" onClick={() => (ura.erroDeCarga ? void ura.recarregar() : ura.tentarSincronizar())}>
+            Tentar novamente
+          </button>
+        </div>
+      )}
       <header className="formatter-header">
         <div className="formatter-header-info">
           <p className="eyebrow">AUTOMAÇÕES & DADOS</p>

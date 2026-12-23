@@ -66,7 +66,7 @@
   font-size: 0.85rem;
   border: 1px solid var(--line, #cbd5e1);
   border-radius: var(--radius-sm, 6px);
-  background: var(--bg-card, #f8fafc);
+  background: var(--paper-surface);
   color: var(--ink, #0f172a);
   outline: none;
   width: 220px;
@@ -138,7 +138,7 @@
 }
 
 .btn-file-secondary:hover {
-  background: var(--bg-hover, #f1f5f9);
+  background: var(--surface-hover);
 }
 
 /* Breadcrumbs */
@@ -198,7 +198,7 @@
 .files-drag-overlay {
   position: absolute;
   inset: 0;
-  z-index: 50;
+  z-index: var(--z-sticky);
   background: rgba(255, 255, 255, 0.85);
   backdrop-filter: blur(2px);
   display: flex;
@@ -221,8 +221,8 @@
   justify-content: space-between;
   padding: 0.75rem 1rem;
   background: var(--blue-soft, #eff6ff);
-  border: 1px solid #bfdbfe;
-  color: #1e40af;
+  border: 1px solid var(--blue);
+  color: var(--status-info-ink);
   border-radius: var(--radius-sm, 6px);
   font-size: 0.85rem;
   animation: fadeIn 0.2s ease;
@@ -431,7 +431,7 @@
 }
 
 .btn-icon-subtle.btn-icon-danger:hover {
-  background: #fee2e2;
+  background: var(--red-soft);
   color: #ef4444;
 }
 
@@ -458,7 +458,7 @@
   text-transform: uppercase;
   color: var(--muted, #64748b);
   border-bottom: 2px solid var(--line, #e2e8f0);
-  background: var(--bg-card, #f8fafc);
+  background: var(--paper-surface);
 }
 
 .files-table td {
@@ -474,7 +474,7 @@
 }
 
 .files-table tr.clickable-row:hover {
-  background: var(--bg-hover, #f8fafc);
+  background: var(--surface-hover);
 }
 
 .table-item-name {
@@ -519,7 +519,7 @@
 .preview-modal-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 1000;
+  z-index: var(--z-modal);
   background: rgba(0, 0, 0, 0.75);
   backdrop-filter: blur(4px);
   display: flex;
@@ -653,7 +653,7 @@
 
 .files-note-tooltip {
   position: fixed;
-  z-index: 1200;
+  z-index: var(--z-toast);
   width: 280px;
   max-width: calc(100vw - 24px);
   padding: 0.7rem 0.85rem;
@@ -739,7 +739,7 @@
   font-weight: 700;
   letter-spacing: 0.02em;
   background: var(--amber-soft, #fffbeb);
-  color: #b45309;
+  color: var(--status-warning-ink);
   border: 1px solid var(--amber, #f59e0b);
   white-space: nowrap;
 }

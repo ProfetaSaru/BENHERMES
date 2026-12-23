@@ -269,7 +269,7 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({
 
   return (
     <div className="modal-backdrop" onClick={onClose} role="dialog" aria-modal="true">
-      <div className="share-modal-card" onClick={(e) => e.stopPropagation()}>
+      <div className="share-modal-card" tabIndex={-1} onClick={(e) => e.stopPropagation()}>
         <div className="share-modal-header">
           <div className="share-modal-title-wrap">
             <div className="share-modal-icon-badge">

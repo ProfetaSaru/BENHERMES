@@ -20,6 +20,7 @@ import {
 import type { NoteItem, NoteColor } from '../../types/notes';
 import { NOTE_COLORS, NOTE_CATEGORIES, getAuthorInitials } from '../../types/notes';
 import type { AuthUser } from '../../types/auth';
+import { useConfirm } from '../common/ConfirmDialogProvider';
 
 interface NoteEditorModalProps {
   isOpen: boolean;
@@ -65,6 +66,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
   const [category, setCategory] = useState('Geral');
   const [color, setColor] = useState<NoteColor>('default');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const confirm = useConfirm();
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Toggle de visualização da prévia (com persistência no localStorage)
@@ -127,6 +129,42 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
     };
   }, [isCategoryOpen, isColorOpen]);
 
+  const isDirty = noteToEdit
+    ? title !== noteToEdit.title ||
+      content !== noteToEdit.content ||
+      category !== (noteToEdit.category || 'Geral') ||
+      color !== (noteToEdit.color || 'default')
+    : title.trim() !== '' || content.trim() !== '' || category !== 'Geral' || color !== 'default';
+
+  const requestClose = async () => {
+    if (isSubmitting) return;
+    if (isDirty) {
+      const discard = await confirm({
+        title: 'Descartar alterações?',
+        message: 'Existem alterações não salvas neste formulário. Deseja fechar e descartar?',
+        confirmLabel: 'Descartar',
+        cancelLabel: 'Continuar editando',
+        variant: 'danger',
+      });
+      if (!discard) return;
+    }
+    onClose();
+  };
+  const requestCloseRef = useRef(requestClose);
+  requestCloseRef.current = requestClose;
+  const dropdownOpenRef = useRef(false);
+  dropdownOpenRef.current = isCategoryOpen || isColorOpen;
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || dropdownOpenRef.current) return;
+      void requestCloseRef.current();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [isOpen]);
+
   if (!isOpen) return null;
 
   const handleTogglePreview = () => {
@@ -174,7 +212,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
   const currentColorObj = NOTE_COLORS.find((c) => c.id === color) || NOTE_COLORS[0];
 
   return (
-    <div className="modal-backdrop" onClick={onClose} role="dialog" aria-modal="true">
+    <div className="modal-backdrop" onClick={() => void requestClose()} role="dialog" aria-modal="true">
       <div
         className="modal-card note-editor-modal-modern"
         onClick={(e) => e.stopPropagation()}
@@ -207,7 +245,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
             <button
               type="button"
               className="modal-close-btn"
-              onClick={onClose}
+              onClick={() => void requestClose()}
               aria-label="Fechar modal"
             >
               <X size={18} />
@@ -421,7 +459,7 @@ export const NoteEditorModal: React.FC<NoteEditorModalProps> = ({
             <button
               type="button"
               className="btn btn-secondary"
-              onClick={onClose}
+              onClick={() => void requestClose()}
               disabled={isSubmitting}
             >
               Cancelar

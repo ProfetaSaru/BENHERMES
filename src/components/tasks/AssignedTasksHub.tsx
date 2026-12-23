@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { useConfirm } from '../common/ConfirmDialogProvider';
 import {
   CheckSquare,
   Search,
@@ -150,17 +151,41 @@ export const AssignedTasksHub: React.FC<AssignedTasksHubProps> = ({
     void fetchUsers();
   }, [fetchTasks, fetchUsers]);
 
-  // Fechar modal com tecla Escape
+  // Fechar modal com tecla Escape (pede confirmação se houver alterações não salvas)
+  const confirm = useConfirm();
+  const formIsDirty =
+    !!editingTask &&
+    (formTitle !== editingTask.title ||
+      formDescription !== editingTask.description ||
+      formDuration !== String(editingTask.durationMinutes) ||
+      formAssigneeId !== editingTask.assigneeId);
+  const requestCloseForm = async () => {
+    if (isSubmitting) return;
+    if (formIsDirty) {
+      const discard = await confirm({
+        title: 'Descartar alterações?',
+        message: 'Existem alterações não salvas neste formulário. Deseja fechar e descartar?',
+        confirmLabel: 'Descartar',
+        cancelLabel: 'Continuar editando',
+        variant: 'danger',
+      });
+      if (!discard) return;
+    }
+    setIsFormModalOpen(false);
+  };
+  const requestCloseFormRef = useRef(requestCloseForm);
+  requestCloseFormRef.current = requestCloseForm;
+
   useEffect(() => {
     if (!isFormModalOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !isSubmitting) {
-        setIsFormModalOpen(false);
+      if (e.key === 'Escape') {
+        void requestCloseFormRef.current();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isFormModalOpen, isSubmitting]);
+  }, [isFormModalOpen]);
 
   // Usuários permitidos pela matriz RBAC (canAssignTask)
   const assignableUsers = useMemo(
@@ -850,7 +875,7 @@ export const AssignedTasksHub: React.FC<AssignedTasksHubProps> = ({
       {isFormModalOpen && editingTask && (
         <div
           className="modal-backdrop"
-          onClick={() => !isSubmitting && setIsFormModalOpen(false)}
+          onClick={() => void requestCloseForm()}
           role="dialog"
           aria-modal="true"
           aria-labelledby="task-form-modal-title"
@@ -870,7 +895,7 @@ export const AssignedTasksHub: React.FC<AssignedTasksHubProps> = ({
               <button
                 type="button"
                 className="modal-close-btn"
-                onClick={() => !isSubmitting && setIsFormModalOpen(false)}
+                onClick={() => void requestCloseForm()}
                 aria-label="Fechar modal"
               >
                 <X size={18} />
@@ -1022,7 +1047,7 @@ export const AssignedTasksHub: React.FC<AssignedTasksHubProps> = ({
                 <button
                   type="button"
                   className="btn btn-secondary"
-                  onClick={() => setIsFormModalOpen(false)}
+                  onClick={() => void requestCloseForm()}
                   disabled={isSubmitting}
                 >
                   Cancelar

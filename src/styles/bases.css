@@ -309,7 +309,7 @@
 
 .bases-delimiter-select:focus {
   outline: none;
-  border-color: var(--accent);
+  border-color: var(--blue);
 }
 
 .bases-source-card-header {

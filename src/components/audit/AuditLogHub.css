@@ -190,7 +190,7 @@
 .audit-feedback-banner--success {
   background: var(--green-soft);
   border-color: rgba(16, 185, 129, 0.4);
-  color: #065f46;
+  color: var(--status-success-ink);
 }
 
 :root[data-theme='dark'] .audit-feedback-banner--success {
@@ -200,7 +200,7 @@
 .audit-feedback-banner--warning {
   background: var(--amber-soft);
   border-color: rgba(245, 158, 11, 0.45);
-  color: #92400e;
+  color: var(--status-warning-ink);
 }
 
 :root[data-theme='dark'] .audit-feedback-banner--warning {
@@ -210,7 +210,7 @@
 .audit-feedback-banner--error {
   background: var(--red-soft);
   border-color: rgba(239, 68, 68, 0.45);
-  color: #991b1b;
+  color: var(--status-danger-ink);
 }
 
 :root[data-theme='dark'] .audit-feedback-banner--error {
@@ -341,7 +341,7 @@
 
 .audit-kpi-icon--green {
   background: var(--green-soft);
-  color: #047857;
+  color: var(--status-success-ink);
 }
 
 :root[data-theme='dark'] .audit-kpi-icon--green {
@@ -350,7 +350,7 @@
 
 .audit-kpi-icon--amber {
   background: var(--amber-soft);
-  color: #b45309;
+  color: var(--status-warning-ink);
 }
 
 :root[data-theme='dark'] .audit-kpi-icon--amber {
@@ -359,7 +359,7 @@
 
 .audit-kpi-icon--red {
   background: var(--red-soft);
-  color: #b91c1c;
+  color: var(--status-danger-ink);
 }
 
 :root[data-theme='dark'] .audit-kpi-icon--red {
@@ -592,7 +592,7 @@
   border-radius: var(--radius-sm);
   background: var(--amber-soft);
   border: 1px solid rgba(245, 158, 11, 0.4);
-  color: #92400e;
+  color: var(--status-warning-ink);
   font-size: 0.8rem;
   font-weight: 600;
 }
@@ -783,7 +783,7 @@
 
 .audit-role-badge--gerente {
   background: rgba(139, 92, 246, 0.14);
-  color: #6d28d9;
+  color: var(--status-purple-ink);
   border-color: rgba(139, 92, 246, 0.3);
 }
 
@@ -793,7 +793,7 @@
 
 .audit-role-badge--supervisor {
   background: var(--amber-soft);
-  color: #b45309;
+  color: var(--status-warning-ink);
   border-color: rgba(245, 158, 11, 0.32);
 }
 
@@ -809,7 +809,7 @@
 
 .audit-role-badge--system {
   background: var(--green-soft);
-  color: #047857;
+  color: var(--status-success-ink);
   border-color: rgba(16, 185, 129, 0.3);
 }
 
@@ -819,7 +819,7 @@
 
 .audit-role-badge--anonymous {
   background: var(--red-soft);
-  color: #b91c1c;
+  color: var(--status-danger-ink);
   border-color: rgba(239, 68, 68, 0.28);
 }
 
@@ -917,7 +917,7 @@
 
 .audit-method-badge--POST {
   background: var(--green-soft);
-  color: #047857;
+  color: var(--status-success-ink);
 }
 
 :root[data-theme='dark'] .audit-method-badge--POST {
@@ -927,7 +927,7 @@
 .audit-method-badge--PUT,
 .audit-method-badge--PATCH {
   background: var(--amber-soft);
-  color: #b45309;
+  color: var(--status-warning-ink);
 }
 
 :root[data-theme='dark'] .audit-method-badge--PUT,
@@ -937,7 +937,7 @@
 
 .audit-method-badge--DELETE {
   background: var(--red-soft);
-  color: #b91c1c;
+  color: var(--status-danger-ink);
 }
 
 :root[data-theme='dark'] .audit-method-badge--DELETE {
@@ -974,7 +974,7 @@
 
 .audit-outcome-badge--success {
   background: var(--green-soft);
-  color: #047857;
+  color: var(--status-success-ink);
   border-color: rgba(16, 185, 129, 0.32);
 }
 
@@ -984,7 +984,7 @@
 
 .audit-outcome-badge--denied {
   background: var(--amber-soft);
-  color: #b45309;
+  color: var(--status-warning-ink);
   border-color: rgba(245, 158, 11, 0.35);
 }
 
@@ -994,7 +994,7 @@
 
 .audit-outcome-badge--error {
   background: var(--red-soft);
-  color: #b91c1c;
+  color: var(--status-danger-ink);
   border-color: rgba(239, 68, 68, 0.35);
 }
 
@@ -1302,7 +1302,7 @@
 .audit-copy-btn.is-copied {
   border-color: var(--green);
   background: var(--green-soft);
-  color: #047857;
+  color: var(--status-success-ink);
 }
 
 :root[data-theme='dark'] .audit-copy-btn.is-copied {

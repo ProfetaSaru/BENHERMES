@@ -58,6 +58,31 @@
   --shadow-lg: 0 20px 45px -10px rgba(15, 23, 42, 0.12);
   --shadow-glow: 0 0 25px rgba(29, 78, 216, 0.3);
 
+  /* Semantic surfaces & interaction */
+  --surface-hover: #f1f5f9;
+  --surface-subtle: #f8fafc;
+  --blue-soft-hover: #d7eaf8;
+  --red-soft-hover: #ffe1e1;
+  --focus-ring: 0 0 0 3px rgba(29, 78, 216, 0.28);
+
+  /* Status ink (AA on soft badges) */
+  --status-success-ink: #065f46;
+  --status-warning-ink: #92400e;
+  --status-danger-ink: #991b1b;
+  --status-info-ink: #1e40af;
+  --status-purple-ink: #6d28d9;
+  --status-purple-soft: rgba(109, 40, 217, 0.12);
+  --status-pink-ink: #be185d;
+  --status-pink-soft: #fdf2f8;
+  --status-pink-border: #fbcfe8;
+
+  /* Z-index scale */
+  --z-dropdown: 30;
+  --z-sticky: 50;
+  --z-drawer: 100;
+  --z-modal: 1000;
+  --z-toast: 1200;
+
   /* Radius */
   --radius-sm: 8px;
   --radius-md: 12px;
@@ -125,4 +150,20 @@
   --shadow: 0 10px 30px -4px rgba(0, 0, 0, 0.7), 0 4px 10px -2px rgba(0, 0, 0, 0.5);
   --shadow-lg: 0 20px 45px -10px rgba(0, 0, 0, 0.85);
   --shadow-glow: 0 0 25px rgba(250, 204, 21, 0.35);
+
+  --surface-hover: rgba(148, 163, 184, 0.12);
+  --surface-subtle: rgba(148, 163, 184, 0.06);
+  --blue-soft-hover: rgba(59, 130, 246, 0.28);
+  --red-soft-hover: rgba(239, 68, 68, 0.26);
+  --focus-ring: 0 0 0 3px rgba(250, 204, 21, 0.35);
+
+  --status-success-ink: #6ee7b7;
+  --status-warning-ink: #fcd34d;
+  --status-danger-ink: #fca5a5;
+  --status-info-ink: #93c5fd;
+  --status-purple-ink: #c4b5fd;
+  --status-purple-soft: rgba(167, 139, 250, 0.18);
+  --status-pink-ink: #f9a8d4;
+  --status-pink-soft: rgba(236, 72, 153, 0.16);
+  --status-pink-border: rgba(244, 114, 182, 0.35);
 }

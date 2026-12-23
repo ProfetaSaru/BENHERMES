@@ -17,6 +17,7 @@ import {
   User,
 } from 'lucide-react';
 import { ROLE_LABELS, type AuthUser } from '../../types/auth';
+import { copyTextToClipboard } from '../../utils/clipboard';
 import {
   ACTIVITY_QUALIFICATION_LABELS,
   DAILY_MOOD_LABELS,
@@ -356,10 +357,10 @@ export const CalendarioRelatoriosView: React.FC<CalendarioRelatoriosViewProps> =
   };
 
   const handleCopyText = async (text: string, label = 'Texto') => {
-    try {
-      await navigator.clipboard.writeText(text);
+    const copied = await copyTextToClipboard(text);
+    if (copied) {
       onNotify(`${label} copiado para a área de transferência.`, 'success');
-    } catch {
+    } else {
       onNotify('Não foi possível copiar automaticamente. Verifique as permissões do navegador.', 'error');
     }
   };

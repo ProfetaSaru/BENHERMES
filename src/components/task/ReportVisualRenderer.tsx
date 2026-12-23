@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { Task } from '../../types/task';
 import { calculateTMA } from '../../utils/markdownTemplateParser';
+import { copyTextToClipboard } from '../../utils/clipboard';
 import {
   NovoColaboradorLoginItem,
   getSafeHttpUrl,
@@ -42,6 +43,7 @@ export interface ReportVisualRendererProps {
   title?: string;
   onEditTask?: (task: Task) => void;
   onDeleteTask?: (id: string, title: string) => void;
+  onNotify?: (message: string, type?: 'success' | 'error' | '') => void;
 }
 
 export function calculateDuration(start: string, end: string): string {
@@ -67,16 +69,17 @@ export const ReportVisualRenderer: React.FC<ReportVisualRendererProps> = ({
   title,
   onEditTask,
   onDeleteTask,
+  onNotify,
 }) => {
   const [copiedField, setCopiedField] = useState<string | null>(null);
 
   const handleCopySnippet = async (text: string, label: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
+    const ok = await copyTextToClipboard(text);
+    if (ok) {
       setCopiedField(label);
       setTimeout(() => setCopiedField(null), 2000);
-    } catch {
-      // ignore
+    } else {
+      onNotify?.('Não foi possível copiar o texto.', 'error');
     }
   };
 

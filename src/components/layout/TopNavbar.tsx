@@ -1,5 +1,5 @@
 import React from 'react';
-import { Menu, Layers, ShieldCheck, LogOut, UserCheck } from 'lucide-react';
+import { Menu, Layers, ShieldCheck, LogOut, UserCheck, AlertTriangle } from 'lucide-react';
 import { NavigationItem } from '../../types/navigation';
 import { AuthUser, ROLE_LABELS } from '../../types/auth';
 
@@ -9,6 +9,7 @@ interface TopNavbarProps {
   taskCount?: number;
   currentUser?: AuthUser | null;
   onLogout?: () => void;
+  syncError?: string | null;
 }
 
 export const TopNavbar: React.FC<TopNavbarProps> = ({
@@ -17,6 +18,7 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
   taskCount = 0,
   currentUser,
   onLogout,
+  syncError,
 }) => {
   return (
     <header className="top-navbar">
@@ -41,6 +43,18 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
       </div>
 
       <div className="top-navbar-right" style={{ gap: '0.6rem' }}>
+        {syncError && (
+          <div
+            className="top-navbar-badge"
+            role="status"
+            title={syncError}
+            style={{ color: 'var(--status-danger-ink)', borderColor: 'var(--red)', background: 'var(--red-soft)' }}
+          >
+            <AlertTriangle size={14} />
+            <span>Falha ao sincronizar</span>
+          </div>
+        )}
+
         {activeItem.id === 'relatorios' && taskCount > 0 && (
           <div className="top-navbar-badge">
             <ShieldCheck size={14} />

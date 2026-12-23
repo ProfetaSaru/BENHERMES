@@ -7,16 +7,18 @@ interface LoginScreenProps {
   onLoginSuccess: (user: AuthUser) => void;
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
+  initialError?: string;
 }
 
 export const LoginScreen: React.FC<LoginScreenProps> = ({
   onLoginSuccess,
   theme,
   onToggleTheme,
+  initialError = '',
 }) => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [error, setError] = useState('');
+  const [error, setError] = useState(initialError);
   const [loading, setLoading] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -44,24 +46,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   };
 
   return (
-    <div
-      style={{
-        minHeight: '100vh',
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: '1.5rem',
-        background: 'var(--bg-primary)',
-        color: 'var(--text-primary)',
-      }}
-    >
-      <div style={{ position: 'fixed', top: '1rem', right: '1rem' }}>
+    <div className="login-page">
+      <div className="login-theme-toggle">
         <button
           type="button"
           className="btn btn-secondary"
           onClick={onToggleTheme}
-          style={{ width: 'auto', padding: '0.5rem 0.85rem' }}
           title={theme === 'dark' ? 'Alternar para Modo Claro' : 'Alternar para Modo Escuro'}
         >
           {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
@@ -69,62 +59,26 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
         </button>
       </div>
 
-      <div
-        className="formatter-card"
-        style={{
-          width: '100%',
-          maxWidth: '420px',
-          padding: '2rem',
-          borderRadius: '16px',
-          boxShadow: '0 20px 50px rgba(0, 0, 0, 0.3)',
-        }}
-      >
-        <div style={{ textAlign: 'center', marginBottom: '1.75rem' }}>
-          <div
-            style={{
-              width: '52px',
-              height: '52px',
-              borderRadius: '14px',
-              background: 'rgba(245, 197, 24, 0.14)',
-              border: '1px solid rgba(245, 197, 24, 0.35)',
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              color: 'var(--yellow)',
-              marginBottom: '0.85rem',
-            }}
-          >
+      <div className="login-card">
+        <div className="login-header">
+          <div className="login-brand-badge">
             <ShieldCheck size={28} />
           </div>
-          <h1 style={{ fontSize: '1.45rem', fontWeight: 700, margin: '0 0 0.35rem' }}>
-            BENHERMES
-          </h1>
-          <p style={{ fontSize: '0.88rem', color: 'var(--text-secondary)', margin: 0 }}>
-            Servidor Local · Entre com sua conta corporativa
-          </p>
+          <h1 className="login-title">BENHERMES</h1>
+          <p className="login-subtitle">Servidor Local · Entre com sua conta corporativa</p>
         </div>
 
-        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-          <div>
-            <label htmlFor="login-username" className="formatter-field-label">
+        <form onSubmit={handleSubmit} className="login-form">
+          <div className="login-field">
+            <label htmlFor="login-username" className="login-label">
               Usuário
             </label>
-            <div style={{ position: 'relative' }}>
-              <User
-                size={16}
-                style={{
-                  position: 'absolute',
-                  left: '12px',
-                  top: '50%',
-                  transform: 'translateY(-50%)',
-                  color: 'var(--text-muted)',
-                }}
-              />
+            <div className="login-input-wrap">
+              <User size={16} className="login-input-icon" />
               <input
                 id="login-username"
                 type="text"
-                className="formatter-select"
-                style={{ width: '100%', paddingLeft: '36px' }}
+                className="login-input"
                 placeholder="Digite seu Usuário"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
@@ -134,26 +88,16 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             </div>
           </div>
 
-          <div>
-            <label htmlFor="login-password" className="formatter-field-label">
+          <div className="login-field">
+            <label htmlFor="login-password" className="login-label">
               Senha
             </label>
-            <div style={{ position: 'relative' }}>
-              <Lock
-                size={16}
-                style={{
-                  position: 'absolute',
-                  left: '12px',
-                  top: '50%',
-                  transform: 'translateY(-50%)',
-                  color: 'var(--text-muted)',
-                }}
-              />
+            <div className="login-input-wrap">
+              <Lock size={16} className="login-input-icon" />
               <input
                 id="login-password"
                 type="password"
-                className="formatter-select"
-                style={{ width: '100%', paddingLeft: '36px' }}
+                className="login-input"
                 placeholder="Digite sua senha"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
@@ -163,25 +107,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           </div>
 
           {error && (
-            <div
-              className="escala-aviso"
-              role="alert"
-              style={{
-                padding: '0.65rem 0.85rem',
-                fontSize: '0.85rem',
-                borderRadius: '8px',
-              }}
-            >
+            <div className="login-error" role="alert">
               {error}
             </div>
           )}
 
-          <button
-            type="submit"
-            className="btn btn-primary"
-            disabled={loading}
-            style={{ marginTop: '0.35rem', width: '100%', justifyContent: 'center' }}
-          >
+          <button type="submit" className="btn btn-primary login-submit" disabled={loading}>
             <LogIn size={16} />
             {loading ? 'Entrando...' : 'Entrar no Sistema'}
           </button>
@@ -190,4 +121,3 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     </div>
   );
 };
-

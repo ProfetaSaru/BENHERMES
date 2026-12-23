@@ -40,7 +40,6 @@ describe('RBAC e Visibilidade de Abas por Perfil', () => {
       'ranking',
       'bases',
       'crachas',
-      'metricas',
       'tarefas',
       'anotacoes',
       'arquivos',
@@ -94,7 +93,7 @@ describe('RBAC e Visibilidade de Abas por Perfil', () => {
     expect(canCreateTasks('operador')).toBe(false);
   });
 
-  it('restringe Escala, URA, Ranking, Bases, Crachás, Usuários e Auditoria exclusivamente para Admin e padroniza os badges', () => {
+  it('restringe Escala, URA, Ranking, Bases, Crachás, Usuários e Auditoria exclusivamente para Admin (sem badges estáticos redundantes)', () => {
     expect(ADMIN_ONLY_TOOL_IDS).toEqual(['usuarios', 'auditoria', 'escala', 'relatorio-ura', 'ranking', 'bases', 'crachas']);
 
     for (const toolId of ['auditoria', 'escala', 'relatorio-ura', 'ranking', 'bases', 'crachas'] as const) {
@@ -108,9 +107,9 @@ describe('RBAC e Visibilidade de Abas por Perfil', () => {
     for (const toolId of ['auditoria', 'escala', 'relatorio-ura', 'ranking', 'bases', 'crachas'] as const) {
       const item = adminItems.find((i) => i.id === toolId);
       expect(item).toBeDefined();
-      expect(item?.badge).toBe('Admin');
-      expect(item?.badgeVariant).toBe('primary');
+      expect(item?.badge).toBeUndefined();
     }
+    expect(adminItems.find((i) => i.id === 'metricas')).toBeUndefined();
   });
 
   it('falha fechado (least privilege) quando getNavigationItems é chamado sem role explícito', () => {

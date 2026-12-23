@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
+import { useConfirm } from '../common/ConfirmDialogProvider';
 import {
   Users,
   UserPlus,
@@ -47,6 +48,9 @@ export const UsersManagementHub: React.FC<UsersManagementHubProps> = ({
   const [editPassword, setEditPassword] = useState('');
   const [showEditPassword, setShowEditPassword] = useState(false);
   const [isSavingEdit, setIsSavingEdit] = useState(false);
+  const [deletingUserId, setDeletingUserId] = useState<string | null>(null);
+  const [togglingUserId, setTogglingUserId] = useState<string | null>(null);
+  const confirm = useConfirm();
 
   const loadUsers = useCallback(async () => {
     try {
@@ -164,7 +168,9 @@ export const UsersManagementHub: React.FC<UsersManagementHubProps> = ({
       onNotify('Você não pode inativar sua própria conta.', 'error');
       return;
     }
+    if (togglingUserId) return;
     try {
+      setTogglingUserId(u.id);
       await apiRequest(`/api/users/${encodeURIComponent(u.id)}`, {
         method: 'PUT',
         body: { active: !u.active },
@@ -176,6 +182,8 @@ export const UsersManagementHub: React.FC<UsersManagementHubProps> = ({
       await loadUsers();
     } catch (err: any) {
       onNotify(err.message || 'Erro ao alterar status da conta.', 'error');
+    } finally {
+      setTogglingUserId(null);
     }
   };
 
@@ -184,12 +192,17 @@ export const UsersManagementHub: React.FC<UsersManagementHubProps> = ({
       onNotify('Você não pode excluir sua própria conta.', 'error');
       return;
     }
-    const confirmed = window.confirm(
-      `Excluir a conta "${u.displayName}" (${u.username}) permanentemente?`
-    );
-    if (!confirmed) return;
+    const confirmed = await confirm({
+      title: 'Excluir conta?',
+      message: `Excluir a conta "${u.displayName}" (${u.username}) permanentemente?`,
+      confirmLabel: 'Excluir',
+      cancelLabel: 'Cancelar',
+      variant: 'danger',
+    });
+    if (!confirmed || deletingUserId) return;
 
     try {
+      setDeletingUserId(u.id);
       await apiRequest(`/api/users/${encodeURIComponent(u.id)}`, {
         method: 'DELETE',
       });
@@ -197,6 +210,8 @@ export const UsersManagementHub: React.FC<UsersManagementHubProps> = ({
       await loadUsers();
     } catch (err: any) {
       onNotify(err.message || 'Erro ao excluir conta.', 'error');
+    } finally {
+      setDeletingUserId(null);
     }
   };
 
@@ -418,10 +433,10 @@ export const UsersManagementHub: React.FC<UsersManagementHubProps> = ({
                       <td>
                         {u.role === 'operador' ? (
                           u.supervisorName || (
-                            <span style={{ color: 'var(--text-muted)' }}>Sem supervisor</span>
+                            <span style={{ color: 'var(--muted)' }}>Sem supervisor</span>
                           )
                         ) : (
-                          <span style={{ color: 'var(--text-muted)' }}>—</span>
+                          <span style={{ color: 'var(--muted)' }}>—</span>
                         )}
                       </td>
                       <td>
@@ -476,6 +491,7 @@ export const UsersManagementHub: React.FC<UsersManagementHubProps> = ({
                                   )
                                 }
                                 onClick={() => handleToggleActive(u)}
+                                disabled={togglingUserId === u.id || deletingUserId === u.id}
                                 title={u.active ? 'Inativar conta' : 'Ativar conta'}
                                 style={{ padding: '6px 12px', fontSize: '0.8rem' }}
                               >
@@ -485,6 +501,7 @@ export const UsersManagementHub: React.FC<UsersManagementHubProps> = ({
                                 type="button"
                                 className="ura-arquivo-remover"
                                 onClick={() => handleDeleteUser(u)}
+                                disabled={togglingUserId === u.id || deletingUserId === u.id}
                                 title="Excluir conta"
                                 aria-label={`Excluir conta ${u.displayName}`}
                               >

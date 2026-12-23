@@ -28,6 +28,7 @@ import {
   fetchResourceLinkFileBlob,
   fetchResourceLinkPreview,
 } from '../../utils/resourceLinksApi';
+import { copyTextToClipboard } from '../../utils/clipboard';
 
 export interface ResourceLinkPreviewModalProps {
   isOpen: boolean;
@@ -59,40 +60,6 @@ function formatDateTime(iso: string | null | undefined): string {
     });
   } catch {
     return iso;
-  }
-}
-
-async function copyTextWithFallback(text: string): Promise<boolean> {
-  if (!text) return false;
-
-  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      // Fallback for non-HTTPS contexts
-    }
-  }
-
-  if (typeof document === 'undefined') return false;
-
-  const textarea = document.createElement('textarea');
-  textarea.value = text;
-  textarea.setAttribute('readonly', '');
-  textarea.style.position = 'fixed';
-  textarea.style.top = '-9999px';
-  textarea.style.left = '-9999px';
-  textarea.style.opacity = '0';
-
-  document.body.appendChild(textarea);
-  try {
-    textarea.focus();
-    textarea.select();
-    return document.execCommand('copy');
-  } catch {
-    return false;
-  } finally {
-    document.body.removeChild(textarea);
   }
 }
 
@@ -288,7 +255,7 @@ export const ResourceLinkPreviewModal: React.FC<ResourceLinkPreviewModalProps> =
   const handleCopyNote = async () => {
     const content = preview?.note?.content;
     if (!content) return;
-    const ok = await copyTextWithFallback(content);
+    const ok = await copyTextToClipboard(content);
     if (ok) {
       setCopiedNote(true);
       onNotify?.('Conteúdo da anotação copiado!', 'success');
@@ -335,7 +302,7 @@ export const ResourceLinkPreviewModal: React.FC<ResourceLinkPreviewModalProps> =
       aria-labelledby="rl-preview-title"
       onClick={handleBackdropClick}
     >
-      <div className="rl-modal-card rl-modal-card-wide" onClick={(e) => e.stopPropagation()}>
+      <div className="rl-modal-card rl-modal-card-wide" tabIndex={-1} onClick={(e) => e.stopPropagation()}>
         <div className="rl-modal-header">
           <div className="rl-modal-title-group">
             {renderIcon()}

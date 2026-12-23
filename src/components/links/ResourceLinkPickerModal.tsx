@@ -201,7 +201,7 @@ export const ResourceLinkPickerModal: React.FC<ResourceLinkPickerModalProps> = (
       aria-labelledby="rl-picker-title"
       onClick={handleBackdropClick}
     >
-      <div className="rl-modal-card" onClick={(e) => e.stopPropagation()}>
+      <div className="rl-modal-card" tabIndex={-1} onClick={(e) => e.stopPropagation()}>
         <div className="rl-modal-header">
           <div className="rl-modal-title-group">
             <Link2 size={18} />

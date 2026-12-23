@@ -14,6 +14,7 @@ import {
 import * as XLSX from 'xlsx';
 import { ParsedSheetData, ColumnMapping } from '../../types/formatter';
 import { NotificationType } from '../../types/task';
+import { copyTextToClipboard } from '../../utils/clipboard';
 import {
   parseSpreadsheetFile,
   extractSheetData,
@@ -157,11 +158,15 @@ export const DataFormatterHub: React.FC<DataFormatterHubProps> = ({ onNotify }) 
 
     try {
       const csvText = generateFormattedCsv(parsedData.headers, parsedData.rows, mapping);
-      await navigator.clipboard.writeText(csvText);
+      const ok = await copyTextToClipboard(csvText);
+      if (!ok) {
+        onNotify('Não foi possível copiar para a área de transferência.', 'error');
+        return;
+      }
       setIsCopied(true);
       setTimeout(() => setIsCopied(false), 2500);
       onNotify(`${parsedData.totalRows.toLocaleString('pt-BR')} registros copiados no formato CSV!`, 'success');
-    } catch (err) {
+    } catch {
       onNotify('Não foi possível copiar para a área de transferência.', 'error');
     }
   };

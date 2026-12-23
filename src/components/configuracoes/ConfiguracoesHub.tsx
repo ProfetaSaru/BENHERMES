@@ -51,15 +51,25 @@ export const ConfiguracoesHub: React.FC<ConfiguracoesHubProps> = ({
   const [newPass, setNewPass] = useState('');
   const [confirmPass, setConfirmPass] = useState('');
   const [isChangingPass, setIsChangingPass] = useState(false);
+  const [passError, setPassError] = useState('');
 
   const handleTrocarSenha = async (e: React.FormEvent) => {
     e.preventDefault();
+    setPassError('');
     if (!currentPass || !newPass) {
-      onNotify('Preencha a senha atual e a nova senha.', 'error');
+      setPassError('Preencha a senha atual e a nova senha.');
+      return;
+    }
+    if (newPass.length < 6) {
+      setPassError('A nova senha deve ter pelo menos 6 caracteres.');
+      return;
+    }
+    if (newPass === currentPass) {
+      setPassError('A nova senha deve ser diferente da senha atual.');
       return;
     }
     if (newPass !== confirmPass) {
-      onNotify('A confirmação da senha não confere.', 'error');
+      setPassError('A confirmação da senha não confere.');
       return;
     }
     try {
@@ -74,6 +84,7 @@ export const ConfiguracoesHub: React.FC<ConfiguracoesHubProps> = ({
       setConfirmPass('');
       setShowPassForm(false);
     } catch (err: any) {
+      setPassError(err.message || 'Erro ao alterar senha.');
       onNotify(err.message || 'Erro ao alterar senha.', 'error');
     } finally {
       setIsChangingPass(false);
@@ -115,8 +126,15 @@ export const ConfiguracoesHub: React.FC<ConfiguracoesHubProps> = ({
     if (!arquivo) return;
     try {
       const lidos = lerPlanilhaDeFeriados(XLSX.read(await arquivo.arrayBuffer(), { type: 'array' }));
+      if (lidos.length === 0) {
+        onNotify(
+          'Nenhum feriado válido foi reconhecido na planilha. Use a 1ª coluna com a data (DD/MM/AAAA) e a 2ª com a descrição, com cabeçalho na primeira linha.',
+          'error'
+        );
+        return;
+      }
       lidos.forEach(adicionar);
-      onNotify(`${lidos.length} feriado(s) importado(s).`, lidos.length > 0 ? 'success' : 'info');
+      onNotify(`${lidos.length} feriado(s) importado(s).`, 'success');
     } catch (err: any) {
       onNotify(`Erro ao importar: ${err.message || 'arquivo ilegível'}`, 'error');
     }
@@ -205,7 +223,7 @@ export const ConfiguracoesHub: React.FC<ConfiguracoesHubProps> = ({
             )}
           </div>
 
-          <div style={{ marginTop: '1.25rem', paddingTop: '1rem', borderTop: '1px solid var(--border-color)' }}>
+          <div style={{ marginTop: '1.25rem', paddingTop: '1rem', borderTop: '1px solid var(--line)' }}>
             {!showPassForm ? (
               <button
                 type="button"
@@ -252,8 +270,16 @@ export const ConfiguracoesHub: React.FC<ConfiguracoesHubProps> = ({
                     style={{ width: '100%' }}
                     placeholder="Digite a nova senha"
                     value={newPass}
-                    onChange={(e) => setNewPass(e.target.value)}
+                    onChange={(e) => {
+                      setNewPass(e.target.value);
+                      setPassError('');
+                    }}
                   />
+                  {passError && (
+                    <p role="alert" style={{ color: 'var(--red)', fontSize: '0.8rem', margin: '4px 0 0' }}>
+                      {passError}
+                    </p>
+                  )}
                 </div>
 
                 <div>

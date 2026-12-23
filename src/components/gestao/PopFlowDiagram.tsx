@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { copyTextToClipboard } from '../../utils/clipboard';
 import {
   AlertCircle,
   AlertTriangle,
@@ -777,14 +778,10 @@ export const PopFlowDiagram: React.FC<PopFlowDiagramProps> = ({
       direction: layout === 'horizontal' ? 'LR' : 'TD',
       title,
     });
-    try {
-      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(mermaid);
-        onNotify?.('Código Mermaid copiado para a área de transferência!', 'success');
-      } else {
-        onNotify?.('Área de transferência indisponível neste navegador.', 'error');
-      }
-    } catch {
+    const copied = await copyTextToClipboard(mermaid);
+    if (copied) {
+      onNotify?.('Código Mermaid copiado para a área de transferência!', 'success');
+    } else {
       onNotify?.('Não foi possível copiar o código Mermaid.', 'error');
     }
   };

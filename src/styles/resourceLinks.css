@@ -217,7 +217,7 @@
 .rl-modal-overlay {
   position: fixed;
   inset: 0;
-  z-index: 1350;
+  z-index: var(--z-modal);
   background: rgba(9, 14, 26, 0.65);
   backdrop-filter: blur(3px);
   display: flex;
@@ -632,7 +632,7 @@
   height: 58vh;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
-  background: #ffffff;
+  background: var(--paper-surface);
 }
 
 .rl-preview-text {
