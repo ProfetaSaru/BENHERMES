@@ -17,7 +17,23 @@ import { SectionHeading } from '../common/SectionHeading';
 import { Button } from '../common/Button';
 import { useConfirm } from '../common/ConfirmDialogProvider';
 import { useMarkdownTemplates } from '../../hooks/useMarkdownTemplates';
+import { MarkdownTemplateMeta } from '../../types/markdownTemplate';
 import { renderTemplate } from '../../utils/markdownTemplateParser';
+
+const TEMPLATE_CATEGORY_LABELS: Record<MarkdownTemplateMeta['category'], string> = {
+  atividades: 'Atividades',
+  operacional: 'Operacional',
+  comunicados: 'Comunicados',
+  incidentes: 'Incidentes',
+  personalizado: 'Personalizado',
+};
+
+function formatTemplateCategoryLabel(category: string): string {
+  const mapped = TEMPLATE_CATEGORY_LABELS[category as MarkdownTemplateMeta['category']];
+  if (mapped) return mapped;
+  if (!category) return 'Geral';
+  return category.charAt(0).toUpperCase() + category.slice(1);
+}
 
 interface Props {
   tasks: Task[];
@@ -175,85 +191,99 @@ export const ReportsHub: React.FC<Props> = ({
 
       <div className="reports-hub-main-split">
         <section className="reports-hub-content-area">
-          {isExpandable ? (
-            /* VISÃO PARA MODELOS EXPANSÍVEIS (Integrados com tarefas diárias) */
-            <div className="expandable-workspace-wrapper">
-              <div className="report-active-header-banner">
-                <div className="active-header-info">
-                  <div className="active-header-tags-row">
-                    <span className="active-header-title">{parsedActiveTemplate.meta.title}</span>
+          <div className="report-active-header-banner">
+            <div className="active-header-info">
+              <div className="active-header-tags-row">
+                <span className="active-header-title">{parsedActiveTemplate.meta.title}</span>
+                {isExpandable ? (
+                  <>
                     <span className="active-header-badge expandable">Relatório Expansível</span>
                     <span className="active-header-badge tasks-count">
                       {tasks.length} {tasks.length === 1 ? 'tarefa' : 'tarefas'}
                     </span>
-                    {autoSaveStatus === 'saving' && (
-                      <span className="active-header-badge" style={{ opacity: 0.85 }}>
-                        Salvando automaticamente...
-                      </span>
-                    )}
-                    {autoSaveStatus === 'saved' && lastAutoSavedTime && (
-                      <span
-                        className="active-header-badge expandable"
-                        style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}
-                      >
-                        <CheckCircle2 size={12} />
-                        Salvo automaticamente às {lastAutoSavedTime}
-                      </span>
-                    )}
-                    {autoSaveStatus === 'error' && (
-                      <span
-                        className="active-header-badge"
-                        role="alert"
-                        title={autoSaveError || undefined}
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '6px',
-                          color: 'var(--status-danger-ink)',
-                          background: 'var(--red-soft)',
-                          borderColor: 'var(--red)',
-                        }}
-                      >
-                        <AlertTriangle size={12} />
-                        Falha ao salvar automaticamente
-                        {onRetryAutoSave && (
-                          <button
-                            type="button"
-                            className="runner-reset-btn"
-                            onClick={onRetryAutoSave}
-                          >
-                            Tentar novamente
-                          </button>
-                        )}
-                      </span>
-                    )}
-                  </div>
-                  <p className="active-header-desc">{parsedActiveTemplate.meta.description}</p>
-                </div>
-
-                <div className="active-header-actions">
-                  {onStartNewReport && (
-                    <Button
-                      variant="secondary"
-                      onClick={onStartNewReport}
-                      title="Iniciar um novo relatório limpo (mantendo o atual salvo no Histórico)"
-                      style={{ padding: '6px 12px', fontSize: '0.82rem' }}
+                  </>
+                ) : (
+                  <>
+                    <span className="active-header-badge direct">Formulário Direto</span>
+                    <span
+                      className={`active-header-badge category cat-${parsedActiveTemplate.meta.category}`}
                     >
-                      <FilePlus2 size={14} />
-                      Novo Relatório
-                    </Button>
-                  )}
-                  <Button
-                    variant="primary"
-                    onClick={() => setIsSelectorOpen(true)}
-                    title="Abrir catálogo para mudar de relatório"
-                    style={{ padding: '6px 14px', fontSize: '0.85rem' }}
+                      {formatTemplateCategoryLabel(parsedActiveTemplate.meta.category)}
+                    </span>
+                  </>
+                )}
+                {autoSaveStatus === 'saving' && (
+                  <span className="active-header-badge" style={{ opacity: 0.85 }}>
+                    Salvando automaticamente...
+                  </span>
+                )}
+                {autoSaveStatus === 'saved' && lastAutoSavedTime && (
+                  <span
+                    className="active-header-badge expandable"
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}
                   >
-                    <FolderKanban size={15} />
-                    Mudar Relatório
-                  </Button>
-                </div>
+                    <CheckCircle2 size={12} />
+                    Salvo automaticamente às {lastAutoSavedTime}
+                  </span>
+                )}
+                {autoSaveStatus === 'error' && (
+                  <span
+                    className="active-header-badge"
+                    role="alert"
+                    title={autoSaveError || undefined}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      color: 'var(--status-danger-ink)',
+                      background: 'var(--red-soft)',
+                      borderColor: 'var(--red)',
+                    }}
+                  >
+                    <AlertTriangle size={12} />
+                    Falha ao salvar automaticamente
+                    {onRetryAutoSave && (
+                      <button
+                        type="button"
+                        className="runner-reset-btn"
+                        onClick={onRetryAutoSave}
+                      >
+                        Tentar novamente
+                      </button>
+                    )}
+                  </span>
+                )}
               </div>
+              <p className="active-header-desc">{parsedActiveTemplate.meta.description}</p>
+            </div>
+
+            <div className="active-header-actions">
+              {onStartNewReport && (
+                <Button
+                  variant="secondary"
+                  onClick={onStartNewReport}
+                  title="Iniciar um novo relatório limpo (mantendo o atual salvo no Histórico)"
+                  style={{ padding: '6px 12px', fontSize: '0.82rem' }}
+                >
+                  <FilePlus2 size={14} />
+                  Novo Relatório
+                </Button>
+              )}
+              <Button
+                variant="primary"
+                onClick={() => setIsSelectorOpen(true)}
+                title="Abrir catálogo para mudar de relatório"
+                style={{ padding: '6px 14px', fontSize: '0.85rem' }}
+              >
+                <FolderKanban size={15} />
+                Mudar Relatório
+              </Button>
+            </div>
+          </div>
+
+          {isExpandable ? (
+            /* VISÃO PARA MODELOS EXPANSÍVEIS (Integrados com tarefas diárias) */
+            <div className="expandable-workspace-wrapper">
 
               {/* Bloco de Campos Adicionais do Modelo */}
               {manualFieldsForExpandable.length > 0 && (
@@ -375,8 +405,6 @@ export const ReportsHub: React.FC<Props> = ({
                 fieldValues={fieldValues}
                 onFieldChange={setFieldValue}
                 onResetFields={resetFieldValues}
-                onOpenSelector={() => setIsSelectorOpen(true)}
-                onStartNewReport={onStartNewReport}
                 onSaveQuick={onSaveReportQuick}
                 onSaveCustom={onSaveReportCustom}
                 onNotify={onNotify}

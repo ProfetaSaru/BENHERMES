@@ -7,11 +7,9 @@ import {
   RotateCcw,
   Eye,
   EyeOff,
-  FolderKanban,
   LayoutGrid,
   Terminal,
   FileSpreadsheet,
-  FilePlus2,
   KeyRound,
 } from 'lucide-react';
 import { Task, SaveReportParams } from '../../types/task';
@@ -69,8 +67,6 @@ interface Props {
   fieldValues: Record<string, string>;
   onFieldChange: (fieldId: string, value: string) => void;
   onResetFields: () => void;
-  onOpenSelector?: () => void;
-  onStartNewReport?: () => void;
   onSaveQuick: (params: SaveReportParams) => void | Promise<void>;
   onSaveCustom: (params: SaveReportParams) => void | Promise<void>;
   onNotify: (message: string, type?: 'success' | 'error' | '') => void;
@@ -83,8 +79,6 @@ export const MarkdownTemplateRunner: React.FC<Props> = ({
   fieldValues,
   onFieldChange,
   onResetFields,
-  onOpenSelector,
-  onStartNewReport,
   onSaveQuick,
   onSaveCustom,
   onNotify,
@@ -531,40 +525,6 @@ export const MarkdownTemplateRunner: React.FC<Props> = ({
 
   return (
     <div className="markdown-template-runner">
-      {/* Barra de Título e Mudar Modelo */}
-      <div className="runner-header-card">
-        <div className="runner-header-info">
-          <span className="runner-category-pill">{template.meta.category.toUpperCase()}</span>
-          <h2 className="runner-title">{template.meta.title}</h2>
-          <p className="runner-description">{template.meta.description}</p>
-        </div>
-
-        <div className="runner-header-actions" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          {onStartNewReport && (
-            <Button
-              variant="secondary"
-              onClick={onStartNewReport}
-              title="Iniciar um novo relatório (mantendo o atual salvo no Histórico)"
-              style={{ padding: '6px 12px', fontSize: '0.82rem' }}
-            >
-              <FilePlus2 size={14} />
-              Novo Relatório
-            </Button>
-          )}
-          {onOpenSelector && (
-            <Button
-              variant="primary"
-              onClick={onOpenSelector}
-              title="Abrir catálogo para escolher outro relatório"
-              style={{ padding: '6px 14px', fontSize: '0.85rem' }}
-            >
-              <FolderKanban size={15} />
-              Mudar Relatório
-            </Button>
-          )}
-        </div>
-      </div>
-
       <div className="runner-grid-layout">
         {/* Coluna 1: Formulário Dinâmico */}
         <div className="runner-form-column">
