@@ -22,10 +22,10 @@ export const quemEstaNaBase = (resultado: ResultadoSorteio, base: string): strin
   return !original || original === RESERVA || original === SEM_LOTE ? null : original;
 };
 
-/** Bases com lote que ninguém trabalhou no dia */
-export const basesLivresParaTroca = (resultado: ResultadoSorteio, semLote: string[] = []): string[] =>
+/** Bases que ninguém trabalhou no dia */
+export const basesLivresParaTroca = (resultado: ResultadoSorteio): string[] =>
   resultado.atribuicoes
-    .filter((a) => a.responsavel === RESERVA && !contem(semLote, a.base))
+    .filter((a) => a.responsavel === RESERVA)
     .filter((a) => !(resultado.trocas ?? []).some((t) => igual(t.para, a.base)))
     .map((a) => a.base);
 
@@ -33,13 +33,12 @@ export const trocarBase = (
   resultado: ResultadoSorteio,
   de: string,
   para: string,
-  hora: string,
-  semLote: string[] = []
+  hora: string
 ): ResultadoSorteio => {
   const responsavel = quemEstaNaBase(resultado, de);
   if (!responsavel) throw new Error(`Não há ninguém em ${de} para trocar.`);
-  if (!contem(basesLivresParaTroca(resultado, semLote), para)) {
-    throw new Error(`${para} não está livre: já foi trabalhada hoje ou está sem lote.`);
+  if (!contem(basesLivresParaTroca(resultado), para)) {
+    throw new Error(`${para} não está livre: já foi trabalhada hoje.`);
   }
   const troca: EscalaTroca = { responsavel, de, para, hora };
   return { ...resultado, trocas: [...(resultado.trocas ?? []), troca] };
@@ -77,33 +76,6 @@ export const manterTrocasValidas = (novo: ResultadoSorteio, trocas: EscalaTroca[
     const mesmaPessoa = quemEstaNaBase(atual, t.de) === t.responsavel;
     return mesmaPessoa && contem(basesLivresParaTroca(atual), t.para) ? trocarBase(atual, t.de, t.para, t.hora) : atual;
   }, novo);
-
-/**
- * Lote acabou / lote novo num dia que já teve troca. Refazer o rodízio perderia as trocas,
- * então quem está na base vai para a primeira livre e o resto do dia fica como está.
- * `semLote` já vem com a mudança aplicada.
- */
-export const aplicarLoteComTrocas = (
-  resultado: ResultadoSorteio,
-  base: string,
-  acabou: boolean,
-  hora: string,
-  semLote: string[]
-): ResultadoSorteio => {
-  if (!acabou) {
-    return {
-      ...resultado,
-      atribuicoes: resultado.atribuicoes.map((a) =>
-        igual(a.base, base) && a.responsavel === SEM_LOTE ? { ...a, responsavel: RESERVA } : a
-      ),
-    };
-  }
-  const quem = quemEstaNaBase(resultado, base);
-  if (!quem) return resultado;
-  const [livre] = basesLivresParaTroca(resultado, semLote);
-  if (livre) return trocarBase(resultado, base, livre, hora, semLote);
-  return { ...resultado, avisos: [...resultado.avisos, `${base} ficou sem lote às ${hora} e não há base livre para ${quem}.`] };
-};
 
 /** Último dia, antes da data, em que a pessoa trabalhou a base (na escala ou por troca) */
 export const ultimaVezNaBase = (

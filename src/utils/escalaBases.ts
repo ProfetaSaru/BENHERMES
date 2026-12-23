@@ -28,9 +28,9 @@ import type { Workbook } from 'exceljs';
  *  - pessoa nova no cadastro ocupa o lugar da RESERVA; sem reserva, entra no fim da roda.
  */
 
-/** Responsável das bases que sobram no dia (mais bases que equipes): para onde vai quem ficou sem lote */
+/** Responsável das bases que sobram no dia (mais bases que equipes): ficam livres para troca */
 export const RESERVA = 'RESERVA';
-/** Responsável de uma base cujo lote acabou */
+/** Marcador de escalas antigas (o botão "Lote acabou" saiu): só para ler o histórico */
 export const SEM_LOTE = 'SEM LOTE';
 const ehMarcador = (nome: string) => nome === RESERVA || nome === SEM_LOTE;
 
@@ -139,8 +139,7 @@ export const rodizio = (
   pessoas: string[],
   historico: EscalaRegistro[],
   data: string,
-  ausentes: string[] = [],
-  semLote: string[] = []
+  ausentes: string[] = []
 ): { atribuicoes: EscalaAtribuicao[]; avisos: string[] } => {
   if (bases.length === 0) throw new Error('Nenhuma base cadastrada.');
   const fora = new Set(ausentes.map(normalizarNome));
@@ -184,22 +183,6 @@ export const rodizio = (
     avisos.push(`${plano[j]} está ausente: ${base} ficou com ${substituto}.`);
   });
 
-  // Lote acabou: quem estava na base vai para a primeira reserva com lote; sem reserva, fica sem base
-  const esgotada = new Set(semLote.map(normalizarNome));
-  bases.forEach((base, j) => {
-    if (!esgotada.has(normalizarNome(base))) return;
-    const quem = escolha[j]!;
-    escolha[j] = SEM_LOTE;
-    if (ehMarcador(quem)) return;
-    const k = bases.findIndex((b, i) => escolha[i] === RESERVA && !esgotada.has(normalizarNome(b)));
-    if (k >= 0) {
-      escolha[k] = quem;
-      avisos.push(`${base} está sem lote: ${quem} foi para a reserva (${bases[k]}).`);
-    } else {
-      avisos.push(`${base} está sem lote e não sobrou reserva: ${quem} fica sem base hoje (sem reserva com lote — peça lote novo).`);
-    }
-  });
-
   const atribuicoes = bases.map((base, j) => ({ base, responsavel: escolha[j]! }));
   const repetidos = atribuicoes
     .filter((a) => !ehMarcador(a.responsavel) && ontem.get(normalizarNome(a.base)) === normalizarNome(a.responsavel))
@@ -235,8 +218,7 @@ export const realizarSorteio = (
     cadastro.pessoas,
     historicoSemData,
     data,
-    ausentesCadastrados,
-    cadastro.semLote ?? []
+    ausentesCadastrados
   );
   const porPessoa = new Map<string, number>();
   for (const a of atribuicoes) if (!ehMarcador(a.responsavel)) porPessoa.set(a.responsavel, (porPessoa.get(a.responsavel) ?? 0) + 1);

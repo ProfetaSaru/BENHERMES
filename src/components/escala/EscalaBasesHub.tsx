@@ -36,7 +36,6 @@ import {
 } from '../../utils/escalaBases';
 import {
   HORA_DA_TROCA,
-  aplicarLoteComTrocas,
   basesLivresParaTroca,
   desfazerUltimaTroca,
   liberarForaDoCadastro,
@@ -161,37 +160,9 @@ export const EscalaBasesHub: React.FC<EscalaBasesHubProps> = ({ onNotify }) => {
     }
   };
 
-  // Lote acabou / lote novo: marca a base e, se a escala do dia já existe, refaz na hora
-  const semLote = cadastro.semLote ?? [];
-  const handleLote = (base: string, acabou: boolean) => {
-    const chave = normalizarNome(base);
-    const lista = acabou ? [...semLote.filter((b) => normalizarNome(b) !== chave), base] : semLote.filter((b) => normalizarNome(b) !== chave);
-    atualizarCadastro({ semLote: lista });
-    setTrocando(null);
-    if (resultado?.trocas?.length) {
-      const novo = aplicarLoteComTrocas(resultado, base, acabou, horaAgora(), lista);
-      salvarSorteio(novo);
-      const quem = acabou ? quemEstaNaBase(resultado, base) : null;
-      const destino = novo.trocas!.length > resultado.trocas.length ? novo.trocas![novo.trocas!.length - 1].para : null;
-      if (quem && !destino) onNotify(`${base}: lote acabou e não há base livre para ${quem}.`, 'info');
-      else if (quem) onNotify(`${base}: lote acabou. ${quem} foi para ${destino}.`, 'success');
-      else onNotify(acabou ? `${base}: lote acabou.` : `${base}: lote novo.`, 'success');
-      return;
-    }
-    if (resultado && jaSorteado) {
-      try {
-        salvarSorteio(realizarSorteio({ ...cadastro, semLote: lista }, historico, data, resultado.ausentes, feriados));
-      } catch (err: any) {
-        onNotify(err.message || 'Não foi possível refazer a escala.', 'error');
-        return;
-      }
-    }
-    onNotify(acabou ? `${base}: lote acabou. A equipe foi para a reserva do dia.` : `${base}: lote novo, volta para o rodízio.`, 'success');
-  };
-
   // Troca da base do dia, a pedido do supervisor
   const ehHoje = data === hojeIso();
-  const livres = resultado ? basesLivresParaTroca(resultado, semLote) : [];
+  const livres = resultado ? basesLivresParaTroca(resultado) : [];
   const handleTrocar = (de: string, para: string) => {
     if (!resultado) return;
     const hora = horaAgora();
@@ -202,7 +173,7 @@ export const EscalaBasesHub: React.FC<EscalaBasesHubProps> = ({ onNotify }) => {
       return;
     }
     try {
-      const novo = trocarBase(resultado, de, para, hora, semLote);
+      const novo = trocarBase(resultado, de, para, hora);
       salvarSorteio(novo);
       setTrocando(null);
       onNotify(`${quemEstaNaBase(resultado, de)} trocou ${de} por ${para}.`, 'success');
@@ -456,19 +427,17 @@ export const EscalaBasesHub: React.FC<EscalaBasesHubProps> = ({ onNotify }) => {
                 <tr>
                   <th>Base</th>
                   <th>Responsável</th>
-                  <th>Lote</th>
                   <th>Troca</th>
                 </tr>
               </thead>
               <tbody>
                 {resultado.atribuicoes.map((a) => {
-                  const acabou = semLote.some((b) => normalizarNome(b) === normalizarNome(a.base));
                   const atual = quemEstaNaBase(resultado, a.base);
                   const saiu = resultado.trocas?.find((t) => t.de === a.base);
                   const chegou = resultado.trocas?.find((t) => t.para === a.base);
                   const reserva = a.responsavel === RESERVA && !chegou;
                   return (
-                    <tr key={a.base} className={reserva ? 'escala-linha-reserva' : acabou ? 'escala-linha-sem-lote' : ''}>
+                    <tr key={a.base} className={reserva ? 'escala-linha-reserva' : ''}>
                       <td>{a.base}</td>
                       <td>
                         {saiu ? (
@@ -488,15 +457,6 @@ export const EscalaBasesHub: React.FC<EscalaBasesHubProps> = ({ onNotify }) => {
                         )}
                       </td>
                       <td>
-                        <button
-                          type="button"
-                          className={`btn btn-secondary escala-botao-lote ${acabou ? '' : 'acabou'}`}
-                          onClick={() => handleLote(a.base, !acabou)}
-                        >
-                          {acabou ? 'Lote novo' : 'Lote acabou'}
-                        </button>
-                      </td>
-                      <td>
                         {!atual || !ehHoje ? (
                           <span className="formatter-cell-empty">-</span>
                         ) : trocando === a.base ? (
@@ -507,7 +467,7 @@ export const EscalaBasesHub: React.FC<EscalaBasesHubProps> = ({ onNotify }) => {
                                 <button
                                   key={livre}
                                   type="button"
-                                  className="btn btn-primary escala-botao-lote"
+                                  className="btn btn-primary escala-botao-pequeno"
                                   onClick={() => handleTrocar(a.base, livre)}
                                 >
                                   {livre}
@@ -515,18 +475,18 @@ export const EscalaBasesHub: React.FC<EscalaBasesHubProps> = ({ onNotify }) => {
                                 </button>
                               );
                             })}
-                            <button type="button" className="btn btn-secondary escala-botao-lote" onClick={() => setTrocando(null)}>
+                            <button type="button" className="btn btn-secondary escala-botao-pequeno" onClick={() => setTrocando(null)}>
                               Cancelar
                             </button>
                           </div>
                         ) : (
                           <button
                             type="button"
-                            className="btn btn-secondary escala-botao-lote"
+                            className="btn btn-secondary escala-botao-pequeno"
                             onClick={() =>
                               livres.length > 0
                                 ? setTrocando(a.base)
-                                : onNotify('Não há base livre para troca: todas já têm responsável hoje ou estão sem lote.', 'info')
+                                : onNotify('Não há base livre para troca: todas já têm responsável hoje.', 'info')
                             }
                           >
                             <ArrowLeftRight size={14} />
@@ -544,7 +504,7 @@ export const EscalaBasesHub: React.FC<EscalaBasesHubProps> = ({ onNotify }) => {
           {(resultado.trocas ?? []).length > 0 && (
             <div className="formatter-field-sample escala-trocas-do-dia">
               <span>Trocas do dia: {resultado.trocas!.map((t) => `${t.responsavel}: ${t.de} → ${t.para} (${t.hora})`).join(' • ')}</span>
-              <button type="button" className="btn btn-secondary escala-botao-lote" onClick={handleDesfazerTroca}>
+              <button type="button" className="btn btn-secondary escala-botao-pequeno" onClick={handleDesfazerTroca}>
                 <Undo2 size={14} />
                 Desfazer última
               </button>

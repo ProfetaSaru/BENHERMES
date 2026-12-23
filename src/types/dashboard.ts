@@ -51,8 +51,6 @@ export interface DashboardDraftSummary {
 export interface DashboardOperationsEscala {
   totalBases: number;
   totalPessoas: number;
-  semLoteCount: number;
-  semLoteBases: string[];
   hasTodayDraw: boolean;
   todayAssignmentsCount: number;
   lastDrawDate: string | null;
