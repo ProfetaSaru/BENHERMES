@@ -24,6 +24,15 @@ export interface EscalaAtribuicao {
   responsavel: string;
 }
 
+/** Supervisor que mudou de base durante o dia */
+export interface EscalaTroca {
+  responsavel: string;
+  de: string;
+  para: string;
+  /** HH:MM */
+  hora: string;
+}
+
 /**
  * Resultado de um sorteio, pronto para exibir, copiar e exportar.
  */
@@ -33,6 +42,8 @@ export interface ResultadoSorteio {
   ausentes: string[];
   semBase: string[];
   avisos: string[];
+  /** Trocas de base feitas no dia, na ordem */
+  trocas?: EscalaTroca[];
 }
 
 /**
