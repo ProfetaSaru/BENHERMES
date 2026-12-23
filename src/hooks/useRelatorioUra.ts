@@ -17,14 +17,24 @@ const VAZIO: RelatorioUraArmazenado = { cadastro: [], apelidos: [], metas: {}, h
 export function useRelatorioUra() {
   const [dados, setDados] = useState<RelatorioUraArmazenado>(VAZIO);
   const [argus, setArgusState] = useState<ConfigArgus>({ token: '', url: URL_PADRAO_ARGUS });
+  const [carregando, setCarregando] = useState(true);
+  const [erroDeCarga, setErroDeCarga] = useState('');
+  const [erroDeSync, setErroDeSync] = useState('');
   const debounceTimerRef = useRef<number | null>(null);
+  const hydratedRef = useRef(false);
+  const pendingDadosRef = useRef<RelatorioUraArmazenado | null>(null);
+  const pendingArgusRef = useRef<ConfigArgus | null>(null);
+  const montadoRef = useRef(true);
 
-  useEffect(() => {
-    let ativo = true;
-    apiRequest<{ dados: RelatorioUraArmazenado | null; argus: ConfigArgus | null }>('/api/relatorio-ura')
+  const carregar = useCallback(() => {
+    setCarregando(true);
+    setErroDeCarga('');
+    return apiRequest<{ dados: RelatorioUraArmazenado | null; argus: ConfigArgus | null }>('/api/relatorio-ura')
       .then((res) => {
-        if (!ativo) return;
-        if (res.dados) {
+        if (!montadoRef.current) return;
+        hydratedRef.current = true;
+        setCarregando(false);
+        if (res.dados && !pendingDadosRef.current) {
           setDados({
             cadastro: Array.isArray(res.dados.cadastro) ? res.dados.cadastro : [],
             apelidos: Array.isArray(res.dados.apelidos) ? res.dados.apelidos : [],
@@ -32,49 +42,118 @@ export function useRelatorioUra() {
             historico: Array.isArray(res.dados.historico) ? res.dados.historico : [],
           });
         }
-        if (res.argus) {
+        if (res.argus && !pendingArgusRef.current) {
           setArgusState({
             token: String(res.argus.token ?? ''),
             url: String(res.argus.url ?? '') || URL_PADRAO_ARGUS,
           });
         }
       })
-      .catch(() => {});
+      .catch((err) => {
+        if (!montadoRef.current) return;
+        setCarregando(false);
+        setErroDeCarga(err instanceof Error && err.message ? err.message : 'Não foi possível carregar o Relatório URA.');
+      });
+  }, []);
+
+  useEffect(() => {
+    montadoRef.current = true;
+    void carregar();
     return () => {
-      ativo = false;
+      montadoRef.current = false;
       if (debounceTimerRef.current) {
         window.clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+        if (pendingDadosRef.current && hydratedRef.current) {
+          void apiRequest('/api/relatorio-ura', {
+            method: 'PUT',
+            body: { dados: pendingDadosRef.current },
+            keepalive: true,
+          }).catch(() => {});
+        }
       }
     };
-  }, []);
+  }, [carregar]);
 
-  const sincronizarDados = useCallback((proximo: RelatorioUraArmazenado, imediato = false) => {
-    if (debounceTimerRef.current) {
-      window.clearTimeout(debounceTimerRef.current);
-      debounceTimerRef.current = null;
+  const mensagemErro = (err: unknown) =>
+    err instanceof Error && err.message ? err.message : 'Falha ao salvar o Relatório URA.';
+
+  const enviarDados = useCallback(async (proximo: RelatorioUraArmazenado) => {
+    if (!hydratedRef.current) {
+      pendingDadosRef.current = proximo;
+      setErroDeSync('Os dados não foram carregados do servidor; alterações não foram salvas.');
+      return;
     }
-
-    const executar = () => {
-      void apiRequest('/api/relatorio-ura', {
-        method: 'PUT',
-        body: { dados: proximo },
-      }).catch(() => {});
-    };
-
-    if (imediato) {
-      executar();
-    } else {
-      debounceTimerRef.current = window.setTimeout(executar, 400);
+    try {
+      await apiRequest('/api/relatorio-ura', { method: 'PUT', body: { dados: proximo } });
+      if (pendingDadosRef.current === proximo) pendingDadosRef.current = null;
+      if (montadoRef.current && !pendingArgusRef.current) setErroDeSync('');
+    } catch (err) {
+      pendingDadosRef.current = proximo;
+      if (montadoRef.current) setErroDeSync(mensagemErro(err));
     }
   }, []);
 
-  const atualizarArgus = useCallback((novoArgus: ConfigArgus) => {
-    setArgusState(novoArgus);
-    void apiRequest('/api/relatorio-ura', {
-      method: 'PUT',
-      body: { argus: novoArgus },
-    }).catch(() => {});
+  const enviarArgus = useCallback(async (novo: ConfigArgus) => {
+    if (!hydratedRef.current) {
+      pendingArgusRef.current = novo;
+      setErroDeSync('Os dados não foram carregados do servidor; alterações não foram salvas.');
+      return;
+    }
+    try {
+      await apiRequest('/api/relatorio-ura', { method: 'PUT', body: { argus: novo } });
+      if (pendingArgusRef.current === novo) pendingArgusRef.current = null;
+      if (montadoRef.current && !pendingDadosRef.current) setErroDeSync('');
+    } catch (err) {
+      pendingArgusRef.current = novo;
+      if (montadoRef.current) setErroDeSync(mensagemErro(err));
+    }
   }, []);
+
+  const sincronizarDados = useCallback(
+    (proximo: RelatorioUraArmazenado, imediato = false) => {
+      if (debounceTimerRef.current) {
+        window.clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+      pendingDadosRef.current = proximo;
+
+      if (imediato) {
+        void enviarDados(proximo);
+      } else {
+        debounceTimerRef.current = window.setTimeout(() => {
+          debounceTimerRef.current = null;
+          void enviarDados(proximo);
+        }, 400);
+      }
+    },
+    [enviarDados]
+  );
+
+  const atualizarArgus = useCallback(
+    (novoArgus: ConfigArgus) => {
+      setArgusState(novoArgus);
+      pendingArgusRef.current = novoArgus;
+      void enviarArgus(novoArgus);
+    },
+    [enviarArgus]
+  );
+
+  const recarregar = useCallback(() => {
+    pendingDadosRef.current = null;
+    pendingArgusRef.current = null;
+    setErroDeSync('');
+    return carregar();
+  }, [carregar]);
+
+  const tentarSincronizar = useCallback(() => {
+    if (!hydratedRef.current) {
+      void carregar();
+      return;
+    }
+    if (pendingDadosRef.current) sincronizarDados(pendingDadosRef.current, true);
+    if (pendingArgusRef.current) void enviarArgus(pendingArgusRef.current);
+  }, [carregar, sincronizarDados, enviarArgus]);
 
   const atualizarCadastro = useCallback(
     (cadastro: OperadorCadastro[]) => {
@@ -174,6 +253,11 @@ export function useRelatorioUra() {
   return {
     ...dados,
     argus,
+    carregando,
+    erroDeCarga,
+    erroDeSync,
+    recarregar,
+    tentarSincronizar,
     atualizarArgus,
     atualizarCadastro,
     atualizarApelidos,

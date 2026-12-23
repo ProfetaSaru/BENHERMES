@@ -26,14 +26,26 @@ const podarResultados = (resultados: Record<string, ResultadoSorteio>): Record<s
  */
 export function useEscalaBases() {
   const [dados, setDados] = useState<EscalaArmazenada>(VAZIO);
+  const [carregando, setCarregando] = useState(true);
+  const [erroDeCarga, setErroDeCarga] = useState('');
+  const [erroDeSync, setErroDeSync] = useState('');
   const debounceTimerRef = useRef<number | null>(null);
+  const hydratedRef = useRef(false);
+  const pendingDataRef = useRef<EscalaArmazenada | null>(null);
+  const montadoRef = useRef(true);
 
-  useEffect(() => {
-    let ativo = true;
-    apiRequest<{ dados: EscalaArmazenada | null }>('/api/escala')
+  const carregar = useCallback(() => {
+    setCarregando(true);
+    setErroDeCarga('');
+    return apiRequest<{ dados: EscalaArmazenada | null }>('/api/escala')
       .then((res) => {
-        if (!ativo || !res.dados) return;
+        if (!montadoRef.current) return;
+        hydratedRef.current = true;
+        setCarregando(false);
+        if (!res.dados) return;
         const d = res.dados;
+        // Edições feitas antes da carga ficam pendentes e não são sobrescritas
+        if (pendingDataRef.current) return;
         setDados({
           cadastro: {
             bases: Array.isArray(d.cadastro?.bases) ? d.cadastro.bases : [],
@@ -44,34 +56,84 @@ export function useEscalaBases() {
           resultados: d.resultados && typeof d.resultados === 'object' ? d.resultados : {},
         });
       })
-      .catch(() => {});
+      .catch((err) => {
+        if (!montadoRef.current) return;
+        setCarregando(false);
+        setErroDeCarga(err instanceof Error && err.message ? err.message : 'Não foi possível carregar a escala.');
+      });
+  }, []);
+
+  useEffect(() => {
+    montadoRef.current = true;
+    void carregar();
     return () => {
-      ativo = false;
+      montadoRef.current = false;
       if (debounceTimerRef.current) {
         window.clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+        if (pendingDataRef.current && hydratedRef.current) {
+          void apiRequest('/api/escala', {
+            method: 'PUT',
+            body: { dados: pendingDataRef.current },
+            keepalive: true,
+          }).catch(() => {});
+        }
       }
     };
-  }, []);
+  }, [carregar]);
 
-  const sincronizar = useCallback((proximo: EscalaArmazenada, imediato = false) => {
-    if (debounceTimerRef.current) {
-      window.clearTimeout(debounceTimerRef.current);
-      debounceTimerRef.current = null;
+  const enviar = useCallback(async (proximo: EscalaArmazenada) => {
+    if (!hydratedRef.current) {
+      pendingDataRef.current = proximo;
+      setErroDeSync('A escala não foi carregada do servidor; alterações não foram salvas.');
+      return;
     }
-
-    const executar = () => {
-      void apiRequest('/api/escala', {
-        method: 'PUT',
-        body: { dados: proximo },
-      }).catch(() => {});
-    };
-
-    if (imediato) {
-      executar();
-    } else {
-      debounceTimerRef.current = window.setTimeout(executar, 400);
+    try {
+      await apiRequest('/api/escala', { method: 'PUT', body: { dados: proximo } });
+      if (pendingDataRef.current === proximo) pendingDataRef.current = null;
+      if (montadoRef.current) setErroDeSync('');
+    } catch (err) {
+      pendingDataRef.current = proximo;
+      if (montadoRef.current) {
+        setErroDeSync(err instanceof Error && err.message ? err.message : 'Falha ao salvar a escala.');
+      }
     }
   }, []);
+
+  const sincronizar = useCallback(
+    (proximo: EscalaArmazenada, imediato = false) => {
+      if (debounceTimerRef.current) {
+        window.clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+      pendingDataRef.current = proximo;
+
+      if (imediato) {
+        void enviar(proximo);
+      } else {
+        debounceTimerRef.current = window.setTimeout(() => {
+          debounceTimerRef.current = null;
+          void enviar(proximo);
+        }, 400);
+      }
+    },
+    [enviar]
+  );
+
+  const recarregar = useCallback(() => {
+    pendingDataRef.current = null;
+    setErroDeSync('');
+    return carregar();
+  }, [carregar]);
+
+  const tentarSincronizar = useCallback(() => {
+    if (!pendingDataRef.current) return;
+    if (!hydratedRef.current) {
+      void carregar();
+      return;
+    }
+    sincronizar(pendingDataRef.current, true);
+  }, [carregar, sincronizar]);
 
   const atualizarCadastro = useCallback(
     (cadastro: Partial<EscalaCadastro>) => {
@@ -150,6 +212,11 @@ export function useEscalaBases() {
     cadastro: dados.cadastro,
     historico: dados.historico,
     resultados: dados.resultados,
+    carregando,
+    erroDeCarga,
+    erroDeSync,
+    recarregar,
+    tentarSincronizar,
     atualizarCadastro,
     salvarSorteio,
     importar,

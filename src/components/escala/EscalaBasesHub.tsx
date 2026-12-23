@@ -18,6 +18,8 @@ import * as XLSX from 'xlsx';
 import { NotificationType } from '../../types/task';
 import { ImportacaoEscala, ResultadoSorteio } from '../../types/escala';
 import { useEscalaBases } from '../../hooks/useEscalaBases';
+import { useConfirm } from '../common/ConfirmDialogProvider';
+import { copyTextToClipboard } from '../../utils/clipboard';
 import {
   textoParaLista,
   realizarSorteio,
@@ -49,7 +51,14 @@ export const EscalaBasesHub: React.FC<EscalaBasesHubProps> = ({ onNotify }) => {
     importar,
     removerSorteio,
     limparHistorico,
+    erroDeCarga,
+    erroDeSync,
+    recarregar,
+    tentarSincronizar,
   } = useEscalaBases();
+  const confirm = useConfirm();
+  const pedirConfirmacao = (message: string) =>
+    confirm({ title: 'Confirmar ação', message, confirmLabel: 'Confirmar', cancelLabel: 'Cancelar', variant: 'danger' });
 
   const [data, setData] = useState<string>(hojeIso);
   const [ausentes, setAusentes] = useState<string[]>([]);
@@ -101,11 +110,11 @@ export const EscalaBasesHub: React.FC<EscalaBasesHubProps> = ({ onNotify }) => {
     );
   };
 
-  const handleSortear = () => {
+  const handleSortear = async () => {
     if (!podeSortear) return;
 
     if (jaSorteado) {
-      const confirmado = window.confirm(
+      const confirmado = await pedirConfirmacao(
         `Já existe escala para ${isoParaBr(data)}. Deseja refazer (por exemplo, depois de marcar um ausente) e substituir?`
       );
       if (!confirmado) return;
@@ -140,7 +149,7 @@ export const EscalaBasesHub: React.FC<EscalaBasesHubProps> = ({ onNotify }) => {
   const handleCopiar = async () => {
     if (!resultado) return;
     try {
-      await navigator.clipboard.writeText(textoDaEscala(resultado));
+      if (!(await copyTextToClipboard(textoDaEscala(resultado)))) throw new Error('clipboard');
       setIsCopied(true);
       setTimeout(() => setIsCopied(false), 2500);
       onNotify('Escala copiada! É só colar no chat ou no e-mail.', 'success');
@@ -166,17 +175,17 @@ export const EscalaBasesHub: React.FC<EscalaBasesHubProps> = ({ onNotify }) => {
     onNotify('Histórico exportado (compatível com o BENZAITEN).', 'success');
   };
 
-  const handleRemoverSorteio = () => {
+  const handleRemoverSorteio = async () => {
     if (!jaSorteado) return;
-    const confirmado = window.confirm(`Apagar o sorteio de ${isoParaBr(data)} do histórico?`);
+    const confirmado = await pedirConfirmacao(`Apagar o sorteio de ${isoParaBr(data)} do histórico?`);
     if (!confirmado) return;
     removerSorteio(data);
     onNotify(`Sorteio de ${isoParaBr(data)} apagado.`, 'success');
   };
 
-  const handleLimparHistorico = () => {
+  const handleLimparHistorico = async () => {
     if (historico.length === 0) return;
-    const confirmado = window.confirm(
+    const confirmado = await pedirConfirmacao(
       'Apagar TODO o histórico? Sem ele, o rodízio recomeça pela ordem do cadastro.\n\nDica: exporte o histórico antes.'
     );
     if (!confirmado) return;
@@ -200,7 +209,7 @@ export const EscalaBasesHub: React.FC<EscalaBasesHubProps> = ({ onNotify }) => {
       }
 
       if (cadastro.bases.length + cadastro.pessoas.length > 0 && importacao.cadastro) {
-        const confirmado = window.confirm(
+        const confirmado = await pedirConfirmacao(
           `O arquivo traz um cadastro com ${importacao.cadastro.bases.length} bases e ${importacao.cadastro.pessoas.length} pessoas. Substituir o cadastro atual?`
         );
         if (!confirmado) importacao = { ...importacao, cadastro: null };
@@ -219,6 +228,14 @@ export const EscalaBasesHub: React.FC<EscalaBasesHubProps> = ({ onNotify }) => {
 
   return (
     <div className="formatter-root">
+      {(erroDeCarga || erroDeSync) && (
+        <div className="sync-error-banner" role="alert">
+          <span className="sync-error-banner__message">{erroDeCarga || erroDeSync}</span>
+          <button type="button" onClick={() => (erroDeCarga ? void recarregar() : tentarSincronizar())}>
+            Tentar novamente
+          </button>
+        </div>
+      )}
       {/* Cabeçalho */}
       <header className="formatter-header">
         <div className="formatter-header-info">

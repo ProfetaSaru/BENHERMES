@@ -28,6 +28,8 @@ import { conferirFrases, descrever } from '../../../server/ranking/frases';
 import { baixarPlanilha } from '../../utils/planilhaColorida';
 import { hojeIso, isoParaBr, diaDaSemana } from '../../utils/calendario';
 import { RankingTabela } from './RankingTabela';
+import { useConfirm } from '../common/ConfirmDialogProvider';
+import { copyTextToClipboard } from '../../utils/clipboard';
 import { RankingConfiguracao } from './RankingConfiguracao';
 import { RankingConferenciaArgus } from './RankingConferenciaArgus';
 
@@ -65,6 +67,7 @@ const dataHora = (iso: string) =>
 
 export const RankingHub: React.FC<RankingHubProps> = ({ onNotify, usuario }) => {
   const ranking = useRanking();
+  const confirm = useConfirm();
   const { config } = ranking;
 
   const [arquivos, setArquivos] = useState<Arquivo[]>([]);
@@ -189,6 +192,17 @@ export const RankingHub: React.FC<RankingHubProps> = ({ onNotify, usuario }) => 
 
   const handleGerar = async () => {
     if (!config || faltando.length > 0 || !dia) return;
+    // Pergunta ANTES de gastar a IA: se já existe ranking do dia, só gera se o usuário aceitar substituir.
+    if (ranking.historico.some((h) => h.dia === dia)) {
+      const substituir = await confirm({
+        title: 'Substituir ranking?',
+        message: `Já existe um ranking de ${isoParaBr(dia)} no histórico. Gerar um novo e substituir?`,
+        confirmLabel: 'Substituir',
+        cancelLabel: 'Cancelar',
+        variant: 'danger',
+      });
+      if (!substituir) return;
+    }
     setAvisos([]);
     setGerando(true);
     try {
@@ -222,12 +236,6 @@ export const RankingHub: React.FC<RankingHubProps> = ({ onNotify, usuario }) => 
       setLegenda(texto);
       setVariacao(0);
 
-      const anterior = ranking.historico.find((h) => h.dia === dia);
-      if (anterior && !window.confirm(`Já existe um ranking de ${isoParaBr(dia)} no histórico. Substituir pelo novo?`)) {
-        setRegistroId(null);
-        avisar(`O ranking de ${isoParaBr(dia)} está na tela, mas o do histórico foi mantido.`);
-        return;
-      }
       const id = crypto.randomUUID();
       setRegistroId(id);
       await guardar({ id, dia, geradoEm: new Date().toISOString(), geradoPor: usuario, provedor: origem, relatorio: comentado, legenda: texto });
@@ -275,7 +283,7 @@ export const RankingHub: React.FC<RankingHubProps> = ({ onNotify, usuario }) => 
 
   const copiar = async (texto: string) => {
     try {
-      await navigator.clipboard.writeText(texto);
+      if (!(await copyTextToClipboard(texto))) throw new Error('clipboard');
       return true;
     } catch {
       avisar('O navegador não deixou copiar. Selecione o texto e use Ctrl+C.', 'erro');
@@ -310,7 +318,14 @@ export const RankingHub: React.FC<RankingHubProps> = ({ onNotify, usuario }) => 
   };
 
   const handleRemover = async (h: RegistroRanking) => {
-    if (!window.confirm(`Apagar o ranking de ${isoParaBr(h.dia)} do histórico?`)) return;
+    const apagar = await confirm({
+      title: 'Apagar ranking?',
+      message: `Apagar o ranking de ${isoParaBr(h.dia)} do histórico?`,
+      confirmLabel: 'Apagar',
+      cancelLabel: 'Cancelar',
+      variant: 'danger',
+    });
+    if (!apagar) return;
     const falha = await ranking.removerDoHistorico(h.id);
     if (falha) avisar(`Não foi possível apagar: ${falha}`, 'erro');
     else if (h.id === registroId) setRegistroId(null);
