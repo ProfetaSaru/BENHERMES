@@ -23,8 +23,8 @@
   width: 100%;
   max-width: 680px;
   max-height: 92vh;
-  background: var(--surface, var(--paper));
-  border: 1px solid var(--border, var(--line));
+  background: var(--paper);
+  border: 1px solid var(--line);
   border-radius: var(--radius-lg, 18px);
   box-shadow: var(--shadow-lg);
   display: flex;
@@ -39,8 +39,8 @@
   justify-content: space-between;
   gap: 1rem;
   padding: 1.25rem 1.5rem;
-  border-bottom: 1px solid var(--border, var(--line));
-  background: var(--surface, var(--paper));
+  border-bottom: 1px solid var(--line);
+  background: var(--paper);
 }
 
 .share-modal-title-wrap {
@@ -94,7 +94,7 @@
 
 .share-section-card {
   background: var(--paper-surface);
-  border: 1px solid var(--border, var(--line));
+  border: 1px solid var(--line);
   border-radius: var(--radius-md, 12px);
   padding: 1.1rem 1.2rem;
   display: flex;
@@ -141,7 +141,7 @@
   padding: 0.75rem 0.85rem;
   border-radius: var(--radius-sm, 8px);
   border: 1px solid var(--line-strong);
-  background: var(--surface, var(--paper));
+  background: var(--paper);
   color: var(--ink);
   text-align: left;
   transition: border-color var(--transition-fast), background var(--transition-fast), box-shadow var(--transition-fast);
@@ -198,7 +198,7 @@
   font-size: 0.88rem;
   border-radius: var(--radius-sm, 8px);
   border: 1px solid var(--line-strong);
-  background: var(--surface, var(--paper));
+  background: var(--paper);
   color: var(--ink);
   outline: none;
   transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
@@ -239,7 +239,7 @@
   padding: 0.52rem 0.85rem;
   border-radius: var(--radius-sm, 8px);
   border: 1px solid var(--line-strong);
-  background: var(--surface, var(--paper));
+  background: var(--paper);
   color: var(--ink);
   font-size: 0.82rem;
   font-weight: 600;
@@ -320,8 +320,8 @@
   gap: 0.55rem;
   padding: 0.5rem 0.65rem;
   border-radius: var(--radius-sm, 8px);
-  background: var(--surface, var(--paper));
-  border: 1px solid var(--border, var(--line));
+  background: var(--paper);
+  border: 1px solid var(--line);
   font-size: 0.84rem;
   color: var(--ink);
   cursor: pointer;
@@ -357,7 +357,7 @@
   padding: 0.42rem 0.75rem;
   border-radius: var(--radius-full);
   border: 1px solid var(--line-strong);
-  background: var(--surface, var(--paper));
+  background: var(--paper);
   color: var(--ink-secondary);
   font-size: 0.8rem;
   font-weight: 600;
@@ -458,7 +458,7 @@
   padding: 0.52rem 0.72rem;
   border-radius: var(--radius-sm, 8px);
   border: 1px solid var(--line-strong);
-  background: var(--surface, var(--paper));
+  background: var(--paper);
   color: var(--ink);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 0.79rem;
@@ -480,8 +480,8 @@
 }
 
 .share-link-item {
-  background: var(--surface, var(--paper));
-  border: 1px solid var(--border, var(--line));
+  background: var(--paper);
+  border: 1px solid var(--line);
   border-radius: var(--radius-sm, 8px);
   padding: 0.8rem 0.9rem;
   display: flex;
@@ -511,7 +511,7 @@
   padding: 0.16rem 0.45rem;
   border-radius: 5px;
   background: var(--paper-surface);
-  border: 1px solid var(--border, var(--line));
+  border: 1px solid var(--line);
   color: var(--ink);
 }
 
@@ -566,7 +566,7 @@
   font-weight: 600;
   background: var(--paper-surface);
   color: var(--ink-secondary);
-  border: 1px solid var(--border, var(--line));
+  border: 1px solid var(--line);
 }
 
 .share-link-meta {
@@ -664,8 +664,8 @@
 .share-center-card {
   width: 100%;
   max-width: 540px;
-  background: var(--surface, var(--paper));
-  border: 1px solid var(--border, var(--line));
+  background: var(--paper);
+  border: 1px solid var(--line);
   border-radius: var(--radius-lg, 18px);
   box-shadow: var(--shadow);
   padding: 1.75rem;
@@ -677,8 +677,8 @@
 .share-resource-card {
   width: 100%;
   max-width: 860px;
-  background: var(--surface, var(--paper));
-  border: 1px solid var(--border, var(--line));
+  background: var(--paper);
+  border: 1px solid var(--line);
   border-radius: var(--radius-lg, 18px);
   box-shadow: var(--shadow);
   overflow: hidden;
@@ -694,7 +694,7 @@
 
 .share-resource-header {
   padding: 1.4rem 1.6rem 1.1rem;
-  border-bottom: 1px solid var(--border, var(--line));
+  border-bottom: 1px solid var(--line);
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
@@ -734,7 +734,7 @@
 .share-resource-meta-bar {
   padding: 0.85rem 1.6rem;
   background: var(--paper-surface);
-  border-bottom: 1px solid var(--border, var(--line));
+  border-bottom: 1px solid var(--line);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -760,7 +760,7 @@
   padding: 1.25rem 1.35rem;
   border-radius: var(--radius-md, 12px);
   background: var(--paper-surface);
-  border: 1px solid var(--border, var(--line));
+  border: 1px solid var(--line);
   color: var(--ink);
   font-size: 0.96rem;
   line-height: 1.7;
@@ -770,7 +770,7 @@
 
 .share-file-preview-box {
   background: var(--paper-surface);
-  border: 1px solid var(--border, var(--line));
+  border: 1px solid var(--line);
   border-radius: var(--radius-md, 12px);
   padding: 1rem;
   display: flex;
@@ -791,7 +791,7 @@
   height: 72vh;
   border: none;
   border-radius: 6px;
-  background: #ffffff;
+  background: var(--paper-surface);
 }
 
 .share-state-icon-box {
@@ -857,7 +857,7 @@
   gap: 0.35rem;
   padding: 0.65rem 0.9rem;
   background: var(--paper-surface);
-  border: 1px solid var(--border, var(--line));
+  border: 1px solid var(--line);
   border-radius: var(--radius-md, 12px);
 }
 
@@ -869,7 +869,7 @@
   margin-right: 0.25rem;
   border-radius: var(--radius-sm, 8px);
   border: 1px solid var(--line-strong);
-  background: var(--surface, var(--paper));
+  background: var(--paper);
   color: var(--ink);
   font-size: 0.78rem;
   font-weight: 600;
@@ -943,7 +943,7 @@
   gap: 0.75rem;
   padding: 0.85rem 0.95rem;
   border-radius: var(--radius-md, 12px);
-  border: 1px solid var(--border, var(--line));
+  border: 1px solid var(--line);
   background: var(--paper-surface);
   color: var(--ink);
   text-align: left;
@@ -1015,14 +1015,14 @@
   gap: 1rem;
   padding: 0.8rem 0.95rem;
   border-radius: var(--radius-md, 12px);
-  border: 1px solid var(--border, var(--line));
+  border: 1px solid var(--line);
   background: var(--paper-surface);
   transition: border-color var(--transition-fast), background var(--transition-fast);
 }
 
 .share-folder-file-row:hover {
   border-color: var(--line-strong);
-  background: var(--surface, var(--paper));
+  background: var(--paper);
 }
 
 .share-folder-file-main {
@@ -1097,7 +1097,7 @@
 .share-preview-modal-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 60;
+  z-index: var(--z-modal);
   background: rgba(15, 23, 42, 0.72);
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
@@ -1111,8 +1111,8 @@
   width: 100%;
   max-width: 960px;
   max-height: 92vh;
-  background: var(--surface, var(--paper));
-  border: 1px solid var(--border, var(--line));
+  background: var(--paper);
+  border: 1px solid var(--line);
   border-radius: var(--radius-lg, 18px);
   box-shadow: var(--shadow-lg);
   display: flex;
@@ -1127,8 +1127,8 @@
   justify-content: space-between;
   gap: 1rem;
   padding: 0.95rem 1.25rem;
-  border-bottom: 1px solid var(--border, var(--line));
-  background: var(--surface, var(--paper));
+  border-bottom: 1px solid var(--line);
+  background: var(--paper);
 }
 
 .share-preview-modal-title-wrap {

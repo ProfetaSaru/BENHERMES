@@ -14,7 +14,8 @@ body {
 
 button,
 input,
-textarea {
+textarea,
+select {
   font-family: inherit;
 }
 
@@ -51,7 +52,7 @@ button {
   flex: 1;
   padding: 24px 32px 64px;
   width: 100%;
-  max-width: 1380px;
+  max-width: 1440px;
   margin: 0 auto;
 }
 
@@ -79,4 +80,38 @@ button {
   .dashboard-content-area {
     padding: 16px 16px 48px;
   }
+}
+
+
+/* Foco acessivel */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[tabindex]:not([tabindex="-1"]):focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+  box-shadow: var(--focus-ring);
+}
+
+:root[data-theme="dark"] button:focus-visible,
+:root[data-theme="dark"] a:focus-visible,
+:root[data-theme="dark"] input:focus-visible,
+:root[data-theme="dark"] select:focus-visible,
+:root[data-theme="dark"] textarea:focus-visible,
+:root[data-theme="dark"] [tabindex]:not([tabindex="-1"]):focus-visible {
+  outline-color: var(--yellow);
+}
+
+/* Largura padrao de pagina */
+.page-container {
+  width: 100%;
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 0;
+}
+
+.page-container--narrow {
+  max-width: 1160px;
 }

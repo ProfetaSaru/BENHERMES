@@ -68,7 +68,7 @@ export const NewReportChoiceModal: React.FC<NewReportChoiceModalProps> = ({
                 gap: '8px',
               }}
             >
-              <FilePlus2 size={20} style={{ color: 'var(--accent)' }} />
+              <FilePlus2 size={20} style={{ color: 'var(--blue)' }} />
               Iniciar Novo Relatório
             </h3>
           </div>
@@ -84,86 +84,28 @@ export const NewReportChoiceModal: React.FC<NewReportChoiceModalProps> = ({
         </div>
 
         <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-          <p style={{ margin: 0, color: 'var(--text-secondary)', fontSize: '0.92rem', lineHeight: 1.5 }}>
+          <p style={{ margin: 0, color: 'var(--muted)', fontSize: '0.92rem', lineHeight: 1.5 }}>
             Existem tarefas ou campos preenchidos na tela. Como você deseja iniciar o novo relatório?
           </p>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-            {/* Opção 1: Manter dados atuais como base */}
+          <div className="choice-modal-list">
             <button
               type="button"
+              className="choice-modal-option"
               onClick={() => {
                 onKeepData();
                 onClose();
               }}
-              style={{
-                display: 'flex',
-                alignItems: 'flex-start',
-                gap: '12px',
-                padding: '14px',
-                background: 'var(--bg-secondary)',
-                border: '1px solid var(--border-color)',
-                borderRadius: '8px',
-                cursor: 'pointer',
-                textAlign: 'left',
-                transition: 'all 0.18s ease',
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.borderColor = 'var(--accent)';
-                e.currentTarget.style.background = 'var(--bg-tertiary, var(--bg-hover))';
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.borderColor = 'var(--border-color)';
-                e.currentTarget.style.background = 'var(--bg-secondary)';
-              }}
             >
-              <div
-                style={{
-                  padding: '8px',
-                  borderRadius: '6px',
-                  background: 'rgba(37, 99, 235, 0.12)',
-                  color: 'var(--accent)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  flexShrink: 0,
-                }}
-              >
+              <div className="choice-modal-icon">
                 <Copy size={18} />
               </div>
               <div style={{ flex: 1 }}>
-                <div
-                  style={{
-                    fontWeight: 600,
-                    fontSize: '0.95rem',
-                    color: 'var(--text-primary)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                  }}
-                >
+                <div className="choice-modal-title">
                   Manter dados atuais como base
-                  <span
-                    style={{
-                      fontSize: '0.72rem',
-                      fontWeight: 500,
-                      padding: '2px 6px',
-                      borderRadius: '4px',
-                      background: 'rgba(16, 185, 129, 0.15)',
-                      color: 'var(--green, #10b981)',
-                    }}
-                  >
-                    Recomendado
-                  </span>
+                  <span className="choice-modal-badge">Recomendado</span>
                 </div>
-                <div
-                  style={{
-                    fontSize: '0.82rem',
-                    color: 'var(--text-secondary)',
-                    marginTop: '4px',
-                    lineHeight: 1.4,
-                  }}
-                >
+                <div className="choice-modal-desc">
                   Preserva as tarefas e campos atuais na tela. Na próxima vez que você clicar em Salvar,
                   ele será gravado como um <strong>novo relatório com um novo ID</strong> no Histórico,
                   sem alterar o relatório anterior.
@@ -171,66 +113,20 @@ export const NewReportChoiceModal: React.FC<NewReportChoiceModalProps> = ({
               </div>
             </button>
 
-            {/* Opção 2: Limpar tudo e começar do zero */}
             <button
               type="button"
+              className="choice-modal-option is-danger"
               onClick={() => {
                 onClearData();
                 onClose();
               }}
-              style={{
-                display: 'flex',
-                alignItems: 'flex-start',
-                gap: '12px',
-                padding: '14px',
-                background: 'var(--bg-secondary)',
-                border: '1px solid var(--border-color)',
-                borderRadius: '8px',
-                cursor: 'pointer',
-                textAlign: 'left',
-                transition: 'all 0.18s ease',
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.borderColor = 'var(--red, #ef4444)';
-                e.currentTarget.style.background = 'var(--bg-tertiary, var(--bg-hover))';
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.borderColor = 'var(--border-color)';
-                e.currentTarget.style.background = 'var(--bg-secondary)';
-              }}
             >
-              <div
-                style={{
-                  padding: '8px',
-                  borderRadius: '6px',
-                  background: 'rgba(239, 68, 68, 0.12)',
-                  color: 'var(--red, #ef4444)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  flexShrink: 0,
-                }}
-              >
+              <div className="choice-modal-icon">
                 <Trash2 size={18} />
               </div>
               <div style={{ flex: 1 }}>
-                <div
-                  style={{
-                    fontWeight: 600,
-                    fontSize: '0.95rem',
-                    color: 'var(--text-primary)',
-                  }}
-                >
-                  Começar do zero (Limpar tela)
-                </div>
-                <div
-                  style={{
-                    fontSize: '0.82rem',
-                    color: 'var(--text-secondary)',
-                    marginTop: '4px',
-                    lineHeight: 1.4,
-                  }}
-                >
+                <div className="choice-modal-title">Começar do zero (Limpar tela)</div>
+                <div className="choice-modal-desc">
                   Limpa todas as tarefas e campos do formulário para iniciar um relatório totalmente em
                   branco. O próximo salvamento criará um novo relatório com um novo ID.
                 </div>

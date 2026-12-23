@@ -160,7 +160,7 @@ export const SaveReportModal: React.FC<SaveReportModalProps> = ({
                   display: 'flex',
                   alignItems: 'center',
                   gap: '5px',
-                  color: 'var(--text-secondary)',
+                  color: 'var(--muted)',
                   fontSize: '0.78rem',
                   marginTop: '4px',
                 }}
