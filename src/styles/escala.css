@@ -125,3 +125,27 @@
 .escala-botao-lote.acabou {
   color: var(--red);
 }
+
+/* Troca da base do dia */
+.escala-troca-opcoes,
+.escala-trocas-do-dia {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.escala-troca-opcoes small {
+  font-weight: 400;
+  opacity: 0.85;
+}
+
+.escala-troca-saiu {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.escala-troca-nota {
+  color: var(--muted);
+  font-size: 0.8rem;
+}

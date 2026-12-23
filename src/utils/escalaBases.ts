@@ -3,6 +3,7 @@ import {
   EscalaAtribuicao,
   EscalaCadastro,
   EscalaRegistro,
+  EscalaTroca,
   ImportacaoEscala,
   ResultadoSorteio,
 } from '../types/escala';
@@ -292,6 +293,8 @@ export const ultimosSorteios = (
 // Exportação
 // ---------------------------------------------------------------------------
 
+const textoDaTroca = (t: EscalaTroca): string => `• ${t.responsavel}: ${t.de} → ${t.para} (${t.hora})`;
+
 /** Texto pronto para colar no chat ou no e-mail */
 export const textoDaEscala = (resultado: ResultadoSorteio): string => {
   const linhas = [
@@ -300,11 +303,16 @@ export const textoDaEscala = (resultado: ResultadoSorteio): string => {
     '',
     ...resultado.atribuicoes.filter((a) => !ehMarcador(a.responsavel)).map((a) => `• ${a.base}: ${a.responsavel}`),
   ];
-  const reservas = resultado.atribuicoes.filter((a) => a.responsavel === RESERVA).map((a) => a.base);
+  const trocas = resultado.trocas ?? [];
+  const ocupadas = new Set(trocas.map((t) => normalizarNome(t.para)));
+  const reservas = resultado.atribuicoes
+    .filter((a) => a.responsavel === RESERVA && !ocupadas.has(normalizarNome(a.base)))
+    .map((a) => a.base);
   const semLote = resultado.atribuicoes.filter((a) => a.responsavel === SEM_LOTE).map((a) => a.base);
   if (reservas.length || semLote.length) linhas.push('');
   if (reservas.length) linhas.push(`Reserva: ${reservas.join(', ')}`);
   if (semLote.length) linhas.push(`Sem lote: ${semLote.join(', ')}`);
+  if (trocas.length) linhas.push('', 'Trocas de base:', ...trocas.map(textoDaTroca));
   if (resultado.ausentes.length > 0) {
     linhas.push('', `Ausentes: ${resultado.ausentes.join(', ')}`);
   }
@@ -359,6 +367,11 @@ export const gerarPlanilhaEscala = async (
   const depois = 5 + resultado.atribuicoes.length + 1;
   ws.getCell(depois, 1).value = `Ausentes: ${resultado.ausentes.length > 0 ? resultado.ausentes.join(', ') : 'nenhum'}`;
   ws.getCell(depois + 1, 1).value = 'Regra: rodízio — cada pessoa anda uma base para frente a cada sorteio.';
+  const trocas = resultado.trocas ?? [];
+  if (trocas.length > 0) {
+    ws.getCell(depois + 3, 1).value = 'Trocas de base:';
+    trocas.forEach((t, i) => (ws.getCell(depois + 4 + i, 1).value = textoDaTroca(t)));
+  }
   ws.getColumn(1).width = 38;
   ws.getColumn(2).width = 22;
 
