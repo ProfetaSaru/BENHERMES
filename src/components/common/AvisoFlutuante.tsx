@@ -2,15 +2,31 @@ import React from 'react';
 import { NotificationState } from '../../types/task';
 import { NotificationToast } from './NotificationToast';
 
-/** Telas que já mostram o aviso no próprio formulário (as outras usam o flutuante) */
-const TELAS_COM_AVISO_PROPRIO = new Set(['relatorios']);
+/** O aviso flutuante vale para todas as telas, inclusive a Central de Relatorios */
+export const avisoFlutuanteNaTela = (_tela: string): boolean => true;
 
-export const avisoFlutuanteNaTela = (tela: string): boolean => !TELAS_COM_AVISO_PROPRIO.has(tela);
+interface AvisoFlutuanteProps {
+  notification: NotificationState;
+  onClose?: () => void;
+  onMouseEnter?: () => void;
+  onMouseLeave?: () => void;
+}
 
-/** Aviso flutuante no rodapé da tela, para os onNotify de todas as ferramentas */
-export const AvisoFlutuante: React.FC<{ notification: NotificationState }> = ({ notification }) =>
+/** Aviso flutuante no rodape da tela, para os onNotify de todas as ferramentas */
+export const AvisoFlutuante: React.FC<AvisoFlutuanteProps> = ({
+  notification,
+  onClose,
+  onMouseEnter,
+  onMouseLeave,
+}) =>
   notification.message ? (
-    <div className="aviso-flutuante">
-      <NotificationToast message={notification.message} type={notification.type} />
+    <div className="aviso-flutuante" onMouseEnter={onMouseEnter} onMouseLeave={onMouseLeave}>
+      <NotificationToast
+        message={notification.message}
+        type={notification.type}
+        onClose={onClose}
+        onMouseEnter={onMouseEnter}
+        onMouseLeave={onMouseLeave}
+      />
     </div>
   ) : null;
