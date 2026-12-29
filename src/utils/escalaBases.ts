@@ -25,7 +25,8 @@ import type { Workbook } from 'exceljs';
  *    quem não teve essa base no sorteio anterior) e, quando voltam, retomam sua posição;
  *  - com menos pessoas que bases, algumas ficam com uma base a mais (nunca duas a mais);
  *  - com mais pessoas que bases, quem fica sem base também entra no rodízio;
- *  - pessoa nova no cadastro ocupa o lugar da RESERVA; sem reserva, entra no fim da roda.
+ *  - quem sai do cadastro deixa RESERVA no lugar, e os outros seguem o mesmo fluxo;
+ *  - pessoa nova no cadastro ocupa o lugar de quem saiu ou o da RESERVA; sem reserva, entra no fim da roda.
  */
 
 /** Responsável das bases que sobram no dia (mais bases que equipes): ficam livres para troca */
@@ -101,20 +102,25 @@ export const pontoDePartida = (
       nomes.every(Boolean) && !nomes.includes(SEM_LOTE) && (new Set(gente).size === gente.length || pessoas.length < bases.length);
     if (!completo) continue;
 
-    // A reserva é uma posição da roda; quem saiu do cadastro sai; quem entrou vai para o fim
-    const vistos = new Set<string>();
+    // A reserva é uma posição da roda, e quem saiu do cadastro deixa a sua como RESERVA:
+    // tirar a posição puxaria os outros para trás e eles repetiriam a base do dia anterior
+    // Quem cobriu uma ausência aparece em duas bases: fica com a posição que não leva para a outra base dele
+    const repetiria = (k: number) => nomes[modulo(k + 1, nomes.length)] === nomes[k];
+    const posicaoDe = (n: string) => {
+      const k = nomes.findIndex((x, i) => x === n && !repetiria(i));
+      return k >= 0 ? k : nomes.indexOf(n);
+    };
     const roda: string[] = [];
-    for (const n of nomes) {
-      if (n === RESERVA) roda.push(RESERVA);
-      else if (oficiais.has(n) && !vistos.has(n)) {
-        vistos.add(n);
-        roda.push(oficiais.get(n)!);
-      }
-    }
-    // Quem é novo no cadastro ocupa a posição da RESERVA (as outras equipes seguem o mesmo fluxo);
-    // sem reserva, entra no fim da roda
+    const vagas: number[] = [];
+    nomes.forEach((n, k) => {
+      const fica = oficiais.has(n) && posicaoDe(n) === k;
+      if (!fica && n !== RESERVA) vagas.push(k);
+      roda.push(fica ? oficiais.get(n)! : RESERVA);
+    });
+    // Quem é novo no cadastro (ou volta de ausência) ocupa o lugar de quem saiu ou, se ninguém saiu,
+    // a posição da RESERVA; as outras equipes seguem o mesmo fluxo. Sem reserva, entra no fim da roda
     for (const p of pessoas.filter((x) => !roda.includes(x))) {
-      const vaga = roda.indexOf(RESERVA);
+      const vaga = vagas.shift() ?? roda.indexOf(RESERVA);
       if (vaga >= 0) roda[vaga] = p;
       else roda.push(p);
     }

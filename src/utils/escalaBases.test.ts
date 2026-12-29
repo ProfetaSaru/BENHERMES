@@ -219,6 +219,49 @@ describe('quinta base e reserva do dia', () => {
     expect(nomesDe(r2.atribuicoes)).toEqual(['BRUNO', 'CARLA', 'DIEGO', 'EDU', 'ANA']);
   });
 
+  it('quem sai do cadastro deixa reserva no lugar: os outros andam uma base e não repetem', () => {
+    // Caso real de 28 e 29/12: com a saída da CARLA, DIEGO repetia a última base
+    const historico = dia('2026-12-28', [RESERVA, 'BRUNO', 'CARLA', RESERVA, 'DIEGO'], CINCO);
+    const so = (pessoas: string[]) => nomesDe(realizarSorteio({ bases: CINCO, pessoas }, historico, '2026-12-29', []).atribuicoes);
+    expect(so(['BRUNO', 'DIEGO'])).toEqual(['DIEGO', RESERVA, 'BRUNO', RESERVA, RESERVA]);
+    // Quem entra (ou volta com o nome corrigido) assume o lugar de quem saiu
+    expect(so(['BRUNO', 'DIEGO', 'EDU'])).toEqual(['DIEGO', RESERVA, 'BRUNO', 'EDU', RESERVA]);
+  });
+
+  it('com entradas e saídas todo dia, ninguém repete a base do dia anterior', () => {
+    const TODOS = [...PESSOAS, 'EDU'];
+    let historico: EscalaRegistro[] = [];
+    for (let i = 0; i < 200; i++) {
+      // Combinação diferente de pessoas a cada dia, sempre com pelo menos uma
+      const mascara = ((i * 13 + 5) % 31) + 1;
+      const pessoas = TODOS.filter((_, k) => mascara & (1 << k));
+      const data = new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10);
+      const r = realizarSorteio({ bases: CINCO, pessoas }, historico, data, []);
+      const ontem = historico.slice(-CINCO.length).map((h) => h.responsavel);
+      const hoje = nomesDe(r.atribuicoes);
+      hoje.forEach((n, k) => n !== RESERVA && expect(n, `${data} ${CINCO[k]}`).not.toBe(ontem[k]));
+      expect(hoje.filter((n) => n !== RESERVA).sort()).toEqual([...pessoas].sort());
+      historico = registrarSorteio(historico, r);
+    }
+  });
+
+  it('no dia seguinte a uma ausência, quem cobriu duas bases não repete nenhuma', () => {
+    for (let n = 2; n <= 5; n++) {
+      const pessoas = [...PESSOAS, 'EDU'].slice(0, n);
+      let historico: EscalaRegistro[] = [];
+      for (let i = 0; i < 40; i++) {
+        const data = new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10);
+        const falta = i % 2 === 1 ? [pessoas[(i * 7) % n]] : [];
+        const r = realizarSorteio({ bases: CINCO, pessoas }, historico, data, falta);
+        const ontem = historico.slice(-CINCO.length).map((h) => h.responsavel);
+        if (falta.length === 0) {
+          nomesDe(r.atribuicoes).forEach((p, k) => p !== RESERVA && expect(p, `${n} pessoas, ${data} ${CINCO[k]}`).not.toBe(ontem[k]));
+        }
+        historico = registrarSorteio(historico, r);
+      }
+    }
+  });
+
   it('texto do chat: reserva em linha própria', () => {
     const texto = textoDaEscala(realizarSorteio(cadastro(), [], SEMANA[0], []));
     expect(texto).toMatch(/\nReserva: INSS/);

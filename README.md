@@ -117,7 +117,8 @@ rodízio dos próximos dias.
 | 🚫 Ausentes | A base de quem faltou vai para quem está com **menos bases** (de preferência quem não teve essa base no dia anterior). Quando a pessoa volta, ela **retoma a posição dela**, como se não tivesse faltado |
 | ➖ Menos pessoas que bases | Algumas pessoas ficam com uma base a mais (nunca duas a mais) |
 | ➕ Mais pessoas que bases | Quem fica sem base também entra no rodízio: cada dia é a vez de um |
-| 🆕 Pessoa nova | Entra no fim da roda |
+| 🆕 Pessoa nova | Entra no lugar de quem saiu ou da reserva; sem reserva, no fim da roda |
+| 👋 Quem sai do cadastro | Deixa a reserva no lugar; os outros seguem andando uma base, sem repetir |
 | 🔄 Refazer o dia | Dá o mesmo resultado (o rodízio não é aleatório), a não ser que os ausentes mudem |
 | 🎉 Feriados | Aviso de fim de semana, feriado nacional e feriado local cadastrado em [Configurações](#️-configurações-do-hub) |
 
