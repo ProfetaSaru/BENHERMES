@@ -154,10 +154,12 @@ export async function fetchResourceLinkPreview(
 export async function fetchResourceLinkFileBlob(
   linkId: string,
   action: 'view' | 'download',
-  fileId?: string
+  fileId?: string,
+  options?: { confirmQuarantine?: boolean }
 ): Promise<{ blob: Blob; filename: string; contentType: string }> {
   const qs = new URLSearchParams();
   if (fileId) qs.set('fileId', fileId);
+  if (options?.confirmQuarantine) qs.set('confirmQuarantine', '1');
   const query = qs.toString();
   const endpoint = `/api/resource-links/${encodeURIComponent(linkId)}/file/${action}${query ? `?${query}` : ''}`;
 
@@ -189,9 +191,10 @@ export async function fetchResourceLinkFileBlob(
 export async function downloadResourceLinkFile(
   linkId: string,
   fallbackName: string,
-  fileId?: string
+  fileId?: string,
+  options?: { confirmQuarantine?: boolean }
 ): Promise<void> {
-  const { blob, filename } = await fetchResourceLinkFileBlob(linkId, 'download', fileId);
+  const { blob, filename } = await fetchResourceLinkFileBlob(linkId, 'download', fileId, options);
   const blobUrl = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = blobUrl;

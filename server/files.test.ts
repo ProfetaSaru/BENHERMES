@@ -1267,5 +1267,41 @@ describe('Módulo de Compartilhamento de Arquivos: Pastas Dinâmicas, RBAC, Uplo
       expect(fs.existsSync(savedPath)).toBe(false);
     });
   });
+
+  describe('Integração de Quarentena em /api/files', () => {
+    it('rejeita bypass por espaços/pontos no upload e renomeação para extensão perigosa fora da quarentena', async () => {
+      const badUpload = await callApi(handler, {
+        method: 'POST',
+        url: '/api/files/upload',
+        token: supervisorAToken,
+        headers: {
+          'x-file-name': encodeURIComponent('payload.bat '),
+          'content-type': 'text/plain',
+        },
+        bodyBuffer: Buffer.from('echo x'),
+      });
+      expect(badUpload.status).toBe(400);
+
+      const okUpload = await callApi(handler, {
+        method: 'POST',
+        url: '/api/files/upload',
+        token: supervisorAToken,
+        headers: {
+          'x-file-name': encodeURIComponent('seguro.txt'),
+          'content-type': 'text/plain',
+        },
+        bodyBuffer: Buffer.from('conteudo normal'),
+      });
+      expect(okUpload.status).toBe(201);
+
+      const badRename = await callApi(handler, {
+        method: 'PUT',
+        url: `/api/files/${okUpload.data.file.id}`,
+        token: supervisorAToken,
+        body: { name: 'perigoso.ps1' },
+      });
+      expect(badRename.status).toBe(400);
+    });
+  });
 });
 

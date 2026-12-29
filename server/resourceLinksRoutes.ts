@@ -1,6 +1,18 @@
 import fs from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AppDatabase, PublicUser } from './db.ts';
+import type { AuditRequestContext } from './auditLog.ts';
+import {
+  buildQuarantineAuditMetadata,
+  buildQuarantineAuditSummary,
+} from './auditCatalog.ts';
+import {
+  openQuarantinedFileReadStream,
+  QUARANTINE_VIEW_CSP,
+  QuarantineError,
+  readQuarantinedTextPreview,
+  validateQuarantineEnvelope,
+} from './quarantine.ts';
 import {
   createResourceLink,
   deleteResourceLinkById,
@@ -96,6 +108,61 @@ function streamResourceLinkFileResponse(
 ): void {
   req.setTimeout?.(0);
   const displayName = file.name || file.originalName || 'arquivo';
+
+  if (file.isQuarantined) {
+    if (action === 'view') {
+      try {
+        const text = readQuarantinedTextPreview(file.diskPath, displayName, file.sizeBytes);
+        const textBuf = Buffer.from(text, 'utf-8');
+        res.statusCode = 200;
+        applyContextualSecurityHeaders(res);
+        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+        res.setHeader('Content-Length', String(textBuf.length));
+        res.setHeader('Content-Security-Policy', QUARANTINE_VIEW_CSP);
+        res.setHeader('Content-Disposition', buildSafeContentDisposition('view', displayName));
+        res.end(textBuf);
+      } catch (err: any) {
+        if (err instanceof QuarantineError) {
+          sendSecureJson(res, err.status, {
+            erro: err.message,
+            ...(err.code ? { code: err.code } : {}),
+          });
+        } else {
+          sendSecureJson(res, 500, { erro: 'Erro ao inspecionar arquivo em quarentena.' });
+        }
+      }
+      return;
+    }
+
+    try {
+      const { payloadSize } = validateQuarantineEnvelope(file.diskPath);
+      const stream = openQuarantinedFileReadStream(file.diskPath);
+      res.statusCode = 200;
+      applyContextualSecurityHeaders(res);
+      res.setHeader('Content-Type', 'application/octet-stream');
+      res.setHeader('Content-Length', String(payloadSize));
+      res.setHeader('Content-Disposition', buildSafeContentDisposition('download', displayName));
+      stream.on('error', () => {
+        if (!res.headersSent) {
+          sendSecureJson(res, 500, { erro: 'Erro ao ler o arquivo em quarentena.' });
+        } else {
+          res.end();
+        }
+      });
+      stream.pipe(res);
+    } catch (err: any) {
+      if (err instanceof QuarantineError) {
+        sendSecureJson(res, err.status, {
+          erro: err.message,
+          ...(err.code ? { code: err.code } : {}),
+        });
+      } else {
+        sendSecureJson(res, 500, { erro: 'Erro ao ler o arquivo em quarentena.' });
+      }
+    }
+    return;
+  }
+
   const mime = file.mimeType || 'application/octet-stream';
   const statSize = fs.statSync(file.diskPath).size;
 
@@ -130,8 +197,9 @@ export async function handleResourceLinksRoutes(params: {
   appDb: AppDatabase;
   readJsonBody: (req: IncomingMessage, maxBytes?: number) => Promise<any>;
   sendJson: (res: ServerResponse, status: number, data: unknown) => void;
+  auditCtx?: AuditRequestContext;
 }): Promise<boolean> {
-  const { req, res, urlObj, pathname, method, currentUser, appDb, readJsonBody, sendJson } =
+  const { req, res, urlObj, pathname, method, currentUser, appDb, readJsonBody, auditCtx } =
     params;
 
   if (pathname !== '/api/resource-links' && !pathname.startsWith('/api/resource-links/')) {
@@ -162,6 +230,17 @@ export async function handleResourceLinksRoutes(params: {
     if (pathname === '/api/resource-links' && method === 'POST') {
       const body = await readObjectBody(req, readJsonBody);
       const link = createResourceLink(appDb.db, currentUser, body);
+      if (auditCtx && (link.isQuarantine || link.isQuarantined)) {
+        auditCtx.setResource({ type: 'resource_link', id: link.id, label: link.title });
+        auditCtx.mergeMetadata(
+          buildQuarantineAuditMetadata({
+            isQuarantine: Boolean(link.isQuarantine),
+            isQuarantined: Boolean(link.isQuarantined),
+            extra: { resourceType: link.resourceType, resourceId: link.resourceId },
+          })
+        );
+        auditCtx.setSummary(buildQuarantineAuditSummary('resource_link_create', link.title));
+      }
       sendSecureJson(res, 201, { link });
       return true;
     }
@@ -176,13 +255,39 @@ export async function handleResourceLinksRoutes(params: {
       return true;
     }
 
-    // 5. GET /api/resource-links/:linkId/file/view | /download?fileId=...
+    // 5. GET /api/resource-links/:linkId/file/view | /download?fileId=...&confirmQuarantine=1
     const fileStreamMatch = pathname.match(/^\/api\/resource-links\/([^/]+)\/file\/(view|download)$/);
     if (fileStreamMatch && method === 'GET') {
       const linkId = safeDecodeId(fileStreamMatch[1]);
       const action = fileStreamMatch[2] as 'view' | 'download';
       const fileId = urlObj.searchParams.get('fileId');
-      const resolvedFile = resolveResourceLinkFileForStream(appDb, currentUser, linkId, fileId);
+      const confirmQuarantine = urlObj.searchParams.get('confirmQuarantine') === '1';
+      const resolvedFile = resolveResourceLinkFileForStream(appDb, currentUser, linkId, fileId, {
+        action,
+        confirmQuarantine,
+      });
+      if (auditCtx && resolvedFile.isQuarantined) {
+        auditCtx.setResource({
+          type: 'file',
+          id: resolvedFile.id,
+          label: resolvedFile.name || resolvedFile.originalName,
+        });
+        auditCtx.mergeMetadata(
+          buildQuarantineAuditMetadata({
+            isQuarantined: true,
+            sha256: resolvedFile.sha256,
+            originalExtension: resolvedFile.originalExtension,
+            ...(action === 'download' ? { confirmQuarantine } : {}),
+            extra: { linkId, sizeBytes: resolvedFile.sizeBytes },
+          })
+        );
+        auditCtx.setSummary(
+          buildQuarantineAuditSummary(
+            action === 'download' ? 'resource_link_download' : 'resource_link_view',
+            resolvedFile.name || resolvedFile.originalName
+          )
+        );
+      }
       streamResourceLinkFileResponse(req, res, resolvedFile, action);
       return true;
     }

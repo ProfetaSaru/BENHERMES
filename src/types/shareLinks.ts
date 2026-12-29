@@ -18,7 +18,12 @@ export type ShareErrorCode =
   | 'grant_required'
   | 'grant_invalid'
   | 'permission_denied'
-  | 'slug_in_use';
+  | 'slug_in_use'
+  | 'quarantine_confirmation_required'
+  | 'unsupported_preview_type'
+  | 'preview_too_large'
+  | 'binary_content_detected'
+  | 'invalid_quarantine_envelope';
 
 export interface SharePermissions {
   allowRead: boolean;
@@ -95,7 +100,11 @@ export interface SharedFilePayload {
   updatedAt: string;
   note: string | null;
   previewable: boolean;
-  previewType: 'pdf' | 'image' | null;
+  previewType: 'pdf' | 'image' | 'text' | null;
+  isQuarantined?: boolean;
+  sha256?: string | null;
+  originalExtension?: string | null;
+  canInspectText?: boolean;
 }
 
 export interface SharedFolderMeta {
@@ -105,6 +114,7 @@ export interface SharedFolderMeta {
   authorRole: string;
   createdAt: string;
   updatedAt: string;
+  isQuarantine?: boolean;
 }
 
 export interface SharedFolderBreadcrumb {
@@ -121,6 +131,7 @@ export interface SharedFolderItem {
   updatedAt: string;
   subfolderCount: number;
   fileCount: number;
+  isQuarantine?: boolean;
 }
 
 export interface SharedFolderPayload {

@@ -771,4 +771,360 @@
   flex-shrink: 0;
 }
 
+/* ==========================================================================
+   Pastas de Quarentena (Isolamento Não Executável)
+   ========================================================================== */
+.btn-file-quarantine {
+  background: linear-gradient(135deg, #d97706 0%, #dc2626 100%);
+  color: #ffffff;
+  border-color: transparent;
+}
+
+.btn-file-quarantine:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.btn-file-quarantine:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.files-quarantine-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.85rem 1.05rem;
+  border-radius: var(--radius-sm, 8px);
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.13), rgba(220, 38, 38, 0.1));
+  border: 1px solid rgba(220, 38, 38, 0.42);
+  color: var(--ink, #0f172a);
+  font-size: 0.84rem;
+  line-height: 1.45;
+  animation: fadeIn 0.2s ease;
+}
+
+.files-quarantine-banner-icon {
+  color: #dc2626;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+:root[data-theme="dark"] .files-quarantine-banner-icon {
+  color: #f87171;
+}
+
+.files-quarantine-banner-content {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.files-dropzone.is-quarantine.is-dragging {
+  border-color: #dc2626;
+  background: rgba(220, 38, 38, 0.05);
+}
+
+.files-drag-overlay.is-quarantine {
+  border-color: #dc2626;
+  color: #dc2626;
+}
+
+.files-empty-icon.is-quarantine {
+  color: #dc2626;
+  opacity: 0.65;
+}
+
+.folder-card.is-quarantine {
+  border-color: rgba(220, 38, 38, 0.35);
+  border-left: 4px solid #dc2626;
+  background: linear-gradient(135deg, var(--paper-surface, #ffffff) 82%, rgba(220, 38, 38, 0.05));
+}
+
+.folder-card.is-quarantine:hover {
+  border-color: #dc2626;
+}
+
+.folder-card-icon.is-quarantine {
+  color: #dc2626;
+}
+
+:root[data-theme="dark"] .folder-card-icon.is-quarantine {
+  color: #f87171;
+}
+
+.folder-quarantine-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  align-self: flex-start;
+  margin-top: 0.25rem;
+  padding: 0.14rem 0.48rem;
+  border-radius: 9999px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  background: rgba(220, 38, 38, 0.14);
+  color: #b91c1c;
+  border: 1px solid rgba(220, 38, 38, 0.38);
+  white-space: nowrap;
+}
+
+:root[data-theme="dark"] .folder-quarantine-badge {
+  background: rgba(239, 68, 68, 0.22);
+  color: #fca5a5;
+  border-color: rgba(248, 113, 113, 0.48);
+}
+
+.table-item-name .folder-quarantine-badge,
+.preview-modal-title .folder-quarantine-badge,
+.file-quarantine-badges-row .folder-quarantine-badge {
+  margin-top: 0;
+}
+
+.file-card.is-quarantined {
+  border-color: rgba(220, 38, 38, 0.35);
+  border-left: 4px solid #d97706;
+}
+
+.file-card.is-quarantined:hover {
+  border-color: #dc2626;
+}
+
+.file-card-type-badge.is-quarantined {
+  background: rgba(220, 38, 38, 0.14);
+  color: #dc2626;
+}
+
+:root[data-theme="dark"] .file-card-type-badge.is-quarantined {
+  background: rgba(239, 68, 68, 0.2);
+  color: #fca5a5;
+}
+
+.file-quarantine-badges-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 0.32rem;
+}
+
+.file-ext-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.12rem 0.42rem;
+  border-radius: 5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.68rem;
+  font-weight: 700;
+  background: var(--amber-soft, #fffbeb);
+  color: #92400e;
+  border: 1px solid rgba(217, 119, 6, 0.4);
+}
+
+.file-ext-badge.is-dangerous {
+  background: rgba(220, 38, 38, 0.16);
+  color: #991b1b;
+  border-color: rgba(220, 38, 38, 0.45);
+}
+
+:root[data-theme="dark"] .file-ext-badge {
+  color: #fcd34d;
+  background: rgba(245, 158, 11, 0.2);
+}
+
+:root[data-theme="dark"] .file-ext-badge.is-dangerous {
+  color: #fecaca;
+  background: rgba(239, 68, 68, 0.24);
+}
+
+.file-sha256-chip {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.69rem;
+  color: var(--muted, #64748b);
+  margin-top: 0.25rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.files-table tr.is-quarantine-row {
+  background: rgba(220, 38, 38, 0.03);
+}
+
+/* Toggle de Pasta de Quarentena no Modal Nova Pasta */
+.files-quarantine-toggle-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  padding: 0.78rem 0.9rem;
+  margin-bottom: 1rem;
+  border-radius: var(--radius-sm, 8px);
+  border: 1px solid var(--line-strong, #cbd5e1);
+  background: var(--paper-surface, #f8fafc);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.files-quarantine-toggle-card.is-active {
+  border-color: rgba(220, 38, 38, 0.5);
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.1), rgba(220, 38, 38, 0.08));
+}
+
+.files-quarantine-toggle-card.is-locked {
+  cursor: default;
+  opacity: 0.9;
+}
+
+.files-quarantine-toggle-card input[type="checkbox"] {
+  margin-top: 3px;
+  width: 16px;
+  height: 16px;
+  accent-color: #dc2626;
+  flex-shrink: 0;
+}
+
+.files-quarantine-toggle-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.files-quarantine-toggle-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--ink, #0f172a);
+}
+
+.files-quarantine-toggle-title svg {
+  color: #dc2626;
+}
+
+.files-quarantine-toggle-desc {
+  font-size: 0.76rem;
+  color: var(--muted, #64748b);
+  line-height: 1.4;
+}
+
+/* Modal de Inspeção Segura em Quarentena */
+.quarantine-inspect-modal {
+  max-width: 960px;
+}
+
+.quarantine-modal-header {
+  border-bottom-color: rgba(220, 38, 38, 0.25);
+}
+
+.quarantine-meta-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding: 0.8rem 1.5rem;
+  background: var(--paper-surface, #f8fafc);
+  border-bottom: 1px solid var(--line, #e2e8f0);
+  font-size: 0.8rem;
+  color: var(--muted, #64748b);
+}
+
+.quarantine-meta-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem 1.15rem;
+}
+
+.quarantine-meta-items strong {
+  color: var(--ink, #0f172a);
+}
+
+.quarantine-sha256-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.quarantine-sha256-label {
+  font-weight: 700;
+  font-size: 0.75rem;
+  color: var(--muted, #64748b);
+}
+
+.quarantine-sha256-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.74rem;
+  padding: 0.16rem 0.45rem;
+  border-radius: 4px;
+  border: 1px solid var(--line, #e2e8f0);
+  background: var(--paper, #ffffff);
+  color: var(--ink, #0f172a);
+  word-break: break-all;
+}
+
+.quarantine-inspect-body {
+  flex: 1;
+  padding: 1.15rem 1.5rem;
+  background: var(--paper, #ffffff);
+  overflow: auto;
+  min-height: 260px;
+  display: flex;
+  flex-direction: column;
+}
+
+.quarantine-code-pre {
+  margin: 0;
+  padding: 1rem 1.15rem;
+  border-radius: var(--radius-sm, 8px);
+  border: 1px solid var(--line-strong, #cbd5e1);
+  background: var(--paper-surface, #f8fafc);
+  color: var(--ink, #0f172a);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.82rem;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow: auto;
+  max-height: 58vh;
+}
+
+.quarantine-inspect-state {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.65rem;
+  color: var(--muted, #64748b);
+  min-height: 220px;
+}
+
+.quarantine-binary-notice {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 0.6rem;
+  padding: 2rem 1rem;
+  color: var(--muted, #64748b);
+}
+
+.quarantine-binary-notice h3 {
+  margin: 0;
+  font-size: 1rem;
+  color: var(--ink, #0f172a);
+}
+
+.quarantine-binary-notice p {
+  margin: 0;
+  font-size: 0.86rem;
+  max-width: 520px;
+  line-height: 1.5;
+}
+
+
 

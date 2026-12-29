@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowLeft,
   Check,
   ChevronRight,
@@ -11,6 +12,7 @@ import {
   Folder,
   FolderOpen,
   Loader2,
+  ShieldAlert,
   StickyNote,
   X,
 } from 'lucide-react';
@@ -85,6 +87,8 @@ export const ResourceLinkPreviewModal: React.FC<ResourceLinkPreviewModalProps> =
 
   const [isDownloading, setIsDownloading] = useState(false);
   const [copiedNote, setCopiedNote] = useState(false);
+  const [copiedSha256, setCopiedSha256] = useState(false);
+  const [confirmDownloadFile, setConfirmDownloadFile] = useState<ResourceLinkFilePreview | null>(null);
 
   const revokeCurrentBlobUrl = useCallback(() => {
     setBlobUrl((prev) => {
@@ -103,6 +107,8 @@ export const ResourceLinkPreviewModal: React.FC<ResourceLinkPreviewModalProps> =
       setTextTruncated(false);
       setMediaError(null);
       setCopiedNote(false);
+      setCopiedSha256(false);
+      setConfirmDownloadFile(null);
       revokeCurrentBlobUrl();
       return;
     }
@@ -110,6 +116,8 @@ export const ResourceLinkPreviewModal: React.FC<ResourceLinkPreviewModalProps> =
     setSubFolderId(null);
     setActiveFolderFile(null);
     setCopiedNote(false);
+    setCopiedSha256(false);
+    setConfirmDownloadFile(null);
   }, [isOpen, link?.id, revokeCurrentBlobUrl]);
 
   useEffect(() => {
@@ -177,7 +185,7 @@ export const ResourceLinkPreviewModal: React.FC<ResourceLinkPreviewModalProps> =
       .then(async ({ blob, contentType }) => {
         if (cancelled) return;
 
-        if (displayedFile.previewType === 'text') {
+        if (displayedFile.isQuarantined || displayedFile.previewType === 'text') {
           const isOverLimit = blob.size > TEXT_PREVIEW_MAX_BYTES;
           const sliced = isOverLimit ? blob.slice(0, TEXT_PREVIEW_MAX_BYTES) : blob;
           const decoded = await sliced.text();
@@ -265,12 +273,33 @@ export const ResourceLinkPreviewModal: React.FC<ResourceLinkPreviewModalProps> =
     }
   };
 
-  const handleDownloadFile = async (file: ResourceLinkFilePreview) => {
+  const handleCopySha256 = async (hash: string) => {
+    const ok = await copyTextToClipboard(hash);
+    if (ok) {
+      setCopiedSha256(true);
+      onNotify?.('Hash SHA-256 copiado!', 'success');
+      window.setTimeout(() => setCopiedSha256(false), 2000);
+    } else {
+      onNotify?.('Não foi possível copiar o hash SHA-256.', 'error');
+    }
+  };
+
+  const handleDownloadFile = async (
+    file: ResourceLinkFilePreview,
+    confirmedQuarantine = false
+  ) => {
     if (isDownloading) return;
+    if (file.isQuarantined && file.canDownload === false) return;
+    if (file.isQuarantined && !confirmedQuarantine) {
+      setConfirmDownloadFile(file);
+      return;
+    }
     setIsDownloading(true);
     try {
       const fileIdParam = link.resourceType === 'folder' ? file.id : undefined;
-      await downloadResourceLinkFile(link.id, file.originalName || file.name, fileIdParam);
+      await downloadResourceLinkFile(link.id, file.originalName || file.name, fileIdParam, {
+        confirmQuarantine: Boolean(file.isQuarantined && confirmedQuarantine),
+      });
     } catch (err) {
       onNotify?.(
         err instanceof Error ? err.message : 'Erro ao baixar arquivo vinculado.',
@@ -389,14 +418,82 @@ export const ResourceLinkPreviewModal: React.FC<ResourceLinkPreviewModalProps> =
                 )}
                 <span className="rl-badge">{formatBytes(displayedFile.sizeBytes)}</span>
                 <span className="rl-badge">{displayedFile.mimeType}</span>
+                {displayedFile.isQuarantined && (
+                  <span className="rl-badge rl-badge-quarantine">
+                    <ShieldAlert size={12} />
+                    Quarentena
+                  </span>
+                )}
                 <span>
                   Por <strong>{displayedFile.authorName}</strong> em{' '}
                   {formatDateTime(displayedFile.updatedAt || displayedFile.createdAt)}
                 </span>
               </div>
 
+              {displayedFile.isQuarantined && (
+                <div className="rl-quarantine-banner" role="note">
+                  <ShieldAlert size={16} />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <strong>Arquivo em Quarentena (não executável):</strong> scripts/textos até
+                    512 KB são exibidos apenas em modo texto puro somente leitura.
+                    {displayedFile.sha256 && (
+                      <div className="rl-sha256-row">
+                        <span>SHA-256:</span>
+                        <code>{displayedFile.sha256}</code>
+                        <button
+                          type="button"
+                          className="rl-btn"
+                          style={{ padding: '2px 8px', fontSize: '0.72rem' }}
+                          onClick={() => void handleCopySha256(displayedFile.sha256!)}
+                        >
+                          {copiedSha256 ? <Check size={12} /> : <Copy size={12} />}
+                          {copiedSha256 ? 'Copiado' : 'Copiar'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {displayedFile.note && (
                 <p className="rl-empty">{displayedFile.note}</p>
+              )}
+
+              {confirmDownloadFile && confirmDownloadFile.id === displayedFile.id && (
+                <div className="rl-quarantine-confirm-box" role="alert">
+                  <div className="rl-quarantine-confirm-title">
+                    <AlertTriangle size={16} />
+                    <span>Confirmar download de arquivo em quarentena</span>
+                  </div>
+                  <p style={{ margin: 0, fontSize: '0.82rem' }}>
+                    Este arquivo manterá a extensão original (
+                    <strong>{confirmDownloadFile.originalExtension || 'original'}</strong>) fora do
+                    isolamento do BENHERMES e pode ser executável. Confirme apenas se compreender os
+                    riscos.
+                  </p>
+                  <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
+                    <button
+                      type="button"
+                      className="rl-btn"
+                      onClick={() => setConfirmDownloadFile(null)}
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      className="rl-btn rl-btn-danger"
+                      disabled={isDownloading}
+                      onClick={() => {
+                        const target = confirmDownloadFile;
+                        setConfirmDownloadFile(null);
+                        void handleDownloadFile(target, true);
+                      }}
+                    >
+                      <Download size={14} />
+                      Entendo os riscos — Baixar
+                    </button>
+                  </div>
+                </div>
               )}
 
               <div className="rl-preview-media-box">
@@ -410,19 +507,19 @@ export const ResourceLinkPreviewModal: React.FC<ResourceLinkPreviewModalProps> =
                     <AlertCircle size={16} />
                     <span>{mediaError}</span>
                   </div>
-                ) : displayedFile.previewType === 'image' && blobUrl ? (
+                ) : !displayedFile.isQuarantined && displayedFile.previewType === 'image' && blobUrl ? (
                   <img
                     src={blobUrl}
                     alt={displayedFile.name}
                     className="rl-preview-image"
                   />
-                ) : displayedFile.previewType === 'pdf' && blobUrl ? (
+                ) : !displayedFile.isQuarantined && displayedFile.previewType === 'pdf' && blobUrl ? (
                   <iframe
                     src={blobUrl}
                     title={displayedFile.name}
                     className="rl-preview-pdf"
                   />
-                ) : displayedFile.previewType === 'text' && textPreview !== null ? (
+                ) : (displayedFile.isQuarantined || displayedFile.previewType === 'text') && textPreview !== null ? (
                   <>
                     <pre className="rl-preview-text">{textPreview}</pre>
                     {textTruncated && (
@@ -446,17 +543,23 @@ export const ResourceLinkPreviewModal: React.FC<ResourceLinkPreviewModalProps> =
                 )}
               </div>
 
-              <div>
-                <button
-                  type="button"
-                  className="rl-btn rl-btn-primary"
-                  disabled={isDownloading}
-                  onClick={() => void handleDownloadFile(displayedFile)}
-                >
-                  <Download size={14} />
-                  {isDownloading ? 'Baixando...' : 'Baixar arquivo'}
-                </button>
-              </div>
+              {displayedFile.canDownload !== false && (
+                <div>
+                  <button
+                    type="button"
+                    className={`rl-btn ${displayedFile.isQuarantined ? 'rl-btn-danger' : 'rl-btn-primary'}`}
+                    disabled={isDownloading}
+                    onClick={() => void handleDownloadFile(displayedFile)}
+                  >
+                    <Download size={14} />
+                    {isDownloading
+                      ? 'Baixando...'
+                      : displayedFile.isQuarantined
+                        ? 'Baixar arquivo (risco)'
+                        : 'Baixar arquivo'}
+                  </button>
+                </div>
+              )}
             </>
           ) : folderData ? (
             <>
@@ -484,6 +587,42 @@ export const ResourceLinkPreviewModal: React.FC<ResourceLinkPreviewModalProps> =
                 </div>
               </div>
 
+              {confirmDownloadFile && !displayedFile && (
+                <div className="rl-quarantine-confirm-box" role="alert">
+                  <div className="rl-quarantine-confirm-title">
+                    <AlertTriangle size={16} />
+                    <span>Confirmar download de "{confirmDownloadFile.name}"</span>
+                  </div>
+                  <p style={{ margin: 0, fontSize: '0.82rem' }}>
+                    Arquivo em quarentena (extensão{' '}
+                    <strong>{confirmDownloadFile.originalExtension || 'original'}</strong>). Ao
+                    baixar, o arquivo sairá do isolamento não executável do BENHERMES.
+                  </p>
+                  <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
+                    <button
+                      type="button"
+                      className="rl-btn"
+                      onClick={() => setConfirmDownloadFile(null)}
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      className="rl-btn rl-btn-danger"
+                      disabled={isDownloading}
+                      onClick={() => {
+                        const target = confirmDownloadFile;
+                        setConfirmDownloadFile(null);
+                        void handleDownloadFile(target, true);
+                      }}
+                    >
+                      <Download size={14} />
+                      Entendo os riscos — Baixar
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {folderData.folders.length === 0 && folderData.files.length === 0 ? (
                 <div className="rl-state-box">
                   <FolderOpen size={22} />
@@ -498,10 +637,17 @@ export const ResourceLinkPreviewModal: React.FC<ResourceLinkPreviewModalProps> =
                         className="rl-catalog-item-nav"
                         onClick={() => setSubFolderId(child.id)}
                       >
-                        <Folder size={18} />
+                        {child.isQuarantine ? (
+                          <ShieldAlert size={18} className="rl-quarantine-icon" />
+                        ) : (
+                          <Folder size={18} />
+                        )}
                         <div className="rl-catalog-item-info">
                           <span className="rl-catalog-item-title">{child.name}</span>
                           <div className="rl-catalog-item-meta">
+                            {child.isQuarantine && (
+                              <span className="rl-badge rl-badge-quarantine">Quarentena</span>
+                            )}
                             <span>
                               {child.subfolderCount} subpasta(s) · {child.fileCount} arquivo(s)
                             </span>
@@ -518,31 +664,40 @@ export const ResourceLinkPreviewModal: React.FC<ResourceLinkPreviewModalProps> =
                         className="rl-catalog-item-nav"
                         onClick={() => setActiveFolderFile(file)}
                       >
-                        <FileText size={18} />
+                        {file.isQuarantined ? (
+                          <ShieldAlert size={18} className="rl-quarantine-icon" />
+                        ) : (
+                          <FileText size={18} />
+                        )}
                         <div className="rl-catalog-item-info">
                           <span className="rl-catalog-item-title">
                             {file.name || file.originalName}
                           </span>
                           <div className="rl-catalog-item-meta">
                             <span className="rl-badge">{formatBytes(file.sizeBytes)}</span>
+                            {file.isQuarantined && (
+                              <span className="rl-badge rl-badge-quarantine">Quarentena</span>
+                            )}
                             <span>Por {file.authorName}</span>
                           </div>
                         </div>
                       </button>
 
-                      <button
-                        type="button"
-                        className="rl-btn"
-                        aria-label={`Baixar ${file.name}`}
-                        disabled={isDownloading}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void handleDownloadFile(file);
-                        }}
-                      >
-                        <Download size={14} />
-                        Baixar
-                      </button>
+                      {file.canDownload !== false && (
+                        <button
+                          type="button"
+                          className={`rl-btn ${file.isQuarantined ? 'rl-btn-danger' : ''}`}
+                          aria-label={`Baixar ${file.name}`}
+                          disabled={isDownloading}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handleDownloadFile(file);
+                          }}
+                        >
+                          <Download size={14} />
+                          Baixar
+                        </button>
+                      )}
                     </div>
                   ))}
                 </div>

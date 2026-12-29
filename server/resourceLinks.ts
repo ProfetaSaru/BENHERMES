@@ -3,6 +3,12 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { AppDatabase, PublicUser } from './db.ts';
+import {
+  canInspectQuarantinedFile,
+  normalizeFilenameExtension,
+  QuarantineError,
+  resolveSafeQuarantineFilePath,
+} from './quarantine.ts';
 import { canAccessGestao, type UserRole } from '../src/types/auth.ts';
 import {
   canEditOrDeleteAssignedTask,
@@ -124,6 +130,9 @@ interface FileMetaRow {
   mime_type: string | null;
   size_bytes: number;
   note: string | null;
+  is_quarantined: number;
+  sha256: string | null;
+  original_extension: string | null;
   author_name: string | null;
 }
 
@@ -131,6 +140,7 @@ interface FolderMetaRow {
   id: string;
   name: string;
   note: string | null;
+  is_quarantine: number;
   author_name: string | null;
 }
 
@@ -158,6 +168,87 @@ export interface ResolvedStreamFile {
   mimeType: string;
   sizeBytes: number;
   diskPath: string;
+  isQuarantined: boolean;
+  sha256: string | null;
+  originalExtension: string | null;
+}
+
+function isFolderQuarantinedInDb(db: DatabaseSync, folderId: string | null | undefined): boolean {
+  if (!folderId || !hasTable(db, 'shared_folders')) return false;
+  const row = db
+    .prepare(
+      `WITH RECURSIVE ancestors(id, parent_id, is_quarantine, depth, visited_path) AS (
+         SELECT id, parent_id, COALESCE(is_quarantine, 0), 0, ',' || id || ','
+         FROM shared_folders
+         WHERE id = ?
+         UNION ALL
+         SELECT f.id, f.parent_id, COALESCE(f.is_quarantine, 0), a.depth + 1, a.visited_path || f.id || ','
+         FROM shared_folders f
+         JOIN ancestors a ON f.id = a.parent_id
+         WHERE a.depth < ${MAX_FOLDER_SUBTREE_DEPTH}
+           AND INSTR(a.visited_path, ',' || f.id || ',') = 0
+       )
+       SELECT 1 AS quarantined
+       FROM ancestors
+       WHERE is_quarantine = 1
+       LIMIT 1`
+    )
+    .get(folderId) as { quarantined: number } | undefined;
+  return Boolean(row?.quarantined);
+}
+
+function getQuarantineFolderIdsInDb(db: DatabaseSync): Set<string> {
+  if (!hasTable(db, 'shared_folders')) return new Set();
+  const rows = db
+    .prepare(
+      `WITH RECURSIVE q_tree(id, depth, visited_path) AS (
+         SELECT id, 0, ',' || id || ','
+         FROM shared_folders
+         WHERE COALESCE(is_quarantine, 0) = 1
+         UNION ALL
+         SELECT f.id, q.depth + 1, q.visited_path || f.id || ','
+         FROM shared_folders f
+         JOIN q_tree q ON f.parent_id = q.id
+         WHERE q.depth < ${MAX_FOLDER_SUBTREE_DEPTH}
+           AND INSTR(q.visited_path, ',' || f.id || ',') = 0
+       )
+       SELECT DISTINCT id FROM q_tree`
+    )
+    .all() as Array<{ id: string }>;
+  return new Set(rows.map((r) => r.id));
+}
+
+function isFileQuarantinedInDb(db: DatabaseSync, fileId: string | null | undefined): boolean {
+  if (!fileId || !hasTable(db, 'shared_files')) return false;
+  const row = db
+    .prepare(`SELECT folder_id, COALESCE(is_quarantined, 0) AS is_quarantined FROM shared_files WHERE id = ?`)
+    .get(fileId) as { folder_id: string | null; is_quarantined: number } | undefined;
+  if (!row) return false;
+  return Boolean(row.is_quarantined) || Boolean(row.folder_id && isFolderQuarantinedInDb(db, row.folder_id));
+}
+
+function doesEntityInvolveOperator(
+  db: DatabaseSync,
+  canonicalEntityType: ResourceLinkEntityType,
+  canonicalEntityId: string
+): boolean {
+  if (canonicalEntityType === 'task') {
+    const taskRow = fetchTaskAuthRowById(db, canonicalEntityId);
+    return taskRow?.assignee_role === 'operador';
+  }
+  if (canonicalEntityType === 'demand') {
+    const demandRow = fetchDemandAuthRowById(db, canonicalEntityId);
+    if (demandRow && (demandRow.assigned_role === 'operador' || demandRow.owner_role === 'operador')) {
+      return true;
+    }
+    const syncedTask = fetchTaskAuthRowByDemandId(db, canonicalEntityId);
+    return syncedTask?.assignee_role === 'operador';
+  }
+  if (canonicalEntityType === 'schedule_item') {
+    const schedRow = fetchScheduleAuthRowById(db, canonicalEntityId);
+    return schedRow?.user_role === 'operador';
+  }
+  return false;
 }
 
 function hasTable(db: DatabaseSync, tableName: string): boolean {
@@ -761,6 +852,9 @@ function buildHydratedSummariesByEntity(
              f.mime_type,
              f.size_bytes,
              f.note,
+             COALESCE(f.is_quarantined, 0) AS is_quarantined,
+             f.sha256,
+             f.original_extension,
              u.display_name AS author_name
            FROM shared_files f
            LEFT JOIN users u ON f.user_id = u.id
@@ -782,6 +876,7 @@ function buildHydratedSummariesByEntity(
              f.id,
              f.name,
              f.note,
+             COALESCE(f.is_quarantine, 0) AS is_quarantine,
              u.display_name AS author_name
            FROM shared_folders f
            LEFT JOIN users u ON f.user_id = u.id
@@ -791,6 +886,9 @@ function buildHydratedSummariesByEntity(
       for (const r of rows) foldersMap.set(r.id, r);
     }
   }
+
+  const quarantineFolderIds =
+    fileIds.size > 0 || folderIds.size > 0 ? getQuarantineFolderIdsInDb(db) : new Set<string>();
 
   // Index link rows by canonical key
   const rowsByCanonicalKey = new Map<string, StoredResourceLinkRow[]>();
@@ -847,12 +945,28 @@ function buildHydratedSummariesByEntity(
       } else if (row.resource_type === 'file') {
         const file = filesMap.get(row.resource_id);
         if (!file) continue;
+        const isQuarantined =
+          Boolean(file.is_quarantined) ||
+          Boolean(file.folder_id && quarantineFolderIds.has(file.folder_id));
+        if (isQuarantined && actor?.role === 'operador') continue;
+
         const canOpenInOriginTab = canActorAccessFiles;
-        const mimeType = file.mime_type || 'application/octet-stream';
-        const previewInfo = getResourceFilePreviewInfo(
-          file.name || file.original_name,
-          mimeType
-        );
+        const sizeBytes = Number(file.size_bytes || 0);
+        const mimeType = isQuarantined
+          ? 'application/octet-stream'
+          : file.mime_type || 'application/octet-stream';
+        const previewInfo = isQuarantined
+          ? (() => {
+              const canInspect = canInspectQuarantinedFile(
+                file.name || file.original_name,
+                sizeBytes
+              );
+              return {
+                previewable: canInspect,
+                previewType: canInspect ? ('text' as const) : null,
+              };
+            })()
+          : getResourceFilePreviewInfo(file.name || file.original_name, mimeType);
         summaries.push({
           id: row.id,
           entityType: row.entity_type,
@@ -864,7 +978,7 @@ function buildHydratedSummariesByEntity(
           category: null,
           color: null,
           mimeType,
-          sizeBytes: Number(file.size_bytes || 0),
+          sizeBytes,
           folderId: canOpenInOriginTab ? (file.folder_id ?? null) : null,
           previewable: previewInfo.previewable,
           previewType: previewInfo.previewType,
@@ -873,10 +987,15 @@ function buildHydratedSummariesByEntity(
           createdAt: row.created_at,
           canRemove,
           canOpenInOriginTab,
+          isQuarantined,
+          canDownload: isQuarantined ? actor?.role === 'admin' : true,
         });
       } else if (row.resource_type === 'folder') {
         const folder = foldersMap.get(row.resource_id);
         if (!folder) continue;
+        const isQuarantine = Boolean(folder.is_quarantine) || quarantineFolderIds.has(folder.id);
+        if (isQuarantine && actor?.role === 'operador') continue;
+
         const canOpenInOriginTab = canActorAccessFiles;
         summaries.push({
           id: row.id,
@@ -898,6 +1017,7 @@ function buildHydratedSummariesByEntity(
           createdAt: row.created_at,
           canRemove,
           canOpenInOriginTab,
+          isQuarantine,
         });
       }
     }
@@ -1169,48 +1289,68 @@ export function getResourceLinksCatalog(
 
   if (type === 'all' || type === 'file' || type === 'folder') {
     const folderId = params?.folderId?.trim() || null;
+    const isAdmin = actor.role === 'admin';
     const shared = appDb.listSharedItems(actor, folderId, params?.search?.trim() || undefined);
-    currentFolder = shared.currentFolder
-      ? {
-          id: shared.currentFolder.id,
-          name: shared.currentFolder.name,
-          parentId: shared.currentFolder.parentId,
-          authorName: shared.currentFolder.authorName,
-          updatedAt: shared.currentFolder.updatedAt,
-          note: shared.currentFolder.note,
-        }
-      : null;
-    breadcrumbs = shared.breadcrumbs;
+    const hideCurrentQuarantine = !isAdmin && Boolean(shared.currentFolder?.isQuarantine);
 
-    if (type === 'all' || type === 'folder') {
-      folders = shared.folders.map((f) => ({
-        id: f.id,
-        name: f.name,
-        parentId: f.parentId,
-        authorName: f.authorName,
-        updatedAt: f.updatedAt,
-        note: f.note,
-      }));
-    }
+    currentFolder =
+      shared.currentFolder && !hideCurrentQuarantine
+        ? {
+            id: shared.currentFolder.id,
+            name: shared.currentFolder.name,
+            parentId: shared.currentFolder.parentId,
+            authorName: shared.currentFolder.authorName,
+            updatedAt: shared.currentFolder.updatedAt,
+            note: shared.currentFolder.note,
+            isQuarantine: shared.currentFolder.isQuarantine,
+          }
+        : null;
+    breadcrumbs = hideCurrentQuarantine ? [{ id: null, name: 'Início' }] : shared.breadcrumbs;
 
-    if (type === 'all' || type === 'file') {
-      files = shared.files.map((f) => {
-        const mimeType = f.mimeType || 'application/octet-stream';
-        const previewInfo = getResourceFilePreviewInfo(f.name || f.originalName, mimeType);
-        return {
+    if ((type === 'all' || type === 'folder') && !hideCurrentQuarantine) {
+      folders = shared.folders
+        .filter((f) => isAdmin || !f.isQuarantine)
+        .map((f) => ({
           id: f.id,
-          folderId: f.folderId,
           name: f.name,
-          originalName: f.originalName,
-          mimeType,
-          sizeBytes: f.sizeBytes,
+          parentId: f.parentId,
           authorName: f.authorName,
           updatedAt: f.updatedAt,
           note: f.note,
-          previewable: previewInfo.previewable,
-          previewType: previewInfo.previewType,
-        };
-      });
+          isQuarantine: f.isQuarantine,
+        }));
+    }
+
+    if ((type === 'all' || type === 'file') && !hideCurrentQuarantine) {
+      files = shared.files
+        .filter((f) => isAdmin || !f.isQuarantined)
+        .map((f) => {
+          const mimeType = f.isQuarantined
+            ? 'application/octet-stream'
+            : f.mimeType || 'application/octet-stream';
+          const previewInfo = f.isQuarantined
+            ? {
+                previewable: Boolean(f.canInspectText),
+                previewType: f.canInspectText ? ('text' as const) : null,
+              }
+            : getResourceFilePreviewInfo(f.name || f.originalName, mimeType);
+          return {
+            id: f.id,
+            folderId: f.folderId,
+            name: f.name,
+            originalName: f.originalName,
+            mimeType,
+            sizeBytes: f.sizeBytes,
+            authorName: f.authorName,
+            updatedAt: f.updatedAt,
+            note: f.note,
+            previewable: previewInfo.previewable,
+            previewType: previewInfo.previewType,
+            isQuarantined: f.isQuarantined,
+            sha256: f.sha256,
+            originalExtension: f.originalExtension,
+          };
+        });
     }
   }
 
@@ -1401,6 +1541,25 @@ export function createResourceLink(
 
   assertNativeReadTargetResource(db, actor, input.resourceType, input.resourceId);
 
+  const isQuarantineResource =
+    (input.resourceType === 'folder' && isFolderQuarantinedInDb(db, input.resourceId)) ||
+    (input.resourceType === 'file' && isFileQuarantinedInDb(db, input.resourceId));
+
+  if (isQuarantineResource) {
+    if (actor.role !== 'admin') {
+      throw new ResourceLinkError(
+        403,
+        'Apenas o Administrador pode vincular itens em quarentena.'
+      );
+    }
+    if (doesEntityInvolveOperator(db, ctx.canonicalEntityType, ctx.canonicalEntityId)) {
+      throw new ResourceLinkError(
+        403,
+        'Itens em quarentena não podem ser vinculados a tarefas ou demandas atribuídas a Operadores.'
+      );
+    }
+  }
+
   const existing = getRawResourceLinkByUniqueKey(
     db,
     ctx.canonicalEntityType,
@@ -1563,6 +1722,7 @@ function loadFolderMeta(db: DatabaseSync, folderId: string): ResourceLinkFolderM
          f.id,
          f.name,
          f.note,
+         COALESCE(f.is_quarantine, 0) AS is_quarantine,
          f.created_at,
          f.updated_at,
          u.display_name AS author_name,
@@ -1582,6 +1742,7 @@ function loadFolderMeta(db: DatabaseSync, folderId: string): ResourceLinkFolderM
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     note: typeof row.note === 'string' && row.note.trim() ? row.note.trim() : null,
+    isQuarantine: Boolean(row.is_quarantine) || isFolderQuarantinedInDb(db, row.id),
   };
 }
 
@@ -1608,6 +1769,19 @@ export function getResourceLinkPreview(
   const ctx = resolveEntityContext(db, actor, row.entity_type, row.entity_id);
   if (!ctx.canView) {
     throw new ResourceLinkError(403, 'Você não tem permissão para visualizar esta referência.');
+  }
+
+  // Bloqueio explícito 403 para Operador tentando pré-visualizar vínculo de item em quarentena
+  if (actor.role === 'operador') {
+    if (
+      (row.resource_type === 'file' && isFileQuarantinedInDb(db, row.resource_id)) ||
+      (row.resource_type === 'folder' && isFolderQuarantinedInDb(db, row.resource_id))
+    ) {
+      throw new ResourceLinkError(
+        403,
+        'Operadores não têm permissão para acessar itens em quarentena.'
+      );
+    }
   }
 
   const link = hydrateSingleLinkSummary(db, actor, row, ctx);
@@ -1670,6 +1844,9 @@ export function getResourceLinkPreview(
            f.mime_type,
            f.size_bytes,
            f.note,
+           COALESCE(f.is_quarantined, 0) AS is_quarantined,
+           f.sha256,
+           f.original_extension,
            f.created_at,
            f.updated_at,
            u.display_name AS author_name,
@@ -1684,18 +1861,40 @@ export function getResourceLinkPreview(
       throw new ResourceLinkError(404, 'Arquivo vinculado não encontrado.');
     }
 
-    const mimeType = fileRow.mime_type || 'application/octet-stream';
-    const previewInfo = getResourceFilePreviewInfo(
-      fileRow.name || fileRow.original_name,
-      mimeType
-    );
+    const isQuarantined =
+      Boolean(fileRow.is_quarantined) ||
+      Boolean(fileRow.folder_id && isFolderQuarantinedInDb(db, fileRow.folder_id));
+
+    if (isQuarantined && actor.role === 'operador') {
+      throw new ResourceLinkError(
+        403,
+        'Operadores não têm permissão para acessar arquivos em quarentena.'
+      );
+    }
+
+    const sizeBytes = Number(fileRow.size_bytes || 0);
+    const mimeType = isQuarantined
+      ? 'application/octet-stream'
+      : fileRow.mime_type || 'application/octet-stream';
+    const previewInfo = isQuarantined
+      ? (() => {
+          const canInspect = canInspectQuarantinedFile(
+            fileRow.name || fileRow.original_name,
+            sizeBytes
+          );
+          return {
+            previewable: canInspect,
+            previewType: canInspect ? ('text' as const) : null,
+          };
+        })()
+      : getResourceFilePreviewInfo(fileRow.name || fileRow.original_name, mimeType);
 
     const file: ResourceLinkFilePreview = {
       id: fileRow.id,
       name: fileRow.name,
       originalName: fileRow.original_name,
       mimeType,
-      sizeBytes: Number(fileRow.size_bytes || 0),
+      sizeBytes,
       authorName: fileRow.author_name || 'Desconhecido',
       authorRole: fileRow.author_role || 'supervisor',
       createdAt: fileRow.created_at,
@@ -1704,6 +1903,16 @@ export function getResourceLinkPreview(
       folderId: canOpenInOriginTab ? (fileRow.folder_id ?? null) : null,
       previewable: previewInfo.previewable,
       previewType: previewInfo.previewType,
+      isQuarantined,
+      sha256:
+        isQuarantined && typeof fileRow.sha256 === 'string' && fileRow.sha256.trim()
+          ? fileRow.sha256.trim()
+          : null,
+      originalExtension:
+        typeof fileRow.original_extension === 'string' && fileRow.original_extension.trim()
+          ? fileRow.original_extension.trim()
+          : normalizeFilenameExtension(fileRow.original_name || fileRow.name) || null,
+      canDownload: isQuarantined ? actor.role === 'admin' : true,
     };
 
     return {
@@ -1719,6 +1928,13 @@ export function getResourceLinkPreview(
     throw new ResourceLinkError(404, 'Pasta vinculada não encontrada.');
   }
 
+  if (actor.role === 'operador' && rootFolder.isQuarantine) {
+    throw new ResourceLinkError(
+      403,
+      'Operadores não têm permissão para acessar pastas de quarentena.'
+    );
+  }
+
   const requestedSubFolderId = subFolderId?.trim() || null;
   const effectiveFolderId = requestedSubFolderId || rootFolder.id;
 
@@ -1727,6 +1943,12 @@ export function getResourceLinkPreview(
       throw new ResourceLinkError(
         403,
         'Acesso negado: a pasta solicitada está fora do escopo vinculado.'
+      );
+    }
+    if (actor.role === 'operador' && isFolderQuarantinedInDb(db, effectiveFolderId)) {
+      throw new ResourceLinkError(
+        403,
+        'Operadores não têm permissão para acessar pastas de quarentena.'
       );
     }
   }
@@ -1742,24 +1964,49 @@ export function getResourceLinkPreview(
     );
   }
 
-  const folderRows = db
-    .prepare(
-      `SELECT
-         f.id,
-         f.name,
-         f.note,
-         f.created_at,
-         f.updated_at,
-         u.display_name AS author_name,
-         u.role AS author_role,
-         (SELECT COUNT(*) FROM shared_folders sf WHERE sf.parent_id = f.id) AS subfolder_count,
-         (SELECT COUNT(*) FROM shared_files sfl WHERE sfl.folder_id = f.id) AS file_count
-       FROM shared_folders f
-       LEFT JOIN users u ON f.user_id = u.id
-       WHERE f.parent_id = ?
-       ORDER BY f.name COLLATE NOCASE ASC`
-    )
-    .all(effectiveFolderId) as any[];
+  const hideQuarantineForActor = actor.role === 'operador';
+  const currentFolderIsQuarantine = Boolean(currentFolder.isQuarantine);
+
+  const folderRows = hideQuarantineForActor
+    ? (db
+        .prepare(
+          `SELECT
+             f.id,
+             f.name,
+             f.note,
+             COALESCE(f.is_quarantine, 0) AS is_quarantine,
+             f.created_at,
+             f.updated_at,
+             u.display_name AS author_name,
+             u.role AS author_role,
+             (SELECT COUNT(*) FROM shared_folders sf WHERE sf.parent_id = f.id AND COALESCE(sf.is_quarantine, 0) = 0) AS subfolder_count,
+             (SELECT COUNT(*) FROM shared_files sfl WHERE sfl.folder_id = f.id AND COALESCE(sfl.is_quarantined, 0) = 0) AS file_count
+           FROM shared_folders f
+           LEFT JOIN users u ON f.user_id = u.id
+           WHERE f.parent_id = ?
+             AND COALESCE(f.is_quarantine, 0) = 0
+           ORDER BY f.name COLLATE NOCASE ASC`
+        )
+        .all(effectiveFolderId) as any[])
+    : (db
+        .prepare(
+          `SELECT
+             f.id,
+             f.name,
+             f.note,
+             COALESCE(f.is_quarantine, 0) AS is_quarantine,
+             f.created_at,
+             f.updated_at,
+             u.display_name AS author_name,
+             u.role AS author_role,
+             (SELECT COUNT(*) FROM shared_folders sf WHERE sf.parent_id = f.id) AS subfolder_count,
+             (SELECT COUNT(*) FROM shared_files sfl WHERE sfl.folder_id = f.id) AS file_count
+           FROM shared_folders f
+           LEFT JOIN users u ON f.user_id = u.id
+           WHERE f.parent_id = ?
+           ORDER BY f.name COLLATE NOCASE ASC`
+        )
+        .all(effectiveFolderId) as any[]);
 
   const folders: ResourceLinkFolderChild[] = folderRows.map((r) => ({
     id: r.id,
@@ -1769,40 +2016,81 @@ export function getResourceLinkPreview(
     createdAt: r.created_at,
     updatedAt: r.updated_at,
     note: typeof r.note === 'string' && r.note.trim() ? r.note.trim() : null,
+    isQuarantine: currentFolderIsQuarantine || Boolean(r.is_quarantine),
     subfolderCount: Number(r.subfolder_count || 0),
     fileCount: Number(r.file_count || 0),
   }));
 
-  const fileRows = db
-    .prepare(
-      `SELECT
-         f.id,
-         f.folder_id,
-         f.name,
-         f.original_name,
-         f.mime_type,
-         f.size_bytes,
-         f.note,
-         f.created_at,
-         f.updated_at,
-         u.display_name AS author_name,
-         u.role AS author_role
-       FROM shared_files f
-       LEFT JOIN users u ON f.user_id = u.id
-       WHERE f.folder_id = ?
-       ORDER BY f.name COLLATE NOCASE ASC`
-    )
-    .all(effectiveFolderId) as any[];
+  const fileRows = hideQuarantineForActor
+    ? (db
+        .prepare(
+          `SELECT
+             f.id,
+             f.folder_id,
+             f.name,
+             f.original_name,
+             f.mime_type,
+             f.size_bytes,
+             f.note,
+             COALESCE(f.is_quarantined, 0) AS is_quarantined,
+             f.sha256,
+             f.original_extension,
+             f.created_at,
+             f.updated_at,
+             u.display_name AS author_name,
+             u.role AS author_role
+           FROM shared_files f
+           LEFT JOIN users u ON f.user_id = u.id
+           WHERE f.folder_id = ?
+             AND COALESCE(f.is_quarantined, 0) = 0
+           ORDER BY f.name COLLATE NOCASE ASC`
+        )
+        .all(effectiveFolderId) as any[])
+    : (db
+        .prepare(
+          `SELECT
+             f.id,
+             f.folder_id,
+             f.name,
+             f.original_name,
+             f.mime_type,
+             f.size_bytes,
+             f.note,
+             COALESCE(f.is_quarantined, 0) AS is_quarantined,
+             f.sha256,
+             f.original_extension,
+             f.created_at,
+             f.updated_at,
+             u.display_name AS author_name,
+             u.role AS author_role
+           FROM shared_files f
+           LEFT JOIN users u ON f.user_id = u.id
+           WHERE f.folder_id = ?
+           ORDER BY f.name COLLATE NOCASE ASC`
+        )
+        .all(effectiveFolderId) as any[]);
 
   const files: ResourceLinkFilePreview[] = fileRows.map((r) => {
-    const mimeType = r.mime_type || 'application/octet-stream';
-    const previewInfo = getResourceFilePreviewInfo(r.name || r.original_name, mimeType);
+    const isQuarantined = currentFolderIsQuarantine || Boolean(r.is_quarantined);
+    const sizeBytes = Number(r.size_bytes || 0);
+    const mimeType = isQuarantined
+      ? 'application/octet-stream'
+      : r.mime_type || 'application/octet-stream';
+    const previewInfo = isQuarantined
+      ? (() => {
+          const canInspect = canInspectQuarantinedFile(r.name || r.original_name, sizeBytes);
+          return {
+            previewable: canInspect,
+            previewType: canInspect ? ('text' as const) : null,
+          };
+        })()
+      : getResourceFilePreviewInfo(r.name || r.original_name, mimeType);
     return {
       id: r.id,
       name: r.name,
       originalName: r.original_name,
       mimeType,
-      sizeBytes: Number(r.size_bytes || 0),
+      sizeBytes,
       authorName: r.author_name || 'Desconhecido',
       authorRole: r.author_role || 'supervisor',
       createdAt: r.created_at,
@@ -1811,6 +2099,16 @@ export function getResourceLinkPreview(
       folderId: canOpenInOriginTab ? (r.folder_id ?? null) : null,
       previewable: previewInfo.previewable,
       previewType: previewInfo.previewType,
+      isQuarantined,
+      sha256:
+        isQuarantined && typeof r.sha256 === 'string' && r.sha256.trim()
+          ? r.sha256.trim()
+          : null,
+      originalExtension:
+        typeof r.original_extension === 'string' && r.original_extension.trim()
+          ? r.original_extension.trim()
+          : normalizeFilenameExtension(r.original_name || r.name) || null,
+      canDownload: isQuarantined ? actor.role === 'admin' : true,
     };
   });
 
@@ -1890,11 +2188,100 @@ export function resolveSafeUploadFilePath(uploadsDir: string, storagePath: strin
   return realFilePath;
 }
 
+function buildResolvedStreamFile(
+  appDb: AppDatabase,
+  actor: PublicUser,
+  fileRow: {
+    id: string;
+    folder_id: string | null;
+    name: string;
+    original_name: string;
+    storage_path: string;
+    mime_type: string | null;
+    size_bytes: number;
+    is_quarantined: number;
+    sha256: string | null;
+    original_extension: string | null;
+  },
+  options?: { action?: 'view' | 'download'; confirmQuarantine?: boolean }
+): ResolvedStreamFile {
+  const isQuarantined =
+    Boolean(fileRow.is_quarantined) ||
+    Boolean(fileRow.folder_id && isFolderQuarantinedInDb(appDb.db, fileRow.folder_id));
+
+  if (isQuarantined) {
+    if (actor.role === 'operador') {
+      throw new ResourceLinkError(
+        403,
+        'Operadores não têm permissão para acessar arquivos em quarentena.'
+      );
+    }
+
+    if (options?.action === 'download') {
+      if (actor.role !== 'admin') {
+        throw new ResourceLinkError(
+          403,
+          'Apenas o Administrador pode baixar arquivos em quarentena.'
+        );
+      }
+      if (!options.confirmQuarantine) {
+        throw new ResourceLinkError(
+          400,
+          'Confirmação de risco obrigatória para baixar arquivo em quarentena (?confirmQuarantine=1).',
+          'quarantine_confirmation_required'
+        );
+      }
+    }
+
+    let diskPath: string;
+    try {
+      diskPath = resolveSafeQuarantineFilePath(appDb.quarantineDir, fileRow.storage_path);
+    } catch (err) {
+      if (err instanceof QuarantineError) {
+        throw new ResourceLinkError(err.status, err.message, err.code);
+      }
+      throw err;
+    }
+
+    return {
+      id: fileRow.id,
+      name: fileRow.name,
+      originalName: fileRow.original_name,
+      mimeType: 'application/octet-stream',
+      sizeBytes: Number(fileRow.size_bytes || 0),
+      diskPath,
+      isQuarantined: true,
+      sha256: typeof fileRow.sha256 === 'string' && fileRow.sha256.trim() ? fileRow.sha256.trim() : null,
+      originalExtension:
+        typeof fileRow.original_extension === 'string' && fileRow.original_extension.trim()
+          ? fileRow.original_extension.trim()
+          : normalizeFilenameExtension(fileRow.original_name || fileRow.name) || null,
+    };
+  }
+
+  const diskPath = resolveSafeUploadFilePath(appDb.uploadsDir, fileRow.storage_path);
+  return {
+    id: fileRow.id,
+    name: fileRow.name,
+    originalName: fileRow.original_name,
+    mimeType: fileRow.mime_type || 'application/octet-stream',
+    sizeBytes: Number(fileRow.size_bytes || 0),
+    diskPath,
+    isQuarantined: false,
+    sha256: null,
+    originalExtension:
+      typeof fileRow.original_extension === 'string' && fileRow.original_extension.trim()
+        ? fileRow.original_extension.trim()
+        : normalizeFilenameExtension(fileRow.original_name || fileRow.name) || null,
+  };
+}
+
 export function resolveResourceLinkFileForStream(
   appDb: AppDatabase,
   actor: PublicUser,
   linkId: string,
-  requestedFileId?: string | null
+  requestedFileId?: string | null,
+  options?: { action?: 'view' | 'download'; confirmQuarantine?: boolean }
 ): ResolvedStreamFile {
   if (!actor || !actor.active) {
     throw new ResourceLinkError(403, 'Usuário inativo ou sem permissão de acesso.');
@@ -1934,18 +2321,24 @@ export function resolveResourceLinkFileForStream(
 
     const fileRow = appDb.db
       .prepare(
-        `SELECT id, name, original_name, storage_path, mime_type, size_bytes
+        `SELECT
+           id, folder_id, name, original_name, storage_path, mime_type, size_bytes,
+           COALESCE(is_quarantined, 0) AS is_quarantined, sha256, original_extension
          FROM shared_files
          WHERE id = ?`
       )
       .get(row.resource_id) as
       | {
           id: string;
+          folder_id: string | null;
           name: string;
           original_name: string;
           storage_path: string;
           mime_type: string | null;
           size_bytes: number;
+          is_quarantined: number;
+          sha256: string | null;
+          original_extension: string | null;
         }
       | undefined;
 
@@ -1953,18 +2346,17 @@ export function resolveResourceLinkFileForStream(
       throw new ResourceLinkError(404, 'Arquivo vinculado não encontrado.');
     }
 
-    const diskPath = resolveSafeUploadFilePath(appDb.uploadsDir, fileRow.storage_path);
-    return {
-      id: fileRow.id,
-      name: fileRow.name,
-      originalName: fileRow.original_name,
-      mimeType: fileRow.mime_type || 'application/octet-stream',
-      sizeBytes: Number(fileRow.size_bytes || 0),
-      diskPath,
-    };
+    return buildResolvedStreamFile(appDb, actor, fileRow, options);
   }
 
   // resource_type === 'folder'
+  if (actor.role === 'operador' && isFolderQuarantinedInDb(appDb.db, row.resource_id)) {
+    throw new ResourceLinkError(
+      403,
+      'Operadores não têm permissão para acessar pastas de quarentena.'
+    );
+  }
+
   if (!cleanFileId) {
     throw new ResourceLinkError(
       400,
@@ -1992,7 +2384,9 @@ export function resolveResourceLinkFileForStream(
          WHERE st.depth < ${MAX_FOLDER_SUBTREE_DEPTH}
            AND INSTR(st.visited_path, ',' || f.id || ',') = 0
        )
-       SELECT sf.id, sf.name, sf.original_name, sf.storage_path, sf.mime_type, sf.size_bytes
+       SELECT
+         sf.id, sf.folder_id, sf.name, sf.original_name, sf.storage_path, sf.mime_type, sf.size_bytes,
+         COALESCE(sf.is_quarantined, 0) AS is_quarantined, sf.sha256, sf.original_extension
        FROM shared_files sf
        JOIN subtree st ON sf.folder_id = st.id
        WHERE sf.id = ?
@@ -2002,11 +2396,15 @@ export function resolveResourceLinkFileForStream(
     .get(row.resource_id, cleanFileId) as
     | {
         id: string;
+        folder_id: string | null;
         name: string;
         original_name: string;
         storage_path: string;
         mime_type: string | null;
         size_bytes: number;
+        is_quarantined: number;
+        sha256: string | null;
+        original_extension: string | null;
       }
     | undefined;
 
@@ -2017,13 +2415,5 @@ export function resolveResourceLinkFileForStream(
     );
   }
 
-  const diskPath = resolveSafeUploadFilePath(appDb.uploadsDir, fileRow.storage_path);
-  return {
-    id: fileRow.id,
-    name: fileRow.name,
-    originalName: fileRow.original_name,
-    mimeType: fileRow.mime_type || 'application/octet-stream',
-    sizeBytes: Number(fileRow.size_bytes || 0),
-    diskPath,
-  };
+  return buildResolvedStreamFile(appDb, actor, fileRow, options);
 }

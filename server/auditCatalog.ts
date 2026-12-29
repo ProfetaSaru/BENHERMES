@@ -2276,3 +2276,75 @@ export function classifyAuditRequest(input: AuditClassificationInput): AuditClas
     outcome,
   };
 }
+
+export type QuarantineAuditEventKind =
+  | 'folder_create'
+  | 'folder_rename'
+  | 'folder_note'
+  | 'folder_delete'
+  | 'file_upload'
+  | 'file_view'
+  | 'file_download'
+  | 'file_rename'
+  | 'file_note'
+  | 'file_delete'
+  | 'share_link_create'
+  | 'share_view'
+  | 'share_download'
+  | 'resource_link_create'
+  | 'resource_link_view'
+  | 'resource_link_download';
+
+const QUARANTINE_AUDIT_SUMMARIES: Record<QuarantineAuditEventKind, string> = {
+  folder_create: 'Criou pasta de quarentena',
+  folder_rename: 'Renomeou pasta de quarentena',
+  folder_note: 'Atualizou observação de pasta de quarentena',
+  folder_delete: 'Excluiu pasta de quarentena',
+  file_upload: 'Enviou arquivo para quarentena',
+  file_view: 'Inspecionou arquivo em quarentena',
+  file_download: 'Baixou arquivo em quarentena',
+  file_rename: 'Renomeou arquivo em quarentena',
+  file_note: 'Atualizou observação de arquivo em quarentena',
+  file_delete: 'Excluiu arquivo em quarentena',
+  share_link_create: 'Criou link externo com senha para item em quarentena',
+  share_view: 'Inspecionou arquivo em quarentena via link compartilhado',
+  share_download: 'Baixou arquivo em quarentena via link compartilhado',
+  resource_link_create: 'Criou vínculo interno para item em quarentena',
+  resource_link_view: 'Inspecionou arquivo em quarentena via vínculo interno',
+  resource_link_download: 'Baixou arquivo em quarentena via vínculo interno',
+};
+
+/**
+ * Monta resumo descritivo padronizado para eventos de auditoria envolvendo Quarentena.
+ */
+export function buildQuarantineAuditSummary(
+  kind: QuarantineAuditEventKind,
+  label?: string | null
+): string {
+  const base = QUARANTINE_AUDIT_SUMMARIES[kind];
+  const cleanLabel = label ? clampText(label, MAX_RESOURCE_LABEL_LENGTH) : '';
+  return clampText(cleanLabel ? `${base} (${cleanLabel})` : base, MAX_SUMMARY_LENGTH);
+}
+
+/**
+ * Normaliza metadados de quarentena para registro no Log Centralizado de Auditoria.
+ */
+export function buildQuarantineAuditMetadata(params: {
+  isQuarantine?: boolean;
+  isQuarantined?: boolean;
+  sha256?: string | null;
+  originalExtension?: string | null;
+  confirmQuarantine?: boolean;
+  extra?: Record<string, unknown>;
+}): Record<string, unknown> {
+  const meta: Record<string, unknown> = { ...(params.extra || {}) };
+  if (params.isQuarantine !== undefined) meta.isQuarantine = Boolean(params.isQuarantine);
+  if (params.isQuarantined !== undefined) meta.isQuarantined = Boolean(params.isQuarantined);
+  if (params.sha256) meta.sha256 = params.sha256;
+  if (params.originalExtension) meta.originalExtension = params.originalExtension;
+  if (params.confirmQuarantine !== undefined) {
+    meta.confirmQuarantine = Boolean(params.confirmQuarantine);
+  }
+  return meta;
+}
+

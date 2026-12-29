@@ -9,6 +9,7 @@ import {
   Link2,
   Loader2,
   Search,
+  ShieldAlert,
   StickyNote,
   X,
 } from 'lucide-react';
@@ -415,11 +416,21 @@ export const ResourceLinkPickerModal: React.FC<ResourceLinkPickerModalProps> = (
                       onClick={() => setCurrentFolderId(folder.id)}
                       title={`Abrir pasta ${folder.name}`}
                     >
-                      <Folder size={18} />
+                      {folder.isQuarantine ? (
+                        <ShieldAlert size={18} className="rl-quarantine-icon" />
+                      ) : (
+                        <Folder size={18} />
+                      )}
                       <div className="rl-catalog-item-info">
                         <span className="rl-catalog-item-title">{folder.name}</span>
                         <div className="rl-catalog-item-meta">
                           <span className="rl-badge">Pasta</span>
+                          {folder.isQuarantine && (
+                            <span className="rl-badge rl-badge-quarantine">
+                              <ShieldAlert size={11} />
+                              Quarentena
+                            </span>
+                          )}
                           <span>Por {folder.authorName}</span>
                         </div>
                       </div>
@@ -452,13 +463,23 @@ export const ResourceLinkPickerModal: React.FC<ResourceLinkPickerModalProps> = (
                 return (
                   <div key={file.id} className="rl-catalog-item">
                     <div className="rl-catalog-item-main">
-                      <FileText size={18} />
+                      {file.isQuarantined ? (
+                        <ShieldAlert size={18} className="rl-quarantine-icon" />
+                      ) : (
+                        <FileText size={18} />
+                      )}
                       <div className="rl-catalog-item-info">
                         <span className="rl-catalog-item-title">
                           {file.name || file.originalName}
                         </span>
                         <div className="rl-catalog-item-meta">
                           <span className="rl-badge">{formatBytesCompact(file.sizeBytes)}</span>
+                          {file.isQuarantined && (
+                            <span className="rl-badge rl-badge-quarantine">
+                              <ShieldAlert size={11} />
+                              Quarentena
+                            </span>
+                          )}
                           <span>Por {file.authorName}</span>
                         </div>
                       </div>

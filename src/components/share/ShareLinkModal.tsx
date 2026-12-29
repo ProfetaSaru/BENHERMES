@@ -58,6 +58,7 @@ interface ShareLinkModalProps {
   resourceId: string;
   resourceTitle: string;
   resourcePreviewable?: boolean;
+  isQuarantine?: boolean;
   onClose: () => void;
   onNotify?: (message: string, type?: 'success' | 'error' | 'info') => void;
 }
@@ -102,17 +103,18 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({
   resourceId,
   resourceTitle,
   resourcePreviewable = false,
+  isQuarantine = false,
   onClose,
   onNotify,
 }) => {
-  const [mode, setMode] = useState<ShareLinkMode>('one_time');
+  const [mode, setMode] = useState<ShareLinkMode>(isQuarantine ? 'password' : 'one_time');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [customSlug, setCustomSlug] = useState('');
 
   const [allowRead, setAllowRead] = useState(true);
   const [allowCopy, setAllowCopy] = useState(true);
-  const [allowDownload, setAllowDownload] = useState(true);
+  const [allowDownload, setAllowDownload] = useState(!isQuarantine);
   const [expiresIn, setExpiresIn] = useState<ShareExpirationPreset>('24h');
 
   const [links, setLinks] = useState<ShareLinkSummary[]>([]);
@@ -126,19 +128,19 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const resetDefaults = useCallback(() => {
-    setMode('one_time');
+    setMode(isQuarantine ? 'password' : 'one_time');
     setPassword('');
     setShowPassword(false);
     setCustomSlug('');
     setAllowRead(true);
     setAllowCopy(resourceType === 'note');
-    setAllowDownload(true);
+    setAllowDownload(!isQuarantine);
     setExpiresIn('24h');
     setErrorMsg(null);
     setLastCreatedLinkId(null);
     setSessionShareUrls({});
     setCopiedKey(null);
-  }, [resourceType]);
+  }, [resourceType, isQuarantine]);
 
   const loadLinks = useCallback(async () => {
     if (!isOpen || !resourceId) return;
@@ -202,6 +204,8 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({
     setErrorMsg(null);
   };
 
+  const effectiveMode: ShareLinkMode = isQuarantine ? 'password' : mode;
+
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
@@ -209,8 +213,8 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({
     const payload = {
       resourceType,
       resourceId,
-      mode,
-      password: mode === 'password' ? password : undefined,
+      mode: effectiveMode,
+      password: effectiveMode === 'password' ? password : undefined,
       customSlug: customSlug.trim() ? customSlug : undefined,
       permissions: {
         allowRead: resourceType === 'note' ? true : allowRead,
@@ -398,15 +402,34 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({
                 <Link2 size={16} />
                 <span>Criar novo link</span>
               </h3>
+              {isQuarantine && (
+                <span className="share-badge share-badge-quarantine">
+                  <ShieldAlert size={11} />
+                  <span>Quarentena</span>
+                </span>
+              )}
             </div>
+
+            {isQuarantine && (
+              <div className="share-alert share-alert-quarantine" role="note">
+                <ShieldAlert size={16} className="share-alert-icon" />
+                <span>
+                  <strong>Item em Quarentena:</strong> o compartilhamento externo exige proteção por{' '}
+                  <strong>senha</strong> (modo uso único desabilitado). O download inicia
+                  desmarcado por padrão e exigirá confirmação explícita de risco ao destinatário.
+                </span>
+              </div>
+            )}
 
             <div>
               <span className="share-field-label">Modo de acesso</span>
               <div className="share-mode-grid">
                 <button
                   type="button"
-                  className={`share-mode-option ${mode === 'one_time' ? 'active' : ''}`}
+                  disabled={isQuarantine}
+                  className={`share-mode-option ${effectiveMode === 'one_time' ? 'active' : ''} ${isQuarantine ? 'is-locked' : ''}`}
                   onClick={() => {
+                    if (isQuarantine) return;
                     setMode('one_time');
                     setErrorMsg(null);
                   }}
@@ -415,14 +438,16 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({
                   <div>
                     <span className="share-mode-option-title">Uso único</span>
                     <span className="share-mode-option-desc">
-                      Sem login; consumido permanentemente em 1 único acesso.
+                      {isQuarantine
+                        ? 'Indisponível para itens em quarentena.'
+                        : 'Sem login; consumido permanentemente em 1 único acesso.'}
                     </span>
                   </div>
                 </button>
 
                 <button
                   type="button"
-                  className={`share-mode-option ${mode === 'password' ? 'active' : ''}`}
+                  className={`share-mode-option ${effectiveMode === 'password' ? 'active' : ''}`}
                   onClick={() => {
                     setMode('password');
                     setErrorMsg(null);
@@ -432,14 +457,16 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({
                   <div>
                     <span className="share-mode-option-title">Com senha</span>
                     <span className="share-mode-option-desc">
-                      Múltiplos usos; exige a senha a cada acesso ou reload.
+                      {isQuarantine
+                        ? 'Obrigatório para quarentena; exige a senha a cada acesso.'
+                        : 'Múltiplos usos; exige a senha a cada acesso ou reload.'}
                     </span>
                   </div>
                 </button>
               </div>
             </div>
 
-            {mode === 'password' && (
+            {effectiveMode === 'password' && (
               <div>
                 <label className="share-field-label" htmlFor="share-link-password-input">
                   Senha de proteção ({SHARE_PASSWORD_MIN_LENGTH}–{SHARE_PASSWORD_MAX_LENGTH}{' '}
@@ -527,7 +554,7 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({
                 </p>
               )}
 
-              {mode === 'one_time' && trimmedCustomSlug.length > 0 && (
+              {effectiveMode === 'one_time' && trimmedCustomSlug.length > 0 && (
                 <div className="share-alert share-alert-warning" style={{ marginTop: '0.55rem' }}>
                   <ShieldAlert size={16} className="share-alert-icon" />
                   <span>
@@ -592,9 +619,11 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({
                             : 'Permitir visualizar'}
                         </span>
                         <span className="share-checkbox-hint">
-                          {resourceType === 'folder'
-                            ? 'Exibe pré-visualização inline (PDF e imagens) dos arquivos compatíveis.'
-                            : 'Exibe pré-visualização inline (PDF e imagens) e informações do arquivo.'}
+                          {isQuarantine
+                            ? 'Inspeção segura somente leitura em texto puro (<pre>) para scripts/textos até 512 KB (binários ficam bloqueados).'
+                            : resourceType === 'folder'
+                              ? 'Exibe pré-visualização inline (PDF e imagens) dos arquivos compatíveis.'
+                              : 'Exibe pré-visualização inline (PDF e imagens) e informações do arquivo.'}
                         </span>
                       </div>
                     </label>
@@ -610,6 +639,11 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({
                             ? 'Permitir baixar arquivos'
                             : 'Permitir baixar arquivo'}
                         </span>
+                        {isQuarantine && (
+                          <span className="share-checkbox-hint">
+                            Mantém a extensão original e exige confirmação explícita de risco antes do download.
+                          </span>
+                        )}
                       </div>
                     </label>
                   </>

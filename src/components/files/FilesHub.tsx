@@ -29,11 +29,15 @@ import {
   StickyNote,
   Share2,
   Lock,
+  ShieldAlert,
+  Copy,
+  Check,
 } from 'lucide-react';
 import { SharedFolder, SharedFile, SharedBreadcrumb, FolderStats } from '../../types/navigation';
 import { AuthUser, ROLE_LABELS } from '../../types/auth';
 import { getShareFilePreviewInfo } from '../../types/shareLinks';
 import { apiRequest, getStoredAuthToken } from '../../utils/apiClient';
+import { copyTextToClipboard } from '../../utils/shareApi';
 import { ShareLinkModal } from '../share/ShareLinkModal';
 import { useConfirm } from '../common/ConfirmDialogProvider';
 export interface FilesHubProps {
@@ -46,6 +50,43 @@ export interface FilesHubProps {
 }
 const isProtectedFolder = (folder: SharedFolder | null | undefined): boolean =>
   Boolean(folder?.isSystem || folder?.systemKey?.toLowerCase() === 'crachas');
+const isQuarantineFolder = (folder: SharedFolder | null | undefined): boolean =>
+  Boolean(folder?.isQuarantine);
+const DANGEROUS_FILE_EXTENSIONS = new Set([
+  '.exe',
+  '.bat',
+  '.cmd',
+  '.sh',
+  '.vbs',
+  '.vbe',
+  '.msi',
+  '.ps1',
+  '.psm1',
+  '.psd1',
+  '.ps1xml',
+  '.scr',
+  '.com',
+  '.pif',
+  '.reg',
+  '.dll',
+  '.jar',
+  '.hta',
+  '.cpl',
+  '.jse',
+  '.wsf',
+  '.wsh',
+  '.msc',
+  '.lnk',
+]);
+function getDisplayExtension(file: SharedFile): string | null {
+  if (file.originalExtension && file.originalExtension.trim()) {
+    return file.originalExtension.trim().toLowerCase();
+  }
+  const clean = (file.name || file.originalName || '').trim().replace(/[\s.]+$/g, '');
+  const idx = clean.lastIndexOf('.');
+  if (idx <= 0 || idx === clean.length - 1) return null;
+  return clean.slice(idx).toLowerCase();
+}
 function formatBytes(bytes: number): string {
   if (bytes === 0) return '0 B';
   const k = 1024;
@@ -176,7 +217,11 @@ export const FilesHub: React.FC<FilesHubProps> = ({
 }) => {
   const [currentFolderId, setCurrentFolderId] = useState<string | null>(initialFolderId ?? null);
   const [currentFolder, setCurrentFolder] = useState<SharedFolder | null>(null);
+  const isAdmin = currentUser.role === 'admin';
   const isInsideProtectedFolder = isProtectedFolder(currentFolder);
+  const isInsideQuarantineFolder = isQuarantineFolder(currentFolder);
+  const canCreateFolderHere = !isInsideProtectedFolder && (!isInsideQuarantineFolder || isAdmin);
+  const canUploadHere = !isInsideProtectedFolder && (!isInsideQuarantineFolder || isAdmin);
   const [breadcrumbs, setBreadcrumbs] = useState<SharedBreadcrumb[]>([{ id: null, name: 'Início' }]);
   const [folders, setFolders] = useState<SharedFolder[]>([]);
   const [files, setFiles] = useState<SharedFile[]>([]);
@@ -197,6 +242,7 @@ export const FilesHub: React.FC<FilesHubProps> = ({
   const [isNewFolderModalOpen, setIsNewFolderModalOpen] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
   const [newFolderNote, setNewFolderNote] = useState('');
+  const [newFolderIsQuarantine, setNewFolderIsQuarantine] = useState(false);
   const [editingNoteItem, setEditingNoteItem] = useState<{
     id: string;
     type: 'folder' | 'file';
@@ -226,6 +272,13 @@ export const FilesHub: React.FC<FilesHubProps> = ({
   } | null>(null);
   const [deletingFile, setDeletingFile] = useState<SharedFile | null>(null);
   const [previewFile, setPreviewFile] = useState<SharedFile | null>(null);
+  const [inspectingQuarantineFile, setInspectingQuarantineFile] = useState<SharedFile | null>(null);
+  const [quarantinePreviewText, setQuarantinePreviewText] = useState<string | null>(null);
+  const [quarantinePreviewLoading, setQuarantinePreviewLoading] = useState(false);
+  const [quarantinePreviewError, setQuarantinePreviewError] = useState<string | null>(null);
+  const [copiedSha256, setCopiedSha256] = useState(false);
+  const [confirmDownloadFile, setConfirmDownloadFile] = useState<SharedFile | null>(null);
+  const [downloadingQuarantine, setDownloadingQuarantine] = useState(false);
   const confirm = useConfirm();
   const confirmDiscardFiles = () =>
     confirm({
@@ -237,7 +290,11 @@ export const FilesHub: React.FC<FilesHubProps> = ({
     });
 
   const requestCloseNewFolder = async () => {
-    if (newFolderName.trim() !== '' || newFolderNote.trim() !== '') {
+    if (
+      newFolderName.trim() !== '' ||
+      newFolderNote.trim() !== '' ||
+      newFolderIsQuarantine !== isInsideQuarantineFolder
+    ) {
       if (!(await confirmDiscardFiles())) return;
     }
     setIsNewFolderModalOpen(false);
@@ -258,7 +315,11 @@ export const FilesHub: React.FC<FilesHubProps> = ({
 
   const escFilesRef = useRef<() => void>(() => {});
   escFilesRef.current = () => {
-    if (previewFile) {
+    if (confirmDownloadFile) {
+      if (!downloadingQuarantine) setConfirmDownloadFile(null);
+    } else if (inspectingQuarantineFile) {
+      setInspectingQuarantineFile(null);
+    } else if (previewFile) {
       setPreviewFile(null);
     } else if (deletingFile) {
       setDeletingFile(null);
@@ -275,6 +336,8 @@ export const FilesHub: React.FC<FilesHubProps> = ({
 
   useEffect(() => {
     const anyOpen =
+      Boolean(confirmDownloadFile) ||
+      Boolean(inspectingQuarantineFile) ||
       Boolean(previewFile) ||
       Boolean(deletingFile) ||
       Boolean(deletingFolder) ||
@@ -287,20 +350,42 @@ export const FilesHub: React.FC<FilesHubProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [previewFile, deletingFile, deletingFolder, editingNoteItem, renamingItem, isNewFolderModalOpen]);
+  }, [
+    confirmDownloadFile,
+    inspectingQuarantineFile,
+    previewFile,
+    deletingFile,
+    deletingFolder,
+    editingNoteItem,
+    renamingItem,
+    isNewFolderModalOpen,
+  ]);
   const [shareTarget, setShareTarget] = useState<{
     resourceType: 'file' | 'folder';
     resourceId: string;
     resourceTitle: string;
     resourcePreviewable?: boolean;
+    isQuarantine?: boolean;
   } | null>(null);
 
   const canShareFolder = (folder: SharedFolder): boolean => {
     if (typeof folder.canShare === 'boolean') return folder.canShare;
-    if (folder.isSystem || folder.systemKey?.toLowerCase() === 'crachas') {
-      return currentUser.role === 'admin';
+    if (folder.isQuarantine || folder.isSystem || folder.systemKey?.toLowerCase() === 'crachas') {
+      return isAdmin;
     }
     return Boolean(folder.canEdit);
+  };
+
+  const canShareFile = (file: SharedFile): boolean => {
+    if (typeof file.canShare === 'boolean') return file.canShare;
+    if (file.isQuarantined) return isAdmin;
+    return Boolean(file.canEdit);
+  };
+
+  const canDownloadFile = (file: SharedFile): boolean => {
+    if (typeof file.canDownload === 'boolean') return file.canDownload;
+    if (file.isQuarantined) return isAdmin;
+    return true;
   };
 
   const openShareFolderModal = (folder: SharedFolder) => {
@@ -308,6 +393,7 @@ export const FilesHub: React.FC<FilesHubProps> = ({
       resourceType: 'folder',
       resourceId: folder.id,
       resourceTitle: folder.name,
+      isQuarantine: Boolean(folder.isQuarantine),
     });
   };
 
@@ -316,7 +402,10 @@ export const FilesHub: React.FC<FilesHubProps> = ({
       resourceType: 'file',
       resourceId: file.id,
       resourceTitle: file.name,
-      resourcePreviewable: getShareFilePreviewInfo(file.name, file.mimeType).previewable,
+      resourcePreviewable: file.isQuarantined
+        ? Boolean(file.canInspectText)
+        : getShareFilePreviewInfo(file.name, file.mimeType).previewable,
+      isQuarantine: Boolean(file.isQuarantined),
     });
   };
   // Carrega itens da pasta atual ou da busca
@@ -375,11 +464,15 @@ export const FilesHub: React.FC<FilesHubProps> = ({
 
     const found = files.find((f) => f.id === targetFileId);
     if (found) {
-      const meta = getFileMeta(found.name, found.mimeType);
-      if (meta.previewable) {
-        setPreviewFile(found);
+      if (found.isQuarantined) {
+        setInspectingQuarantineFile(found);
       } else {
-        onNotify(`Arquivo "${found.name}" localizado na pasta atual.`, '');
+        const meta = getFileMeta(found.name, found.mimeType);
+        if (meta.previewable) {
+          setPreviewFile(found);
+        } else {
+          onNotify(`Arquivo "${found.name}" localizado na pasta atual.`, '');
+        }
       }
     } else {
       onNotify('Não foi possível localizar o arquivo vinculado nesta pasta.', 'error');
@@ -388,11 +481,59 @@ export const FilesHub: React.FC<FilesHubProps> = ({
     onInitialFileConsumed?.();
   }, [files, loading, lastLoadedKey, onInitialFolderConsumed, onInitialFileConsumed, onNotify]);
   useEffect(() => {
-    if (isInsideProtectedFolder) {
+    if (!canUploadHere) {
       dragCounterRef.current = 0;
       setIsDragging(false);
     }
-  }, [isInsideProtectedFolder]);
+  }, [canUploadHere]);
+  useEffect(() => {
+    setQuarantinePreviewText(null);
+    setQuarantinePreviewError(null);
+    setCopiedSha256(false);
+    if (!inspectingQuarantineFile || !inspectingQuarantineFile.canInspectText) {
+      setQuarantinePreviewLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setQuarantinePreviewLoading(true);
+    const token = getStoredAuthToken();
+    const headers: Record<string, string> = {};
+    if (token) headers.Authorization = `Bearer ${token}`;
+
+    fetch(`/api/files/${encodeURIComponent(inspectingQuarantineFile.id)}/view`, {
+      method: 'GET',
+      headers,
+      credentials: 'same-origin',
+      cache: 'no-store',
+    })
+      .then(async (res) => {
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(
+            data?.erro || `Inspeção bloqueada ou indisponível (HTTP ${res.status}).`
+          );
+        }
+        return res.text();
+      })
+      .then((text) => {
+        if (!cancelled) setQuarantinePreviewText(text);
+      })
+      .catch((err: any) => {
+        if (!cancelled) {
+          setQuarantinePreviewError(
+            err?.message || 'Não foi possível inspecionar o conteúdo deste arquivo.'
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setQuarantinePreviewLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [inspectingQuarantineFile]);
   useEffect(() => {
     const timer = setTimeout(() => {
       void loadItems(currentFolderId, searchQuery);
@@ -534,7 +675,7 @@ export const FilesHub: React.FC<FilesHubProps> = ({
   const handleDragEnter = (e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    if (isInsideProtectedFolder) return;
+    if (!canUploadHere) return;
     dragCounterRef.current++;
     if (e.dataTransfer.items && e.dataTransfer.items.length > 0) {
       setIsDragging(true);
@@ -543,7 +684,7 @@ export const FilesHub: React.FC<FilesHubProps> = ({
   const handleDragLeave = (e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    if (isInsideProtectedFolder) return;
+    if (!canUploadHere) return;
     dragCounterRef.current--;
     if (dragCounterRef.current === 0) {
       setIsDragging(false);
@@ -552,14 +693,14 @@ export const FilesHub: React.FC<FilesHubProps> = ({
   const handleDragOver = (e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    if (isInsideProtectedFolder) return;
+    if (!canUploadHere) return;
   };
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
     setIsDragging(false);
     dragCounterRef.current = 0;
-    if (isInsideProtectedFolder) return;
+    if (!canUploadHere) return;
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
       void handleUploadFiles(e.dataTransfer.files);
     }
@@ -570,14 +711,21 @@ export const FilesHub: React.FC<FilesHubProps> = ({
     const name = newFolderName.trim();
     if (!name) return;
     const note = newFolderNote.trim();
+    const isQuarantine = isAdmin ? (isInsideQuarantineFolder ? true : newFolderIsQuarantine) : false;
     try {
       await apiRequest('/api/files/folders', {
         method: 'POST',
-        body: { name, parentId: currentFolderId, note: note || null },
+        body: { name, parentId: currentFolderId, note: note || null, isQuarantine },
       });
-      onNotify(`Pasta "${name}" criada com sucesso!`, 'success');
+      onNotify(
+        isQuarantine
+          ? `Pasta de Quarentena "${name}" criada com sucesso!`
+          : `Pasta "${name}" criada com sucesso!`,
+        'success'
+      );
       setNewFolderName('');
       setNewFolderNote('');
+      setNewFolderIsQuarantine(false);
       setIsNewFolderModalOpen(false);
       void loadItems(currentFolderId, searchQuery);
     } catch (err: any) {
@@ -647,11 +795,68 @@ export const FilesHub: React.FC<FilesHubProps> = ({
   };
   // Download do Arquivo
   const handleDownloadFile = (file: SharedFile) => {
+    if (file.isQuarantined) {
+      if (!canDownloadFile(file)) {
+        onNotify('Apenas o Administrador pode baixar arquivos em quarentena.', 'error');
+        return;
+      }
+      setConfirmDownloadFile(file);
+      return;
+    }
     const token = getStoredAuthToken();
     const url = `/api/files/${file.id}/download${token ? `?token=${encodeURIComponent(token)}` : ''}`;
     window.open(url, '_blank');
   };
-  // Obter URL de Preview
+  const handleConfirmQuarantineDownload = async () => {
+    if (!confirmDownloadFile || downloadingQuarantine) return;
+    const target = confirmDownloadFile;
+    setDownloadingQuarantine(true);
+    try {
+      const token = getStoredAuthToken();
+      const headers: Record<string, string> = {};
+      if (token) headers.Authorization = `Bearer ${token}`;
+      const res = await fetch(
+        `/api/files/${encodeURIComponent(target.id)}/download?confirmQuarantine=1`,
+        {
+          method: 'GET',
+          headers,
+          credentials: 'same-origin',
+          cache: 'no-store',
+        }
+      );
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData?.erro || `Erro HTTP ${res.status}`);
+      }
+      const blob = await res.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = blobUrl;
+      anchor.download = target.name || target.originalName || 'arquivo';
+      anchor.style.display = 'none';
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+      setConfirmDownloadFile(null);
+      onNotify(`Download de "${target.name}" iniciado.`, 'success');
+    } catch (err: any) {
+      onNotify(err?.message || 'Erro ao baixar arquivo em quarentena.', 'error');
+    } finally {
+      setDownloadingQuarantine(false);
+    }
+  };
+  const handleCopySha256 = async (hash: string) => {
+    const ok = await copyTextToClipboard(hash);
+    if (ok) {
+      setCopiedSha256(true);
+      onNotify('Hash SHA-256 copiado para a área de transferência!', 'success');
+      window.setTimeout(() => setCopiedSha256(false), 2200);
+    } else {
+      onNotify('Não foi possível copiar o hash SHA-256.', 'error');
+    }
+  };
+  // Obter URL de Preview (somente para arquivos comuns)
   const getPreviewUrl = (file: SharedFile) => {
     const token = getStoredAuthToken();
     return `/api/files/${file.id}/view${token ? `?token=${encodeURIComponent(token)}` : ''}`;
@@ -727,29 +932,30 @@ export const FilesHub: React.FC<FilesHubProps> = ({
               <List size={16} />
             </button>
           </div>
-          {!isInsideProtectedFolder && (
-            <>
-              <button
-                type="button"
-                className="btn-file-action btn-file-secondary"
-                onClick={() => {
-                  setNewFolderName('');
-                  setNewFolderNote('');
-                  setIsNewFolderModalOpen(true);
-                }}
-              >
-                <FolderPlus size={16} />
-                Nova Pasta
-              </button>
-              <button
-                type="button"
-                className="btn-file-action btn-file-primary"
-                onClick={() => fileInputRef.current?.click()}
-              >
-                <UploadCloud size={16} />
-                Enviar Arquivos
-              </button>
-            </>
+          {canCreateFolderHere && (
+            <button
+              type="button"
+              className="btn-file-action btn-file-secondary"
+              onClick={() => {
+                setNewFolderName('');
+                setNewFolderNote('');
+                setNewFolderIsQuarantine(isInsideQuarantineFolder);
+                setIsNewFolderModalOpen(true);
+              }}
+            >
+              <FolderPlus size={16} />
+              Nova Pasta
+            </button>
+          )}
+          {canUploadHere && (
+            <button
+              type="button"
+              className={`btn-file-action ${isInsideQuarantineFolder ? 'btn-file-quarantine' : 'btn-file-primary'}`}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <UploadCloud size={16} />
+              {isInsideQuarantineFolder ? 'Enviar para Quarentena' : 'Enviar Arquivos'}
+            </button>
           )}
         </div>
       </header>
@@ -808,6 +1014,20 @@ export const FilesHub: React.FC<FilesHubProps> = ({
           </span>
         </div>
       )}
+      {/* Banner de Pasta de Quarentena */}
+      {isInsideQuarantineFolder && (
+        <div className="files-quarantine-banner" role="note">
+          <ShieldAlert size={18} className="files-quarantine-banner-icon" />
+          <div className="files-quarantine-banner-content">
+            <strong>Pasta de Quarentena (Isolamento Não Executável)</strong>
+            <span>
+              {isAdmin
+                ? 'Arquivos enviados aqui (.bat, .ps1, .exe, .vbs, etc.) são gravados em diretório isolado com envelope binário inerte e verificação SHA-256 — impossíveis de executar no servidor. Scripts podem ser inspecionados em modo texto puro; downloads exigem confirmação de risco.'
+                : 'Modo somente leitura: você pode visualizar metadados (SHA-256, extensão) e inspecionar scripts em texto puro seguro. Envio, criação de subpastas, edição, exclusão, download e compartilhamento são restritos ao Administrador.'}
+            </span>
+          </div>
+        </div>
+      )}
       {/* Banner de Upload em Andamento */}
       {uploading && (
         <div className="files-upload-banner">
@@ -820,11 +1040,15 @@ export const FilesHub: React.FC<FilesHubProps> = ({
         </div>
       )}
       {/* Área Principal com Dropzone */}
-      <div className={`files-dropzone ${isDragging && !isInsideProtectedFolder ? 'is-dragging' : ''}`}>
-        {isDragging && !isInsideProtectedFolder && (
-          <div className="files-drag-overlay">
-            <UploadCloud size={48} />
-            <span>Solte os arquivos aqui para enviar para esta pasta</span>
+      <div className={`files-dropzone ${isDragging && canUploadHere ? 'is-dragging' : ''} ${isInsideQuarantineFolder ? 'is-quarantine' : ''}`}>
+        {isDragging && canUploadHere && (
+          <div className={`files-drag-overlay ${isInsideQuarantineFolder ? 'is-quarantine' : ''}`}>
+            {isInsideQuarantineFolder ? <ShieldAlert size={48} /> : <UploadCloud size={48} />}
+            <span>
+              {isInsideQuarantineFolder
+                ? 'Solte os arquivos aqui para isolar na Pasta de Quarentena'
+                : 'Solte os arquivos aqui para enviar para esta pasta'}
+            </span>
           </div>
         )}
         {loading ? (
@@ -834,24 +1058,32 @@ export const FilesHub: React.FC<FilesHubProps> = ({
           </div>
         ) : !hasItems ? (
           <div className="files-empty-state">
-            <FolderOpen size={48} className="files-empty-icon" />
+            {isInsideQuarantineFolder ? (
+              <ShieldAlert size={48} className="files-empty-icon is-quarantine" />
+            ) : (
+              <FolderOpen size={48} className="files-empty-icon" />
+            )}
             <h3>{searchQuery ? 'Nenhum resultado encontrado' : 'Esta pasta está vazia'}</h3>
             <p>
               {searchQuery
                 ? `Nenhum arquivo ou pasta corresponde ao termo "${searchQuery}".`
                 : isInsideProtectedFolder
                   ? 'Nenhum crachá salvo ainda. Gere e salve novos crachás em PNG pela aba Crachás.'
-                  : 'Crie uma nova pasta ou arraste e solte arquivos aqui para começar.'}
+                  : isInsideQuarantineFolder && !isAdmin
+                    ? 'Nenhum arquivo em quarentena nesta pasta. Apenas o Administrador pode enviar arquivos aqui.'
+                    : isInsideQuarantineFolder
+                      ? 'Arraste ou envie arquivos potencialmente perigosos (.bat, .ps1, .exe, etc.) para mantê-los isolados e não executáveis.'
+                      : 'Crie uma nova pasta ou arraste e solte arquivos aqui para começar.'}
             </p>
-            {!searchQuery && !isInsideProtectedFolder && (
+            {!searchQuery && canUploadHere && (
               <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
                 <button
                   type="button"
-                  className="btn-file-action btn-file-primary"
+                  className={`btn-file-action ${isInsideQuarantineFolder ? 'btn-file-quarantine' : 'btn-file-primary'}`}
                   onClick={() => fileInputRef.current?.click()}
                 >
                   <UploadCloud size={15} />
-                  Enviar Primeiro Arquivo
+                  {isInsideQuarantineFolder ? 'Enviar para Quarentena' : 'Enviar Primeiro Arquivo'}
                 </button>
               </div>
             )}
@@ -869,11 +1101,12 @@ export const FilesHub: React.FC<FilesHubProps> = ({
                   {folders.map((folder) => {
                     const hasNote = Boolean(folder.note?.trim());
                     const protectedFolder = isProtectedFolder(folder);
+                    const quarantineFolder = isQuarantineFolder(folder);
                     const canModifyFolder = Boolean(folder.canEdit && !protectedFolder);
                     return (
                       <div
                         key={folder.id}
-                        className={`folder-card ${hasNote ? 'has-note' : ''} ${protectedFolder ? 'is-protected' : ''}`}
+                        className={`folder-card ${hasNote ? 'has-note' : ''} ${protectedFolder ? 'is-protected' : ''} ${quarantineFolder ? 'is-quarantine' : ''}`}
                         onClick={() => setCurrentFolderId(folder.id)}
                         title={`Abrir pasta ${folder.name}`}
                       >
@@ -902,7 +1135,11 @@ export const FilesHub: React.FC<FilesHubProps> = ({
                           </button>
                         )}
                         <div className="folder-card-main">
-                          <Folder className="folder-card-icon" size={26} />
+                          {quarantineFolder ? (
+                            <ShieldAlert className="folder-card-icon is-quarantine" size={26} />
+                          ) : (
+                            <Folder className="folder-card-icon" size={26} />
+                          )}
                           <div className="folder-card-info">
                             <span className="folder-card-name">{folder.name}</span>
                             <span className="folder-card-sub">
@@ -912,6 +1149,12 @@ export const FilesHub: React.FC<FilesHubProps> = ({
                               <span className="folder-exclusive-badge">
                                 <Lock size={11} />
                                 Pasta exclusiva
+                              </span>
+                            )}
+                            {quarantineFolder && (
+                              <span className="folder-quarantine-badge">
+                                <ShieldAlert size={11} />
+                                Quarentena
                               </span>
                             )}
                           </div>
@@ -988,8 +1231,16 @@ export const FilesHub: React.FC<FilesHubProps> = ({
                   {files.map((file) => {
                     const meta = getFileMeta(file.name, file.mimeType);
                     const hasNote = Boolean(file.note?.trim());
+                    const isQuarantined = Boolean(file.isQuarantined);
+                    const displayExt = getDisplayExtension(file);
+                    const isDangerousExt = Boolean(
+                      displayExt && DANGEROUS_FILE_EXTENSIONS.has(displayExt)
+                    );
                     return (
-                      <div key={file.id} className={`file-card ${hasNote ? 'has-note' : ''}`}>
+                      <div
+                        key={file.id}
+                        className={`file-card ${hasNote ? 'has-note' : ''} ${isQuarantined ? 'is-quarantined' : ''}`}
+                      >
                         {hasNote && (
                           <button
                             type="button"
@@ -1016,18 +1267,39 @@ export const FilesHub: React.FC<FilesHubProps> = ({
                         )}
                         <div className="file-card-header">
                           <div
-                            className="file-card-type-badge"
-                            style={{ background: meta.bg, color: meta.color }}
+                            className={`file-card-type-badge ${isQuarantined ? 'is-quarantined' : ''}`}
+                            style={isQuarantined ? undefined : { background: meta.bg, color: meta.color }}
                           >
-                            {meta.icon}
+                            {isQuarantined ? <ShieldAlert size={22} /> : meta.icon}
                           </div>
                           <div className="file-card-details">
                             <span className="file-card-name" title={file.name}>
                               {file.name}
                             </span>
                             <span className="file-card-meta">
-                              {formatBytes(file.sizeBytes)} • {meta.typeLabel}
+                              {formatBytes(file.sizeBytes)} •{' '}
+                              {isQuarantined ? 'Isolado' : meta.typeLabel}
                             </span>
+                            {isQuarantined && (
+                              <div className="file-quarantine-badges-row">
+                                <span className="folder-quarantine-badge">
+                                  <ShieldAlert size={10} />
+                                  Quarentena
+                                </span>
+                                {displayExt && (
+                                  <span
+                                    className={`file-ext-badge ${isDangerousExt ? 'is-dangerous' : ''}`}
+                                  >
+                                    {displayExt.toUpperCase()}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                            {isQuarantined && file.sha256 && (
+                              <span className="file-sha256-chip" title={`SHA-256: ${file.sha256}`}>
+                                SHA-256: {file.sha256.slice(0, 12)}…
+                              </span>
+                            )}
                             <span className="file-card-author">
                               Enviado por: {file.authorName}
                             </span>
@@ -1038,49 +1310,74 @@ export const FilesHub: React.FC<FilesHubProps> = ({
                             {formatDateTime(file.createdAt)}
                           </span>
                           <div className="file-card-actions">
-                            {meta.previewable && (
+                            {isQuarantined ? (
                               <button
                                 type="button"
                                 className="btn-icon-subtle"
-                                title="Pré-visualizar"
-                                onClick={() => setPreviewFile(file)}
+                                title={
+                                  file.canInspectText
+                                    ? 'Inspecionar texto com segurança'
+                                    : 'Ver detalhes e SHA-256'
+                                }
+                                onClick={() => setInspectingQuarantineFile(file)}
                               >
                                 <Eye size={15} />
                               </button>
-                            )}
-                            <button
-                              type="button"
-                              className="btn-icon-subtle"
-                              title="Baixar Arquivo"
-                              onClick={() => handleDownloadFile(file)}
-                            >
-                              <Download size={15} />
-                            </button>
-                            {file.canEdit && (
-                              <>
-                                <button
-                                  type="button"
-                                  className={`btn-icon-subtle ${file.note?.trim() ? 'has-note' : ''}`}
-                                  title={file.note?.trim() ? 'Editar Nota' : 'Adicionar Nota'}
-                                  onClick={() =>
-                                    handleStartEditNote({
-                                      id: file.id,
-                                      type: 'file',
-                                      name: file.name,
-                                      note: file.note,
-                                    })
-                                  }
-                                >
-                                  <StickyNote size={15} />
-                                </button>
+                            ) : (
+                              meta.previewable && (
                                 <button
                                   type="button"
                                   className="btn-icon-subtle"
-                                  title="Compartilhar Arquivo"
-                                  onClick={() => openShareFileModal(file)}
+                                  title="Pré-visualizar"
+                                  onClick={() => setPreviewFile(file)}
                                 >
-                                  <Share2 size={15} />
+                                  <Eye size={15} />
                                 </button>
+                              )
+                            )}
+                            {canDownloadFile(file) && (
+                              <button
+                                type="button"
+                                className="btn-icon-subtle"
+                                title={
+                                  isQuarantined
+                                    ? 'Baixar arquivo em quarentena (requer confirmação)'
+                                    : 'Baixar Arquivo'
+                                }
+                                onClick={() => handleDownloadFile(file)}
+                              >
+                                <Download size={15} />
+                              </button>
+                            )}
+                            {file.canEdit && (
+                              <button
+                                type="button"
+                                className={`btn-icon-subtle ${file.note?.trim() ? 'has-note' : ''}`}
+                                title={file.note?.trim() ? 'Editar Nota' : 'Adicionar Nota'}
+                                onClick={() =>
+                                  handleStartEditNote({
+                                    id: file.id,
+                                    type: 'file',
+                                    name: file.name,
+                                    note: file.note,
+                                  })
+                                }
+                              >
+                                <StickyNote size={15} />
+                              </button>
+                            )}
+                            {canShareFile(file) && (
+                              <button
+                                type="button"
+                                className="btn-icon-subtle"
+                                title="Compartilhar Arquivo"
+                                onClick={() => openShareFileModal(file)}
+                              >
+                                <Share2 size={15} />
+                              </button>
+                            )}
+                            {file.canEdit && (
+                              <>
                                 <button
                                   type="button"
                                   className="btn-icon-subtle"
@@ -1132,11 +1429,12 @@ export const FilesHub: React.FC<FilesHubProps> = ({
                 {folders.map((folder) => {
                   const hasNote = Boolean(folder.note?.trim());
                   const protectedFolder = isProtectedFolder(folder);
+                  const quarantineFolder = isQuarantineFolder(folder);
                   const canModifyFolder = Boolean(folder.canEdit && !protectedFolder);
                   return (
                     <tr
                       key={folder.id}
-                      className="clickable-row"
+                      className={`clickable-row ${quarantineFolder ? 'is-quarantine-row' : ''}`}
                       onClick={() => setCurrentFolderId(folder.id)}
                     >
                       <td>
@@ -1165,7 +1463,11 @@ export const FilesHub: React.FC<FilesHubProps> = ({
                               <Info size={14} />
                             </button>
                           )}
-                          <Folder size={18} style={{ color: '#f59e0b' }} />
+                          {quarantineFolder ? (
+                            <ShieldAlert size={18} style={{ color: '#dc2626' }} />
+                          ) : (
+                            <Folder size={18} style={{ color: '#f59e0b' }} />
+                          )}
                           <span>{folder.name}</span>
                           {protectedFolder && (
                             <span className="folder-exclusive-badge">
@@ -1173,9 +1475,15 @@ export const FilesHub: React.FC<FilesHubProps> = ({
                               Pasta exclusiva
                             </span>
                           )}
+                          {quarantineFolder && (
+                            <span className="folder-quarantine-badge">
+                              <ShieldAlert size={11} />
+                              Quarentena
+                            </span>
+                          )}
                         </div>
                       </td>
-                      <td>Pasta</td>
+                      <td>{quarantineFolder ? 'Quarentena' : 'Pasta'}</td>
                       <td>—</td>
                       <td>{folder.authorName}</td>
                       <td>{formatDateTime(folder.createdAt)}</td>
@@ -1242,8 +1550,13 @@ export const FilesHub: React.FC<FilesHubProps> = ({
                 {files.map((file) => {
                   const meta = getFileMeta(file.name, file.mimeType);
                   const hasNote = Boolean(file.note?.trim());
+                  const isQuarantined = Boolean(file.isQuarantined);
+                  const displayExt = getDisplayExtension(file);
+                  const isDangerousExt = Boolean(
+                    displayExt && DANGEROUS_FILE_EXTENSIONS.has(displayExt)
+                  );
                   return (
-                    <tr key={file.id}>
+                    <tr key={file.id} className={isQuarantined ? 'is-quarantine-row' : undefined}>
                       <td>
                         <div className="table-item-name">
                           {hasNote && (
@@ -1270,59 +1583,99 @@ export const FilesHub: React.FC<FilesHubProps> = ({
                               <Info size={14} />
                             </button>
                           )}
-                          <span style={{ color: meta.color }}>{meta.icon}</span>
+                          <span style={{ color: isQuarantined ? '#dc2626' : meta.color }}>
+                            {isQuarantined ? <ShieldAlert size={18} /> : meta.icon}
+                          </span>
                           <span title={file.name}>{file.name}</span>
+                          {isQuarantined && (
+                            <span className="folder-quarantine-badge">
+                              <ShieldAlert size={10} />
+                              Quarentena
+                            </span>
+                          )}
+                          {isQuarantined && displayExt && (
+                            <span
+                              className={`file-ext-badge ${isDangerousExt ? 'is-dangerous' : ''}`}
+                            >
+                              {displayExt.toUpperCase()}
+                            </span>
+                          )}
                         </div>
                       </td>
-                      <td>{meta.typeLabel}</td>
+                      <td>{isQuarantined ? 'Isolado' : meta.typeLabel}</td>
                       <td>{formatBytes(file.sizeBytes)}</td>
                       <td>{file.authorName}</td>
                       <td>{formatDateTime(file.createdAt)}</td>
                       <td style={{ textAlign: 'right' }}>
                         <div style={{ display: 'inline-flex', gap: '0.2rem' }}>
-                          {meta.previewable && (
+                          {isQuarantined ? (
                             <button
                               type="button"
                               className="btn-icon-subtle"
-                              title="Visualizar"
-                              onClick={() => setPreviewFile(file)}
+                              title={
+                                file.canInspectText
+                                  ? 'Inspecionar texto com segurança'
+                                  : 'Ver detalhes e SHA-256'
+                              }
+                              onClick={() => setInspectingQuarantineFile(file)}
                             >
                               <Eye size={15} />
                             </button>
-                          )}
-                          <button
-                            type="button"
-                            className="btn-icon-subtle"
-                            title="Baixar"
-                            onClick={() => handleDownloadFile(file)}
-                          >
-                            <Download size={15} />
-                          </button>
-                          {file.canEdit && (
-                            <>
-                              <button
-                                type="button"
-                                className={`btn-icon-subtle ${hasNote ? 'has-note' : ''}`}
-                                title={hasNote ? 'Editar Nota' : 'Adicionar Nota'}
-                                onClick={() =>
-                                  handleStartEditNote({
-                                    id: file.id,
-                                    type: 'file',
-                                    name: file.name,
-                                    note: file.note,
-                                  })
-                                }
-                              >
-                                <StickyNote size={15} />
-                              </button>
+                          ) : (
+                            meta.previewable && (
                               <button
                                 type="button"
                                 className="btn-icon-subtle"
-                                title="Compartilhar"
-                                onClick={() => openShareFileModal(file)}
+                                title="Visualizar"
+                                onClick={() => setPreviewFile(file)}
                               >
-                                <Share2 size={15} />
+                                <Eye size={15} />
                               </button>
+                            )
+                          )}
+                          {canDownloadFile(file) && (
+                            <button
+                              type="button"
+                              className="btn-icon-subtle"
+                              title={
+                                isQuarantined
+                                  ? 'Baixar arquivo em quarentena (requer confirmação)'
+                                  : 'Baixar'
+                              }
+                              onClick={() => handleDownloadFile(file)}
+                            >
+                              <Download size={15} />
+                            </button>
+                          )}
+                          {file.canEdit && (
+                            <button
+                              type="button"
+                              className={`btn-icon-subtle ${hasNote ? 'has-note' : ''}`}
+                              title={hasNote ? 'Editar Nota' : 'Adicionar Nota'}
+                              onClick={() =>
+                                handleStartEditNote({
+                                  id: file.id,
+                                  type: 'file',
+                                  name: file.name,
+                                  note: file.note,
+                                })
+                              }
+                            >
+                              <StickyNote size={15} />
+                            </button>
+                          )}
+                          {canShareFile(file) && (
+                            <button
+                              type="button"
+                              className="btn-icon-subtle"
+                              title="Compartilhar"
+                              onClick={() => openShareFileModal(file)}
+                            >
+                              <Share2 size={15} />
+                            </button>
+                          )}
+                          {file.canEdit && (
+                            <>
                               <button
                                 type="button"
                                 className="btn-icon-subtle"
@@ -1430,6 +1783,29 @@ export const FilesHub: React.FC<FilesHubProps> = ({
               <div className="files-char-counter" style={{ marginBottom: '1rem' }}>
                 {newFolderNote.length}/500
               </div>
+              {isAdmin && (
+                <label
+                  className={`files-quarantine-toggle-card ${newFolderIsQuarantine || isInsideQuarantineFolder ? 'is-active' : ''} ${isInsideQuarantineFolder ? 'is-locked' : ''}`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={isInsideQuarantineFolder ? true : newFolderIsQuarantine}
+                    disabled={isInsideQuarantineFolder}
+                    onChange={(e) => setNewFolderIsQuarantine(e.target.checked)}
+                  />
+                  <div className="files-quarantine-toggle-info">
+                    <span className="files-quarantine-toggle-title">
+                      <ShieldAlert size={15} />
+                      Pasta de Quarentena (não executável)
+                    </span>
+                    <span className="files-quarantine-toggle-desc">
+                      {isInsideQuarantineFolder
+                        ? 'Ativado automaticamente: subpastas dentro de uma pasta de quarentena herdam o isolamento.'
+                        : 'Permite guardar arquivos perigosos (.bat, .ps1, .exe, .vbs, etc.) em repositório isolado e inerte no servidor. Gerentes e Supervisores terão acesso somente leitura.'}
+                    </span>
+                  </div>
+                </label>
+              )}
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
                 <button
                   type="button"
@@ -1441,9 +1817,11 @@ export const FilesHub: React.FC<FilesHubProps> = ({
                 <button
                   type="submit"
                   disabled={!newFolderName.trim()}
-                  className="btn-file-action btn-file-primary"
+                  className={`btn-file-action ${newFolderIsQuarantine || isInsideQuarantineFolder ? 'btn-file-quarantine' : 'btn-file-primary'}`}
                 >
-                  Criar Pasta
+                  {newFolderIsQuarantine || isInsideQuarantineFolder
+                    ? 'Criar Pasta de Quarentena'
+                    : 'Criar Pasta'}
                 </button>
               </div>
             </form>
@@ -1835,6 +2213,218 @@ export const FilesHub: React.FC<FilesHubProps> = ({
         </div>
       )}
 
+      {/* MODAL: INSPEÇÃO SEGURA / DETALHES DE ARQUIVO EM QUARENTENA */}
+      {inspectingQuarantineFile && (
+        <div
+          className="preview-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setInspectingQuarantineFile(null)}
+        >
+          <div
+            className="preview-modal-container quarantine-inspect-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="preview-modal-header quarantine-modal-header">
+              <span className="preview-modal-title">
+                <ShieldAlert size={19} style={{ color: '#dc2626', flexShrink: 0 }} />
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {inspectingQuarantineFile.name}
+                </span>
+                <span className="folder-quarantine-badge">Somente Leitura</span>
+              </span>
+              <div className="preview-modal-actions">
+                {canShareFile(inspectingQuarantineFile) && (
+                  <button
+                    type="button"
+                    className="btn-file-action btn-file-secondary"
+                    onClick={() => {
+                      const target = inspectingQuarantineFile;
+                      setInspectingQuarantineFile(null);
+                      openShareFileModal(target);
+                    }}
+                  >
+                    <Share2 size={15} />
+                    Compartilhar
+                  </button>
+                )}
+                {canDownloadFile(inspectingQuarantineFile) && (
+                  <button
+                    type="button"
+                    className="btn-file-action btn-file-quarantine"
+                    onClick={() => handleDownloadFile(inspectingQuarantineFile)}
+                  >
+                    <Download size={15} />
+                    Baixar (risco)
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn-icon-subtle"
+                  onClick={() => setInspectingQuarantineFile(null)}
+                >
+                  <X size={20} />
+                </button>
+              </div>
+            </div>
+
+            <div className="quarantine-meta-bar">
+              <div className="quarantine-meta-items">
+                <span>
+                  Extensão original:{' '}
+                  <strong>
+                    {(getDisplayExtension(inspectingQuarantineFile) || 'N/A').toUpperCase()}
+                  </strong>
+                </span>
+                <span>
+                  Tamanho: <strong>{formatBytes(inspectingQuarantineFile.sizeBytes)}</strong>
+                </span>
+                <span>
+                  Enviado por: <strong>{inspectingQuarantineFile.authorName}</strong> em{' '}
+                  {formatDateTime(inspectingQuarantineFile.createdAt)}
+                </span>
+              </div>
+              {inspectingQuarantineFile.sha256 && (
+                <div className="quarantine-sha256-bar">
+                  <span className="quarantine-sha256-label">SHA-256:</span>
+                  <code className="quarantine-sha256-code">
+                    {inspectingQuarantineFile.sha256}
+                  </code>
+                  <button
+                    type="button"
+                    className="btn-file-action btn-file-secondary"
+                    style={{ padding: '0.25rem 0.6rem', fontSize: '0.75rem' }}
+                    onClick={() => void handleCopySha256(inspectingQuarantineFile.sha256!)}
+                  >
+                    {copiedSha256 ? <Check size={13} /> : <Copy size={13} />}
+                    {copiedSha256 ? 'Copiado!' : 'Copiar SHA-256'}
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="quarantine-inspect-body">
+              {inspectingQuarantineFile.canInspectText ? (
+                quarantinePreviewLoading ? (
+                  <div className="quarantine-inspect-state">
+                    <Loader2 size={28} className="spin-animate" />
+                    <span>Carregando inspeção segura em texto puro...</span>
+                  </div>
+                ) : quarantinePreviewError ? (
+                  <div className="files-quarantine-banner" role="alert">
+                    <AlertTriangle size={18} className="files-quarantine-banner-icon" />
+                    <span>{quarantinePreviewError}</span>
+                  </div>
+                ) : (
+                  <pre className="quarantine-code-pre">{quarantinePreviewText ?? ''}</pre>
+                )
+              ) : (
+                <div className="quarantine-binary-notice">
+                  <ShieldAlert size={36} style={{ color: '#dc2626' }} />
+                  <h3>Visualização inline bloqueada por segurança</h3>
+                  <p>
+                    Este arquivo em quarentena é binário ou excede o limite de 512 KB para inspeção
+                    de texto. Ele permanece isolado com envelope binário inerte no servidor e não
+                    pode ser executado dentro do BENHERMES.
+                  </p>
+                  {!isAdmin && (
+                    <p style={{ fontWeight: 600 }}>
+                      Apenas o Administrador pode realizar o download controlado deste item.
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: CONFIRMAÇÃO DE RISCO PARA DOWNLOAD DE ARQUIVO EM QUARENTENA (ADMIN) */}
+      {confirmDownloadFile && (
+        <div
+          className="preview-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => {
+            if (!downloadingQuarantine) setConfirmDownloadFile(null);
+          }}
+        >
+          <div
+            className="preview-modal-container"
+            style={{ maxWidth: 520 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="preview-modal-header quarantine-modal-header">
+              <span className="preview-modal-title" style={{ color: '#dc2626' }}>
+                <ShieldAlert size={19} />
+                Confirmar download de arquivo em quarentena
+              </span>
+              <button
+                type="button"
+                className="btn-icon-subtle"
+                disabled={downloadingQuarantine}
+                onClick={() => setConfirmDownloadFile(null)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+              <p style={{ fontSize: '0.9rem', color: 'var(--ink, #0f172a)', margin: 0, lineHeight: 1.5 }}>
+                O arquivo <strong>"{confirmDownloadFile.name}"</strong> está isolado na{' '}
+                <strong>Quarentena</strong> e pode conter código executável ou malicioso. Ao
+                confirmar, o arquivo será baixado mantendo sua extensão original (
+                <strong>{(getDisplayExtension(confirmDownloadFile) || 'original').toUpperCase()}</strong>
+                ) fora do isolamento do BENHERMES.
+              </p>
+
+              <div className="files-quarantine-banner">
+                <AlertTriangle size={18} className="files-quarantine-banner-icon" />
+                <div className="files-quarantine-banner-content">
+                  <span>
+                    Tamanho: <strong>{formatBytes(confirmDownloadFile.sizeBytes)}</strong>
+                  </span>
+                  {confirmDownloadFile.sha256 && (
+                    <div className="quarantine-sha256-bar" style={{ marginTop: '0.35rem' }}>
+                      <span className="quarantine-sha256-label">SHA-256:</span>
+                      <code className="quarantine-sha256-code">{confirmDownloadFile.sha256}</code>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.55rem', marginTop: '0.25rem' }}>
+                <button
+                  type="button"
+                  className="btn-file-action btn-file-secondary"
+                  disabled={downloadingQuarantine}
+                  onClick={() => setConfirmDownloadFile(null)}
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  className="btn-file-action btn-file-quarantine"
+                  disabled={downloadingQuarantine}
+                  onClick={() => void handleConfirmQuarantineDownload()}
+                >
+                  {downloadingQuarantine ? (
+                    <>
+                      <Loader2 size={15} className="spin-animate" />
+                      Baixando...
+                    </>
+                  ) : (
+                    <>
+                      <Download size={15} />
+                      Entendo os riscos — Baixar arquivo
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* MODAL: COMPARTILHAMENTO DE ARQUIVO OU PASTA */}
       <ShareLinkModal
         isOpen={Boolean(shareTarget)}
@@ -1842,6 +2432,7 @@ export const FilesHub: React.FC<FilesHubProps> = ({
         resourceId={shareTarget?.resourceId || ''}
         resourceTitle={shareTarget?.resourceTitle || ''}
         resourcePreviewable={shareTarget?.resourcePreviewable ?? false}
+        isQuarantine={Boolean(shareTarget?.isQuarantine)}
         onClose={() => setShareTarget(null)}
         onNotify={(msg, type) => onNotify(msg, type === 'info' ? '' : (type || ''))}
       />

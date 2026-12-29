@@ -34,6 +34,7 @@ export interface SharedFolder {
   canShare?: boolean;
   isSystem?: boolean;
   systemKey?: string | null;
+  isQuarantine?: boolean;
 }
 
 export interface SharedFile {
@@ -51,6 +52,12 @@ export interface SharedFile {
   updatedAt: string;
   note?: string | null;
   canEdit?: boolean;
+  canShare?: boolean;
+  canDownload?: boolean;
+  isQuarantined?: boolean;
+  sha256?: string | null;
+  originalExtension?: string | null;
+  canInspectText?: boolean;
 }
 
 export interface FolderStats {

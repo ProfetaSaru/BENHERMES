@@ -45,6 +45,9 @@ export interface ResourceLinkSummary {
   createdAt: string;
   canRemove: boolean;
   canOpenInOriginTab: boolean;
+  isQuarantine?: boolean;
+  isQuarantined?: boolean;
+  canDownload?: boolean;
 }
 
 export interface PendingResourceLinkDraft {
@@ -90,6 +93,7 @@ export interface CatalogFolderItem {
   authorName: string;
   updatedAt: string;
   note?: string | null;
+  isQuarantine?: boolean;
 }
 
 export interface CatalogFileItem {
@@ -104,6 +108,9 @@ export interface CatalogFileItem {
   note?: string | null;
   previewable: boolean;
   previewType: ResourceFilePreviewType;
+  isQuarantined?: boolean;
+  sha256?: string | null;
+  originalExtension?: string | null;
 }
 
 export interface ResourceLinksCatalogResponse {
@@ -141,6 +148,10 @@ export interface ResourceLinkFilePreview {
   folderId: string | null;
   previewable: boolean;
   previewType: ResourceFilePreviewType;
+  isQuarantined?: boolean;
+  sha256?: string | null;
+  originalExtension?: string | null;
+  canDownload?: boolean;
 }
 
 export interface ResourceLinkFolderMeta {
@@ -151,6 +162,7 @@ export interface ResourceLinkFolderMeta {
   createdAt: string;
   updatedAt: string;
   note?: string | null;
+  isQuarantine?: boolean;
 }
 
 export interface ResourceLinkFolderChild extends ResourceLinkFolderMeta {

@@ -69,6 +69,21 @@ import {
   createAuditRequestContext,
   sanitizeSenhasRequestMetadata,
 } from './auditLog.ts';
+import {
+  buildQuarantineAuditMetadata,
+  buildQuarantineAuditSummary,
+} from './auditCatalog.ts';
+import {
+  isBlockedFileExtension,
+  normalizeFilenameExtension,
+  openQuarantinedFileReadStream,
+  QUARANTINE_VIEW_CSP,
+  QuarantineError,
+  readQuarantinedTextPreview,
+  resolveSafeQuarantineFilePath,
+  streamUploadToQuarantineFile,
+  validateQuarantineEnvelope,
+} from './quarantine.ts';
 import { handleAuditRoutes } from './auditRoutes.ts';
 import { validarConfig } from './ranking/config.ts';
 import { chavesDoAmbiente, gerarComentarios, limparEntrada, provedoresDoAmbiente, type Provedor } from './ranking/ia.ts';
@@ -87,23 +102,41 @@ const MAX_BODY_BYTES = 5 * 1024 * 1024; // 5 MB (para mapas/relatórios grandes)
 const MAX_WHATSAPP_BODY_BYTES = 30 * 1024 * 1024;
 const MAX_BASE_UPLOAD_BYTES = 100 * 1024 * 1024; // 100 MB para bases CSV consolidadas
 
-const BLOCKED_FILE_EXTENSIONS = new Set([
-  '.exe',
-  '.bat',
-  '.cmd',
-  '.sh',
-  '.vbs',
-  '.msi',
-  '.ps1',
-  '.scr',
-  '.com',
-  '.pif',
-  '.reg',
-  '.dll',
-  '.jar',
-  '.hta',
-  '.cpl',
-]);
+function buildSafeContentDisposition(
+  action: 'view' | 'download',
+  rawFilename: string
+): string {
+  const displayName = (rawFilename || 'arquivo').replace(/[\r\n\0]/g, '_');
+  const safeAsciiName =
+    displayName
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^\x20-\x7E]|["\\;]/g, '_')
+      .trim() || 'arquivo';
+  const safeEncodedName = encodeURIComponent(displayName);
+  const dispositionType = action === 'view' ? 'inline' : 'attachment';
+  return `${dispositionType}; filename="${safeAsciiName}"; filename*=UTF-8''${safeEncodedName}`;
+}
+
+function isActiveInlineContent(displayName: string, mime: string): boolean {
+  const lowerMime = (mime || '').toLowerCase();
+  const lowerName = (displayName || '').toLowerCase();
+  return (
+    lowerMime.includes('svg') ||
+    lowerMime.includes('html') ||
+    lowerMime.includes('xml') ||
+    lowerMime.includes('javascript') ||
+    lowerMime.includes('ecmascript') ||
+    lowerName.endsWith('.svg') ||
+    lowerName.endsWith('.html') ||
+    lowerName.endsWith('.htm') ||
+    lowerName.endsWith('.xml') ||
+    lowerName.endsWith('.xhtml') ||
+    lowerName.endsWith('.js') ||
+    lowerName.endsWith('.mjs') ||
+    lowerName.endsWith('.cjs')
+  );
+}
 
 function streamUploadToFile(
   req: IncomingMessage,
@@ -316,42 +349,84 @@ function streamSharedFileResponse(
   res: ServerResponse,
   payload: SharedFilePayload,
   filePath: string,
-  action: 'view' | 'download'
+  action: 'view' | 'download',
+  options?: { confirmQuarantine?: boolean }
 ): void {
   req.setTimeout?.(0);
   const displayName = payload.name || payload.originalName || 'arquivo';
-  const safeAsciiName =
-    displayName
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .replace(/[^\x20-\x7E]|["\\;]/g, '_')
-      .trim() || 'arquivo';
-  const safeEncodedName = encodeURIComponent(displayName);
+
+  if (payload.isQuarantined) {
+    if (action === 'view') {
+      try {
+        const text = readQuarantinedTextPreview(filePath, displayName, payload.sizeBytes);
+        const textBuf = Buffer.from(text, 'utf-8');
+        res.statusCode = 200;
+        applyShareSecurityHeaders(res);
+        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+        res.setHeader('Content-Length', String(textBuf.length));
+        res.setHeader('Content-Security-Policy', QUARANTINE_VIEW_CSP);
+        res.setHeader('Content-Disposition', buildSafeContentDisposition('view', displayName));
+        res.end(textBuf);
+      } catch (err: any) {
+        if (err instanceof QuarantineError) {
+          sendShareJson(res, err.status, {
+            erro: err.message,
+            ...(err.code ? { code: err.code } : {}),
+          });
+        } else {
+          sendShareJson(res, 500, { erro: 'Erro ao inspecionar arquivo em quarentena.' });
+        }
+      }
+      return;
+    }
+
+    if (!options?.confirmQuarantine) {
+      sendShareJson(res, 400, {
+        erro: 'Confirmação de risco obrigatória para baixar arquivo em quarentena (?confirmQuarantine=1).',
+        code: 'quarantine_confirmation_required',
+      });
+      return;
+    }
+
+    try {
+      const { payloadSize } = validateQuarantineEnvelope(filePath);
+      const stream = openQuarantinedFileReadStream(filePath);
+      res.statusCode = 200;
+      applyShareSecurityHeaders(res);
+      res.setHeader('Content-Type', 'application/octet-stream');
+      res.setHeader('Content-Length', String(payloadSize));
+      res.setHeader('Content-Disposition', buildSafeContentDisposition('download', displayName));
+      stream.on('error', () => {
+        if (!res.headersSent) {
+          sendShareJson(res, 500, { erro: 'Erro ao ler o arquivo em quarentena.' });
+        } else {
+          res.end();
+        }
+      });
+      stream.pipe(res);
+    } catch (err: any) {
+      if (err instanceof QuarantineError) {
+        sendShareJson(res, err.status, {
+          erro: err.message,
+          ...(err.code ? { code: err.code } : {}),
+        });
+      } else {
+        sendShareJson(res, 500, { erro: 'Erro ao ler o arquivo em quarentena.' });
+      }
+    }
+    return;
+  }
+
   const mime = payload.mimeType || 'application/octet-stream';
-  const lowerMime = mime.toLowerCase();
-  const lowerName = displayName.toLowerCase();
   const statSize = fs.statSync(filePath).size;
 
   res.statusCode = 200;
   applyShareSecurityHeaders(res);
   res.setHeader('Content-Type', mime);
   res.setHeader('Content-Length', String(statSize));
-  res.setHeader(
-    'Content-Disposition',
-    `${action === 'view' ? 'inline' : 'attachment'}; filename="${safeAsciiName}"; filename*=UTF-8''${safeEncodedName}`
-  );
+  res.setHeader('Content-Disposition', buildSafeContentDisposition(action, displayName));
 
-  if (
-    action === 'view' &&
-    (lowerMime.includes('svg') ||
-      lowerMime.includes('html') ||
-      lowerMime.includes('xml') ||
-      lowerName.endsWith('.svg') ||
-      lowerName.endsWith('.html') ||
-      lowerName.endsWith('.htm') ||
-      lowerName.endsWith('.xml') ||
-      lowerName.endsWith('.xhtml'))
-  ) {
+  if (action === 'view' && isActiveInlineContent(displayName, mime)) {
     res.setHeader('Content-Security-Policy', 'sandbox');
   }
 
@@ -631,7 +706,7 @@ export function createApiHandler(
             }
           } else {
             const fileInfo = appDb.getSharedFileForShare(link.resourceId);
-            if (!fileInfo || !appDb.resolveSharedFileDiskPath(fileInfo.storagePath)) {
+            if (!fileInfo || !appDb.resolveSharedFileDiskPath(fileInfo.storagePath, fileInfo.isQuarantined)) {
               sendShareJson(res, 410, {
                 erro: 'O arquivo compartilhado não está mais disponível.',
                 code: 'resource_deleted',
@@ -890,7 +965,7 @@ export function createApiHandler(
             }
           } else {
             const loaded = appDb.getSharedFileForShare(freshLink.resourceId);
-            if (!loaded || !appDb.resolveSharedFileDiskPath(loaded.storagePath)) {
+            if (!loaded || !appDb.resolveSharedFileDiskPath(loaded.storagePath, loaded.isQuarantined)) {
               sendShareJson(res, 410, {
                 erro: 'O arquivo compartilhado não está mais disponível.',
                 code: 'resource_deleted',
@@ -1055,6 +1130,8 @@ export function createApiHandler(
             return true;
           }
 
+          const confirmQuarantine = urlObj.searchParams.get('confirmQuarantine') === '1';
+
           if (link.resourceType === 'folder') {
             const fileId = (urlObj.searchParams.get('fileId') || '').trim();
             if (!fileId) {
@@ -1081,7 +1158,10 @@ export function createApiHandler(
               return true;
             }
 
-            const filePath = appDb.resolveSharedFileDiskPath(fileInfo.storagePath);
+            const filePath = appDb.resolveSharedFileDiskPath(
+              fileInfo.storagePath,
+              fileInfo.isQuarantined
+            );
             if (!filePath) {
               sendShareJson(res, 410, {
                 erro: 'Arquivo físico não encontrado no servidor.',
@@ -1090,7 +1170,32 @@ export function createApiHandler(
               return true;
             }
 
-            streamSharedFileResponse(req, res, fileInfo.payload, filePath, action);
+            if (fileInfo.isQuarantined) {
+              auditCtx.setResource({
+                type: 'file',
+                id: fileInfo.payload.id,
+                label: fileInfo.payload.name || fileInfo.payload.originalName,
+              });
+              auditCtx.mergeMetadata(
+                buildQuarantineAuditMetadata({
+                  isQuarantined: true,
+                  sha256: fileInfo.payload.sha256,
+                  originalExtension: fileInfo.payload.originalExtension,
+                  ...(action === 'download' ? { confirmQuarantine } : {}),
+                  extra: { linkId: link.id, folderId: link.resourceId },
+                })
+              );
+              auditCtx.setSummary(
+                buildQuarantineAuditSummary(
+                  action === 'download' ? 'share_download' : 'share_view',
+                  fileInfo.payload.name || fileInfo.payload.originalName
+                )
+              );
+            }
+
+            streamSharedFileResponse(req, res, fileInfo.payload, filePath, action, {
+              confirmQuarantine,
+            });
             return true;
           }
 
@@ -1104,7 +1209,10 @@ export function createApiHandler(
             return true;
           }
 
-          const filePath = appDb.resolveSharedFileDiskPath(fileInfo.storagePath);
+          const filePath = appDb.resolveSharedFileDiskPath(
+            fileInfo.storagePath,
+            fileInfo.isQuarantined
+          );
           if (!filePath) {
             sendShareJson(res, 410, {
               erro: 'Arquivo físico não encontrado no servidor.',
@@ -1113,7 +1221,32 @@ export function createApiHandler(
             return true;
           }
 
-          streamSharedFileResponse(req, res, fileInfo.payload, filePath, action);
+          if (fileInfo.isQuarantined) {
+            auditCtx.setResource({
+              type: 'file',
+              id: fileInfo.payload.id,
+              label: fileInfo.payload.name || fileInfo.payload.originalName,
+            });
+            auditCtx.mergeMetadata(
+              buildQuarantineAuditMetadata({
+                isQuarantined: true,
+                sha256: fileInfo.payload.sha256,
+                originalExtension: fileInfo.payload.originalExtension,
+                ...(action === 'download' ? { confirmQuarantine } : {}),
+                extra: { linkId: link.id },
+              })
+            );
+            auditCtx.setSummary(
+              buildQuarantineAuditSummary(
+                action === 'download' ? 'share_download' : 'share_view',
+                fileInfo.payload.name || fileInfo.payload.originalName
+              )
+            );
+          }
+
+          streamSharedFileResponse(req, res, fileInfo.payload, filePath, action, {
+            confirmQuarantine,
+          });
           return true;
         }
 
@@ -1840,12 +1973,30 @@ export function createApiHandler(
         // Criar pasta: POST /api/files/folders
         if (pathname === '/api/files/folders' && method === 'POST') {
           const body = await readJsonBody(req);
+          const requestedQuarantine = Boolean(body.isQuarantine);
+          const parentId = body.parentId ? String(body.parentId) : undefined;
+          const willBeQuarantine =
+            requestedQuarantine || Boolean(parentId && appDb.isQuarantineFolder(parentId));
+          if (willBeQuarantine) {
+            auditCtx.mergeMetadata(buildQuarantineAuditMetadata({ isQuarantine: true }));
+          }
           try {
             const folder = appDb.createSharedFolder(currentUser, {
               name: String(body.name || ''),
-              parentId: body.parentId ? String(body.parentId) : undefined,
+              parentId,
               note: body.note,
+              isQuarantine: requestedQuarantine,
             });
+            auditCtx.setResource({ type: 'folder', id: folder.id, label: folder.name });
+            auditCtx.mergeMetadata(
+              buildQuarantineAuditMetadata({
+                isQuarantine: folder.isQuarantine,
+                extra: { parentId: folder.parentId },
+              })
+            );
+            if (folder.isQuarantine) {
+              auditCtx.setSummary(buildQuarantineAuditSummary('folder_create', folder.name));
+            }
             sendJson(res, 201, { folder });
           } catch (err: any) {
             sendJson(res, getErrorStatus(err, 400), { erro: err.message || 'Erro ao criar pasta.' });
@@ -1881,6 +2032,11 @@ export function createApiHandler(
             }
             try {
               const updated = appDb.updateSharedFolderNote(currentUser, folderId, body?.note ?? null);
+              if (updated.isQuarantine) {
+                auditCtx.setResource({ type: 'folder', id: updated.id, label: updated.name });
+                auditCtx.mergeMetadata(buildQuarantineAuditMetadata({ isQuarantine: true }));
+                auditCtx.setSummary(buildQuarantineAuditSummary('folder_note', updated.name));
+              }
               sendJson(res, 200, { folder: updated });
             } catch (err: any) {
               sendJson(res, getErrorStatus(err, 400), {
@@ -1897,6 +2053,11 @@ export function createApiHandler(
             const body = await readJsonBody(req);
             try {
               const updated = appDb.renameSharedFolder(currentUser, folderId, String(body.name || ''));
+              if (updated.isQuarantine) {
+                auditCtx.setResource({ type: 'folder', id: updated.id, label: updated.name });
+                auditCtx.mergeMetadata(buildQuarantineAuditMetadata({ isQuarantine: true }));
+                auditCtx.setSummary(buildQuarantineAuditSummary('folder_rename', updated.name));
+              }
               sendJson(res, 200, { folder: updated });
             } catch (err: any) {
               sendJson(res, getErrorStatus(err, 403), { erro: err.message || 'Erro ao renomear pasta.' });
@@ -1906,6 +2067,11 @@ export function createApiHandler(
 
           // Excluir pasta: DELETE /api/files/folders/:id
           if (method === 'DELETE') {
+            const isQuarantineBefore = appDb.isQuarantineFolder(folderId);
+            if (isQuarantineBefore) {
+              auditCtx.mergeMetadata(buildQuarantineAuditMetadata({ isQuarantine: true }));
+              auditCtx.setSummary(buildQuarantineAuditSummary('folder_delete', folderId));
+            }
             try {
               appDb.deleteSharedFolder(currentUser, folderId);
               sendJson(res, 200, { ok: true });
@@ -1942,16 +2108,78 @@ export function createApiHandler(
             return true;
           }
 
-          const ext = path.extname(originalName).toLowerCase();
-          if (BLOCKED_FILE_EXTENSIONS.has(ext)) {
+          const inQuarantine = Boolean(folderId && appDb.isQuarantineFolder(folderId));
+          const normalizedExt = normalizeFilenameExtension(originalName);
+
+          if (inQuarantine) {
+            auditCtx.mergeMetadata(
+              buildQuarantineAuditMetadata({
+                isQuarantined: true,
+                originalExtension: normalizedExt || null,
+                extra: { folderId },
+              })
+            );
+            if (currentUser.role !== 'admin') {
+              sendJson(res, 403, {
+                erro: 'Apenas o Administrador pode enviar arquivos para pastas de quarentena.',
+              });
+              return true;
+            }
+
+            const fileUuid = crypto.randomUUID();
+            const storageFilename = `${fileUuid}.quarantine`;
+            const targetFilePath = path.join(appDb.quarantineDir, storageFilename);
+
+            try {
+              const { size, sha256 } = await streamUploadToQuarantineFile(req, targetFilePath);
+              if (size === 0) {
+                sendJson(res, 400, { erro: 'O arquivo enviado está vazio.' });
+                return true;
+              }
+
+              const file = appDb.createSharedFile(currentUser, {
+                folderId,
+                name: originalName,
+                originalName,
+                storagePath: storageFilename,
+                mimeType: 'application/octet-stream',
+                sizeBytes: size,
+                isQuarantined: true,
+                sha256,
+                originalExtension: normalizedExt || null,
+              });
+              auditCtx.setResource({ type: 'file', id: file.id, label: file.name });
+              auditCtx.mergeMetadata(
+                buildQuarantineAuditMetadata({
+                  isQuarantined: true,
+                  sha256: file.sha256,
+                  originalExtension: file.originalExtension,
+                  extra: { folderId: file.folderId, sizeBytes: file.sizeBytes },
+                })
+              );
+              auditCtx.setSummary(buildQuarantineAuditSummary('file_upload', file.name));
+              sendJson(res, 201, { file });
+            } catch (err: any) {
+              try {
+                if (fs.existsSync(targetFilePath)) fs.unlinkSync(targetFilePath);
+              } catch {}
+              sendJson(res, getErrorStatus(err, 400), {
+                erro: err.message || 'Erro durante o envio do arquivo para quarentena.',
+              });
+            }
+            return true;
+          }
+
+          if (isBlockedFileExtension(originalName)) {
             sendJson(res, 400, {
-              erro: `Arquivos com extensão "${ext}" não são permitidos por motivos de segurança.`,
+              erro: `Arquivos com extensão "${normalizedExt || originalName}" não são permitidos fora de pastas de quarentena por motivos de segurança.`,
             });
             return true;
           }
 
           const fileUuid = crypto.randomUUID();
-          const storageFilename = `${fileUuid}${ext || ''}`;
+          const safeStorageExt = /^\.[a-z0-9]{1,16}$/.test(normalizedExt) ? normalizedExt : '';
+          const storageFilename = `${fileUuid}${safeStorageExt}`;
           const targetFilePath = path.join(appDb.uploadsDir, storageFilename);
 
           try {
@@ -1972,6 +2200,8 @@ export function createApiHandler(
               storagePath: storageFilename,
               mimeType: contentTypeHeader,
               sizeBytes: size,
+              isQuarantined: false,
+              originalExtension: normalizedExt || null,
             });
             auditCtx.setResource({ type: 'file', id: file.id, label: file.name });
             auditCtx.mergeMetadata({ folderId: file.folderId, sizeBytes: file.sizeBytes, mimeType: file.mimeType });
@@ -1999,22 +2229,80 @@ export function createApiHandler(
             return true;
           }
 
-          const filePath = path.join(appDb.uploadsDir, file.storagePath);
+          const displayName = file.name || file.originalName;
+          auditCtx.setResource({ type: 'file', id: file.id, label: displayName });
+
+          if (file.isQuarantined) {
+            const confirmQuarantine = urlObj.searchParams.get('confirmQuarantine') === '1';
+            auditCtx.mergeMetadata(
+              buildQuarantineAuditMetadata({
+                isQuarantined: true,
+                sha256: file.sha256,
+                originalExtension: file.originalExtension,
+                confirmQuarantine,
+                extra: { sizeBytes: file.sizeBytes },
+              })
+            );
+            auditCtx.setSummary(buildQuarantineAuditSummary('file_download', displayName));
+
+            if (currentUser.role !== 'admin') {
+              sendJson(res, 403, {
+                erro: 'Apenas o Administrador pode baixar arquivos em quarentena.',
+              });
+              return true;
+            }
+
+            if (!confirmQuarantine) {
+              sendJson(res, 400, {
+                erro: 'Confirmação de risco obrigatória para baixar arquivo em quarentena (?confirmQuarantine=1).',
+                code: 'quarantine_confirmation_required',
+              });
+              return true;
+            }
+
+            try {
+              const filePath = resolveSafeQuarantineFilePath(appDb.quarantineDir, file.storagePath);
+              const { payloadSize } = validateQuarantineEnvelope(filePath);
+              const stream = openQuarantinedFileReadStream(filePath);
+              res.statusCode = 200;
+              res.setHeader('Content-Type', 'application/octet-stream');
+              res.setHeader('Content-Length', String(payloadSize));
+              res.setHeader('X-Content-Type-Options', 'nosniff');
+              res.setHeader('Cache-Control', 'no-store');
+              res.setHeader('Content-Disposition', buildSafeContentDisposition('download', displayName));
+              stream.on('error', () => {
+                if (!res.headersSent) {
+                  sendJson(res, 500, { erro: 'Erro ao ler o arquivo em quarentena.' });
+                } else {
+                  res.end();
+                }
+              });
+              stream.pipe(res);
+            } catch (err: any) {
+              if (err instanceof QuarantineError) {
+                sendJson(res, err.status, {
+                  erro: err.message,
+                  ...(err.code ? { code: err.code } : {}),
+                });
+              } else {
+                sendJson(res, 500, { erro: err.message || 'Erro ao ler arquivo em quarentena.' });
+              }
+            }
+            return true;
+          }
+
+          const filePath = path.join(appDb.uploadsDir, path.basename(file.storagePath));
           if (!fs.existsSync(filePath)) {
             sendJson(res, 404, { erro: 'Arquivo físico não encontrado no servidor.' });
             return true;
           }
 
-          const safeFilename = encodeURIComponent(file.name || file.originalName);
-          auditCtx.setResource({ type: 'file', id: file.id, label: file.name || file.originalName });
           auditCtx.mergeMetadata({ sizeBytes: file.sizeBytes, mimeType: file.mimeType });
           res.statusCode = 200;
           res.setHeader('Content-Type', file.mimeType || 'application/octet-stream');
           res.setHeader('Content-Length', String(file.sizeBytes));
-          res.setHeader(
-            'Content-Disposition',
-            `attachment; filename="${(file.name || file.originalName).replace(/["\\]/g, '_')}"; filename*=UTF-8''${safeFilename}`
-          );
+          res.setHeader('X-Content-Type-Options', 'nosniff');
+          res.setHeader('Content-Disposition', buildSafeContentDisposition('download', displayName));
           const stream = fs.createReadStream(filePath);
           stream.pipe(res);
           return true;
@@ -2029,22 +2317,63 @@ export function createApiHandler(
             return true;
           }
 
-          const filePath = path.join(appDb.uploadsDir, file.storagePath);
+          const displayName = file.name || file.originalName;
+          auditCtx.setResource({ type: 'file', id: file.id, label: displayName });
+
+          if (file.isQuarantined) {
+            auditCtx.mergeMetadata(
+              buildQuarantineAuditMetadata({
+                isQuarantined: true,
+                sha256: file.sha256,
+                originalExtension: file.originalExtension,
+                extra: { sizeBytes: file.sizeBytes },
+              })
+            );
+            auditCtx.setSummary(buildQuarantineAuditSummary('file_view', displayName));
+
+            try {
+              const filePath = resolveSafeQuarantineFilePath(appDb.quarantineDir, file.storagePath);
+              const text = readQuarantinedTextPreview(filePath, displayName, file.sizeBytes);
+              const textBuf = Buffer.from(text, 'utf-8');
+              res.statusCode = 200;
+              res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+              res.setHeader('Content-Length', String(textBuf.length));
+              res.setHeader('X-Content-Type-Options', 'nosniff');
+              res.setHeader('Content-Security-Policy', QUARANTINE_VIEW_CSP);
+              res.setHeader('Cache-Control', 'no-store');
+              res.setHeader('Content-Disposition', buildSafeContentDisposition('view', displayName));
+              res.end(textBuf);
+            } catch (err: any) {
+              if (err instanceof QuarantineError) {
+                sendJson(res, err.status, {
+                  erro: err.message,
+                  ...(err.code ? { code: err.code } : {}),
+                });
+              } else {
+                sendJson(res, 500, {
+                  erro: err.message || 'Erro ao inspecionar arquivo em quarentena.',
+                });
+              }
+            }
+            return true;
+          }
+
+          const filePath = path.join(appDb.uploadsDir, path.basename(file.storagePath));
           if (!fs.existsSync(filePath)) {
             sendJson(res, 404, { erro: 'Arquivo físico não encontrado no servidor.' });
             return true;
           }
 
-          const safeFilename = encodeURIComponent(file.name || file.originalName);
-          auditCtx.setResource({ type: 'file', id: file.id, label: file.name || file.originalName });
-          auditCtx.mergeMetadata({ sizeBytes: file.sizeBytes, mimeType: file.mimeType });
+          const mime = file.mimeType || 'application/octet-stream';
+          auditCtx.mergeMetadata({ sizeBytes: file.sizeBytes, mimeType: mime });
           res.statusCode = 200;
-          res.setHeader('Content-Type', file.mimeType || 'application/octet-stream');
+          res.setHeader('Content-Type', mime);
           res.setHeader('Content-Length', String(file.sizeBytes));
-          res.setHeader(
-            'Content-Disposition',
-            `inline; filename="${(file.name || file.originalName).replace(/["\\]/g, '_')}"; filename*=UTF-8''${safeFilename}`
-          );
+          res.setHeader('X-Content-Type-Options', 'nosniff');
+          if (isActiveInlineContent(displayName, mime)) {
+            res.setHeader('Content-Security-Policy', 'sandbox');
+          }
+          res.setHeader('Content-Disposition', buildSafeContentDisposition('view', displayName));
           const stream = fs.createReadStream(filePath);
           stream.pipe(res);
           return true;
@@ -2062,6 +2391,17 @@ export function createApiHandler(
           }
           try {
             const updated = appDb.updateSharedFileNote(currentUser, fileId, body?.note ?? null);
+            if (updated.isQuarantined) {
+              auditCtx.setResource({ type: 'file', id: updated.id, label: updated.name });
+              auditCtx.mergeMetadata(
+                buildQuarantineAuditMetadata({
+                  isQuarantined: true,
+                  sha256: updated.sha256,
+                  originalExtension: updated.originalExtension,
+                })
+              );
+              auditCtx.setSummary(buildQuarantineAuditSummary('file_note', updated.name));
+            }
             sendJson(res, 200, { file: updated });
           } catch (err: any) {
             sendJson(res, getErrorStatus(err, 400), {
@@ -2078,20 +2418,43 @@ export function createApiHandler(
           const body = await readJsonBody(req);
           try {
             const updated = appDb.renameSharedFile(currentUser, fileId, String(body.name || ''));
+            if (updated.isQuarantined) {
+              auditCtx.setResource({ type: 'file', id: updated.id, label: updated.name });
+              auditCtx.mergeMetadata(
+                buildQuarantineAuditMetadata({
+                  isQuarantined: true,
+                  sha256: updated.sha256,
+                  originalExtension: updated.originalExtension,
+                })
+              );
+              auditCtx.setSummary(buildQuarantineAuditSummary('file_rename', updated.name));
+            }
             sendJson(res, 200, { file: updated });
           } catch (err: any) {
-            sendJson(res, 403, { erro: err.message || 'Erro ao renomear arquivo.' });
+            sendJson(res, getErrorStatus(err, 403), { erro: err.message || 'Erro ao renomear arquivo.' });
           }
           return true;
         }
 
         // Excluir arquivo: DELETE /api/files/:id
         if (method === 'DELETE') {
+          const existingBefore = appDb.getSharedFileById(fileId, currentUser);
+          if (existingBefore?.isQuarantined) {
+            auditCtx.setResource({ type: 'file', id: existingBefore.id, label: existingBefore.name });
+            auditCtx.mergeMetadata(
+              buildQuarantineAuditMetadata({
+                isQuarantined: true,
+                sha256: existingBefore.sha256,
+                originalExtension: existingBefore.originalExtension,
+              })
+            );
+            auditCtx.setSummary(buildQuarantineAuditSummary('file_delete', existingBefore.name));
+          }
           try {
             appDb.deleteSharedFile(currentUser, fileId);
             sendJson(res, 200, { ok: true });
           } catch (err: any) {
-            sendJson(res, 403, { erro: err.message || 'Erro ao excluir arquivo.' });
+            sendJson(res, getErrorStatus(err, 403), { erro: err.message || 'Erro ao excluir arquivo.' });
           }
           return true;
         }
@@ -2427,6 +2790,16 @@ export function createApiHandler(
         }
         try {
           const created = appDb.createShareLink(currentUser, validation.sanitized);
+          const isQuarantineShare =
+            (validation.sanitized.resourceType === 'folder' &&
+              appDb.isQuarantineFolder(validation.sanitized.resourceId)) ||
+            (validation.sanitized.resourceType === 'file' &&
+              appDb.isSharedFileQuarantined(validation.sanitized.resourceId));
+          const sharedFileMeta =
+            isQuarantineShare && validation.sanitized.resourceType === 'file'
+              ? appDb.getSharedFileById(validation.sanitized.resourceId, currentUser)
+              : null;
+
           auditCtx.setResource({
             type: 'share_link',
             id: created.link.id,
@@ -2437,7 +2810,22 @@ export function createApiHandler(
             resourceType: validation.sanitized.resourceType,
             resourceId: validation.sanitized.resourceId,
             isCustomSlug: Boolean(created.link.customSlug),
+            ...(isQuarantineShare
+              ? buildQuarantineAuditMetadata({
+                  isQuarantine: true,
+                  sha256: sharedFileMeta?.sha256,
+                  originalExtension: sharedFileMeta?.originalExtension,
+                })
+              : {}),
           });
+          if (isQuarantineShare) {
+            auditCtx.setSummary(
+              buildQuarantineAuditSummary(
+                'share_link_create',
+                sharedFileMeta?.name || validation.sanitized.resourceId
+              )
+            );
+          }
           sendJson(res, 201, created);
         } catch (err: any) {
           if (err instanceof ShareOperationError) {
@@ -2587,6 +2975,7 @@ export function createApiHandler(
           appDb,
           readJsonBody,
           sendJson,
+          auditCtx,
         });
       }
 

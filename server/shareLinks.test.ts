@@ -3593,4 +3593,219 @@ describe('Links de Compartilhamento (Notas e Arquivos): Segurança, Atomicidade,
       } catch {}
     }
   });
+
+  it('aplica regras de Quarentena nos links externos: somente Admin com senha, ocultação em pasta pai comum, view texto puro e download com confirmQuarantine=1', async () => {
+    const admin = db.getUserById(adminId)!;
+    const supA = db.getUserById(supervisorAId)!;
+
+    // Cria pasta pai comum (autor Supervisor A) + arquivo normal + subpasta de quarentena (Admin) com .bat e .exe
+    const normalParent = db.createSharedFolder(supA, { name: 'Documentos Comuns' });
+    const normalFile = createDiskFile(supA as any, {
+      folderId: normalParent.id,
+      name: 'manual.txt',
+      content: 'Manual operacional normal',
+    });
+
+    const quarantineSub = db.createSharedFolder(admin, {
+      name: 'Scripts Isolados',
+      parentId: normalParent.id,
+      isQuarantine: true,
+    });
+
+    const batContent = Buffer.from('@echo off\r\necho externo\r\n', 'utf-8');
+    const batStorage = `${Math.random().toString(36).slice(2)}.quarantine`;
+    const { writeBufferToQuarantineFile } = await import('./quarantine.ts');
+    const batWrite = writeBufferToQuarantineFile(
+      path.join(db.quarantineDir, batStorage),
+      batContent
+    );
+    const qBatFile = db.createSharedFile(admin, {
+      folderId: quarantineSub.id,
+      name: 'externo.bat',
+      originalName: 'externo.bat',
+      storagePath: batStorage,
+      mimeType: 'application/octet-stream',
+      sizeBytes: batWrite.size,
+      isQuarantined: true,
+      sha256: batWrite.sha256,
+      originalExtension: '.bat',
+    });
+
+    const exeContent = Buffer.from([0x4d, 0x5a, 0x00, 0x01, 0x02]);
+    const exeStorage = `${Math.random().toString(36).slice(2)}.quarantine`;
+    const exeWrite = writeBufferToQuarantineFile(
+      path.join(db.quarantineDir, exeStorage),
+      exeContent
+    );
+    const qExeFile = db.createSharedFile(admin, {
+      folderId: quarantineSub.id,
+      name: 'bin.exe',
+      originalName: 'bin.exe',
+      storagePath: exeStorage,
+      mimeType: 'application/octet-stream',
+      sizeBytes: exeWrite.size,
+      isQuarantined: true,
+      sha256: exeWrite.sha256,
+      originalExtension: '.exe',
+    });
+
+    // 1. Não-admin NÃO pode criar link para pasta ou arquivo de quarentena (403)
+    for (const token of [gerenteToken, supervisorAToken]) {
+      const deniedFolder = await callApi(handler, {
+        method: 'POST',
+        url: '/api/share-links',
+        token,
+        body: {
+          resourceType: 'folder',
+          resourceId: quarantineSub.id,
+          mode: 'password',
+          password: 'SenhaForte1',
+          permissions: { allowRead: true, allowCopy: false, allowDownload: false },
+          expiresIn: '24h',
+        },
+      });
+      expect(deniedFolder.status).toBe(403);
+
+      const deniedFile = await callApi(handler, {
+        method: 'POST',
+        url: '/api/share-links',
+        token,
+        body: {
+          resourceType: 'file',
+          resourceId: qBatFile.id,
+          mode: 'password',
+          password: 'SenhaForte1',
+          permissions: { allowRead: true, allowCopy: false, allowDownload: false },
+          expiresIn: '24h',
+        },
+      });
+      expect(deniedFile.status).toBe(403);
+    }
+
+    // 2. Admin tentando criar link one_time para quarentena -> 400
+    const oneTimeDenied = await callApi(handler, {
+      method: 'POST',
+      url: '/api/share-links',
+      token: adminToken,
+      body: {
+        resourceType: 'file',
+        resourceId: qBatFile.id,
+        mode: 'one_time',
+        permissions: { allowRead: true, allowCopy: false, allowDownload: false },
+        expiresIn: '24h',
+      },
+    });
+    expect(oneTimeDenied.status).toBe(400);
+
+    // 3. Compartilhamento de pasta pai comum OCULTA subpasta e arquivos de quarentena
+    const normalShareRes = await callApi(handler, {
+      method: 'POST',
+      url: '/api/share-links',
+      token: supervisorAToken,
+      body: {
+        resourceType: 'folder',
+        resourceId: normalParent.id,
+        mode: 'password',
+        password: 'PastaComum1',
+        permissions: { allowRead: true, allowCopy: false, allowDownload: true },
+        expiresIn: '24h',
+      },
+    });
+    expect(normalShareRes.status).toBe(201);
+    const normalUnlock = await callApi(handler, {
+      method: 'POST',
+      url: `/api/share/${normalShareRes.data.token}/unlock`,
+      body: { password: 'PastaComum1' },
+    });
+    expect(normalUnlock.status).toBe(200);
+    expect(normalUnlock.data.folder.folders).toHaveLength(0);
+    expect(normalUnlock.data.folder.files.map((f: any) => f.id)).toEqual([normalFile.file.id]);
+
+    // Acesso direto por ?folderId=<quarantineSub> ou ?fileId=<qBatFile> no link da pasta comum -> 404
+    const probeSub = await callApi(handler, {
+      method: 'GET',
+      url: `/api/share/${normalShareRes.data.token}/folder?folderId=${quarantineSub.id}`,
+      headers: { 'x-share-grant': normalUnlock.data.grantToken },
+    });
+    expect(probeSub.status).toBe(404);
+
+    const probeFile = await callApi(handler, {
+      method: 'GET',
+      url: `/api/share/${normalShareRes.data.token}/view?fileId=${qBatFile.id}`,
+      headers: { 'x-share-grant': normalUnlock.data.grantToken },
+    });
+    expect(probeFile.status).toBe(404);
+
+    // 4. Admin cria link com senha diretamente para a pasta de quarentena -> 201
+    const qShareRes = await callApi(handler, {
+      method: 'POST',
+      url: '/api/share-links',
+      token: adminToken,
+      body: {
+        resourceType: 'folder',
+        resourceId: quarantineSub.id,
+        mode: 'password',
+        password: 'Quarentena2026',
+        permissions: { allowRead: true, allowCopy: false, allowDownload: true },
+        expiresIn: '24h',
+      },
+    });
+    expect(qShareRes.status).toBe(201);
+
+    const qUnlock = await callApi(handler, {
+      method: 'POST',
+      url: `/api/share/${qShareRes.data.token}/unlock`,
+      body: { password: 'Quarentena2026' },
+    });
+    expect(qUnlock.status).toBe(200);
+    expect(qUnlock.data.folder.rootFolder.isQuarantine).toBe(true);
+    const unlockedBat = qUnlock.data.folder.files.find((f: any) => f.id === qBatFile.id);
+    const unlockedExe = qUnlock.data.folder.files.find((f: any) => f.id === qExeFile.id);
+    expect(unlockedBat.isQuarantined).toBe(true);
+    expect(unlockedBat.previewType).toBe('text');
+    expect(unlockedBat.sha256).toBe(batWrite.sha256);
+    expect(unlockedExe.previewable).toBe(false);
+
+    // /view do .bat -> text/plain + nosniff + CSP default-src 'none'; sandbox
+    const qViewBat = await callApi(handler, {
+      method: 'GET',
+      url: `/api/share/${qShareRes.data.token}/view?fileId=${qBatFile.id}`,
+      headers: { 'x-share-grant': qUnlock.data.grantToken },
+    });
+    expect(qViewBat.status).toBe(200);
+    expect(qViewBat.headers['content-type']).toBe('text/plain; charset=utf-8');
+    expect(qViewBat.headers['x-content-type-options']).toBe('nosniff');
+    expect(qViewBat.headers['content-security-policy']).toBe("default-src 'none'; sandbox");
+    expect(qViewBat.buffer.equals(batContent)).toBe(true);
+
+    // /view do .exe -> 415
+    const qViewExe = await callApi(handler, {
+      method: 'GET',
+      url: `/api/share/${qShareRes.data.token}/view?fileId=${qExeFile.id}`,
+      headers: { 'x-share-grant': qUnlock.data.grantToken },
+    });
+    expect(qViewExe.status).toBe(415);
+
+    // /download sem confirmQuarantine=1 -> 400
+    const qDlUnconfirmed = await callApi(handler, {
+      method: 'GET',
+      url: `/api/share/${qShareRes.data.token}/download?fileId=${qBatFile.id}`,
+      headers: { 'x-share-grant': qUnlock.data.grantToken },
+    });
+    expect(qDlUnconfirmed.status).toBe(400);
+    expect(qDlUnconfirmed.data?.code).toBe('quarantine_confirmation_required');
+
+    // /download com confirmQuarantine=1 -> 200 sem envelope, extensão .bat preservada, octet-stream
+    const qDlConfirmed = await callApi(handler, {
+      method: 'GET',
+      url: `/api/share/${qShareRes.data.token}/download?fileId=${qBatFile.id}&confirmQuarantine=1`,
+      headers: { 'x-share-grant': qUnlock.data.grantToken },
+    });
+    expect(qDlConfirmed.status).toBe(200);
+    expect(qDlConfirmed.headers['content-type']).toBe('application/octet-stream');
+    expect(qDlConfirmed.headers['x-content-type-options']).toBe('nosniff');
+    expect(qDlConfirmed.headers['content-disposition']).toContain('attachment;');
+    expect(qDlConfirmed.headers['content-disposition']).toContain('externo.bat');
+    expect(qDlConfirmed.buffer.equals(batContent)).toBe(true);
+  });
 });

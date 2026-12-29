@@ -161,10 +161,14 @@ export async function fetchShareBlob(
   token: string,
   grantToken: string,
   action: 'view' | 'download',
-  fileId?: string
+  fileId?: string,
+  options?: { confirmQuarantine?: boolean }
 ): Promise<{ blob: Blob; filename: string; contentType: string }> {
-  const query = fileId ? `?fileId=${encodeURIComponent(fileId)}` : '';
-  const endpoint = `/api/share/${encodeURIComponent(token)}/${action}${query}`;
+  const qs = new URLSearchParams();
+  if (fileId) qs.set('fileId', fileId);
+  if (options?.confirmQuarantine) qs.set('confirmQuarantine', '1');
+  const query = qs.toString();
+  const endpoint = `/api/share/${encodeURIComponent(token)}/${action}${query ? `?${query}` : ''}`;
   const res = await fetch(endpoint, {
     method: 'GET',
     headers: {

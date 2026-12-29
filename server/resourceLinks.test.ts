@@ -1603,5 +1603,217 @@ describe('Vínculos de Recursos (/api/resource-links) — Canonicalização, Hid
       );
       expect(txtDl.headers['x-content-type-options']).toBe('nosniff');
     });
+
+    it('impõe regras de Quarentena em vínculos internos (Admin-only link, bloqueio Operador, read-only Gerente/Supervisor e confirmQuarantine=1)', async () => {
+      const { writeBufferToQuarantineFile } = await import('./quarantine.ts');
+
+      // Pasta comum com subpasta de quarentena
+      const parentCommon = appDb.createSharedFolder(gerente, { name: 'Raiz Operacional' });
+      const normalDoc = createDiskSharedFile(appDb, gerente, {
+        folderId: parentCommon.id,
+        name: 'ok.txt',
+        mimeType: 'text/plain',
+        content: 'Documento comum',
+      });
+      const qFolder = appDb.createSharedFolder(admin, {
+        name: 'Quarentena Interna',
+        parentId: parentCommon.id,
+        isQuarantine: true,
+      });
+
+      const ps1Bytes = Buffer.from('Write-Output "quarentena-link"\n', 'utf-8');
+      const ps1Storage = `rl_q_${Date.now()}.quarantine`;
+      const ps1Meta = writeBufferToQuarantineFile(
+        path.join(appDb.quarantineDir, ps1Storage),
+        ps1Bytes
+      );
+      const qPs1 = appDb.createSharedFile(admin, {
+        folderId: qFolder.id,
+        name: 'diagnostico.ps1',
+        originalName: 'diagnostico.ps1',
+        storagePath: ps1Storage,
+        mimeType: 'application/octet-stream',
+        sizeBytes: ps1Meta.size,
+        isQuarantined: true,
+        sha256: ps1Meta.sha256,
+        originalExtension: '.ps1',
+      });
+
+      const exeBytes = Buffer.from([0x4d, 0x5a, 0x00, 0x02]);
+      const exeStorage = `rl_q_bin_${Date.now()}.quarantine`;
+      const exeMeta = writeBufferToQuarantineFile(
+        path.join(appDb.quarantineDir, exeStorage),
+        exeBytes
+      );
+      const qExe = appDb.createSharedFile(admin, {
+        folderId: qFolder.id,
+        name: 'agente.exe',
+        originalName: 'agente.exe',
+        storagePath: exeStorage,
+        mimeType: 'application/octet-stream',
+        sizeBytes: exeMeta.size,
+        isQuarantined: true,
+        sha256: exeMeta.sha256,
+        originalExtension: '.exe',
+      });
+
+      // Demanda para Gerente vs Demanda atribuída a Operador A1
+      const demandGerente = appDb.gestao.createDemand(admin, {
+        title: 'Análise Técnica Gestão',
+        assignedUserId: gerente.id,
+      });
+      const demandOp = appDb.gestao.createDemand(admin, {
+        title: 'Tarefa do Operador',
+        assignedUserId: opA1.id,
+        inKanban: true,
+      });
+
+      // 1. Gerente e Supervisor NÃO podem vincular item de quarentena diretamente (403)
+      for (const token of [gerenteToken, supAToken]) {
+        const denied = await callApi(handler, {
+          method: 'POST',
+          url: '/api/resource-links',
+          token,
+          body: {
+            entityType: 'demand',
+            entityId: demandGerente.id,
+            resourceType: 'file',
+            resourceId: qPs1.id,
+          },
+        });
+        expect(denied.status).toBe(403);
+      }
+
+      // 2. Admin NÃO pode vincular item de quarentena em demanda/tarefa atribuída a Operador (403)
+      const deniedOpDemand = await callApi(handler, {
+        method: 'POST',
+        url: '/api/resource-links',
+        token: adminToken,
+        body: {
+          entityType: 'demand',
+          entityId: demandOp.id,
+          resourceType: 'file',
+          resourceId: qPs1.id,
+        },
+      });
+      expect(deniedOpDemand.status).toBe(403);
+
+      // 3. Pasta comum vinculada à demanda do Operador OCULTA subpasta de quarentena e bloqueia stream/preview (403)
+      const linkParentRes = await callApi(handler, {
+        method: 'POST',
+        url: '/api/resource-links',
+        token: adminToken,
+        body: {
+          entityType: 'demand',
+          entityId: demandOp.id,
+          resourceType: 'folder',
+          resourceId: parentCommon.id,
+        },
+      });
+      expect(linkParentRes.status).toBe(201);
+      const parentLinkId = linkParentRes.data.link.id;
+
+      const opPreviewParent = await callApi(handler, {
+        method: 'GET',
+        url: `/api/resource-links/${parentLinkId}/preview`,
+        token: opA1Token,
+      });
+      expect(opPreviewParent.status).toBe(200);
+      expect(opPreviewParent.data.folder.folders).toHaveLength(0);
+      expect(opPreviewParent.data.folder.files.map((f: any) => f.id)).toEqual([normalDoc.id]);
+
+      // Operador tentando abrir subFolderId=qFolder ou baixar/ver qPs1 -> 403
+      const opProbeSub = await callApi(handler, {
+        method: 'GET',
+        url: `/api/resource-links/${parentLinkId}/preview?subFolderId=${qFolder.id}`,
+        token: opA1Token,
+      });
+      expect(opProbeSub.status).toBe(403);
+
+      const opProbeView = await callApi(handler, {
+        method: 'GET',
+        url: `/api/resource-links/${parentLinkId}/file/view?fileId=${qPs1.id}`,
+        token: opA1Token,
+      });
+      expect(opProbeView.status).toBe(403);
+
+      const opProbeDl = await callApi(handler, {
+        method: 'GET',
+        url: `/api/resource-links/${parentLinkId}/file/download?fileId=${qPs1.id}&confirmQuarantine=1`,
+        token: opA1Token,
+      });
+      expect(opProbeDl.status).toBe(403);
+
+      // 4. Admin vincula pasta de quarentena à demanda da gestão (Gerente) -> 201
+      const linkQRes = await callApi(handler, {
+        method: 'POST',
+        url: '/api/resource-links',
+        token: adminToken,
+        body: {
+          entityType: 'demand',
+          entityId: demandGerente.id,
+          resourceType: 'folder',
+          resourceId: qFolder.id,
+        },
+      });
+      expect(linkQRes.status).toBe(201);
+      const qLinkId = linkQRes.data.link.id;
+
+      // Gerente pode pré-visualizar e ler texto puro do .ps1, recebe 415 no .exe e 403 no download
+      const gerPreview = await callApi(handler, {
+        method: 'GET',
+        url: `/api/resource-links/${qLinkId}/preview`,
+        token: gerenteToken,
+      });
+      expect(gerPreview.status).toBe(200);
+      const previewPs1 = gerPreview.data.folder.files.find((f: any) => f.id === qPs1.id);
+      expect(previewPs1.isQuarantined).toBe(true);
+      expect(previewPs1.canDownload).toBe(false);
+      expect(previewPs1.previewType).toBe('text');
+
+      const gerViewPs1 = await callApi(handler, {
+        method: 'GET',
+        url: `/api/resource-links/${qLinkId}/file/view?fileId=${qPs1.id}`,
+        token: gerenteToken,
+      });
+      expect(gerViewPs1.status).toBe(200);
+      expect(gerViewPs1.headers['content-type']).toBe('text/plain; charset=utf-8');
+      expect(gerViewPs1.headers['x-content-type-options']).toBe('nosniff');
+      expect(gerViewPs1.headers['content-security-policy']).toBe("default-src 'none'; sandbox");
+      expect(gerViewPs1.rawBuffer.equals(ps1Bytes)).toBe(true);
+
+      const gerViewExe = await callApi(handler, {
+        method: 'GET',
+        url: `/api/resource-links/${qLinkId}/file/view?fileId=${qExe.id}`,
+        token: gerenteToken,
+      });
+      expect(gerViewExe.status).toBe(415);
+
+      const gerDlDenied = await callApi(handler, {
+        method: 'GET',
+        url: `/api/resource-links/${qLinkId}/file/download?fileId=${qPs1.id}&confirmQuarantine=1`,
+        token: gerenteToken,
+      });
+      expect(gerDlDenied.status).toBe(403);
+
+      // Admin precisa de ?confirmQuarantine=1 para baixar o arquivo vinculado em quarentena
+      const adminDlNoConfirm = await callApi(handler, {
+        method: 'GET',
+        url: `/api/resource-links/${qLinkId}/file/download?fileId=${qPs1.id}`,
+        token: adminToken,
+      });
+      expect(adminDlNoConfirm.status).toBe(400);
+
+      const adminDlConfirm = await callApi(handler, {
+        method: 'GET',
+        url: `/api/resource-links/${qLinkId}/file/download?fileId=${qPs1.id}&confirmQuarantine=1`,
+        token: adminToken,
+      });
+      expect(adminDlConfirm.status).toBe(200);
+      expect(adminDlConfirm.headers['content-type']).toBe('application/octet-stream');
+      expect(adminDlConfirm.headers['x-content-type-options']).toBe('nosniff');
+      expect(adminDlConfirm.headers['content-disposition']).toContain('diagnostico.ps1');
+      expect(adminDlConfirm.rawBuffer.equals(ps1Bytes)).toBe(true);
+    });
   });
 });

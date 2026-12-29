@@ -23,6 +23,12 @@ import {
 } from './resourceLinks.ts';
 import { ensureAuditSchema } from './auditLog.ts';
 import {
+  canInspectQuarantinedFile,
+  isBlockedFileExtension,
+  normalizeFilenameExtension,
+  resolveSafeQuarantineFilePath,
+} from './quarantine.ts';
+import {
   canAssignTask,
   canChangeTaskKanbanColumn,
   canCreateAssignedTasks,
@@ -157,6 +163,7 @@ export interface StoredSharedFolderRow {
   note: string | null;
   isSystem: boolean;
   systemKey: string | null;
+  isQuarantine: boolean;
   canEdit?: boolean;
   canShare: boolean;
 }
@@ -175,6 +182,12 @@ export interface StoredSharedFileRow {
   createdAt: string;
   updatedAt: string;
   note: string | null;
+  isQuarantined: boolean;
+  sha256: string | null;
+  originalExtension: string | null;
+  canInspectText: boolean;
+  canDownload: boolean;
+  canShare: boolean;
   canEdit?: boolean;
 }
 
@@ -260,6 +273,7 @@ export const EQUIPES_INICIAIS: [string, string][] = [
 export class AppDatabase {
   public db: DatabaseSync;
   public uploadsDir: string;
+  public quarantineDir: string;
   public gestao: GestaoDb;
 
   constructor(dbFilePath?: string) {
@@ -273,12 +287,22 @@ export class AppDatabase {
         fs.mkdirSync(dir, { recursive: true });
       }
       this.uploadsDir = process.env.UPLOADS_DIR || path.join(dir, 'uploads');
+      this.quarantineDir = process.env.QUARANTINE_DIR || path.join(dir, 'quarantine');
     } else {
       this.uploadsDir = path.join(os.tmpdir(), `benhermes_uploads_${crypto.randomUUID()}`);
+      this.quarantineDir = path.join(os.tmpdir(), `benhermes_quarantine_${crypto.randomUUID()}`);
     }
 
     if (!fs.existsSync(this.uploadsDir)) {
       fs.mkdirSync(this.uploadsDir, { recursive: true });
+    }
+    if (!fs.existsSync(this.quarantineDir)) {
+      fs.mkdirSync(this.quarantineDir, { recursive: true, mode: 0o700 });
+    }
+    try {
+      fs.chmodSync(this.quarantineDir, 0o700);
+    } catch {
+      // best-effort on Windows/NTFS
     }
 
     this.db = new DatabaseSync(resolvedPath);
@@ -391,6 +415,7 @@ export class AppDatabase {
         user_id TEXT NOT NULL,
         is_system INTEGER NOT NULL DEFAULT 0,
         system_key TEXT NULL,
+        is_quarantine INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         FOREIGN KEY (parent_id) REFERENCES shared_folders(id) ON DELETE CASCADE,
@@ -409,6 +434,9 @@ export class AppDatabase {
         mime_type TEXT NOT NULL,
         size_bytes INTEGER NOT NULL,
         note TEXT NULL,
+        is_quarantined INTEGER NOT NULL DEFAULT 0,
+        sha256 TEXT NULL,
+        original_extension TEXT NULL,
         user_id TEXT NOT NULL,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
@@ -572,6 +600,9 @@ export class AppDatabase {
     if (!folderColNames.has('system_key')) {
       this.db.exec(`ALTER TABLE shared_folders ADD COLUMN system_key TEXT NULL;`);
     }
+    if (!folderColNames.has('is_quarantine')) {
+      this.db.exec(`ALTER TABLE shared_folders ADD COLUMN is_quarantine INTEGER NOT NULL DEFAULT 0;`);
+    }
 
     const fileCols = this.db
       .prepare(`PRAGMA table_info(shared_files)`)
@@ -579,6 +610,15 @@ export class AppDatabase {
     const fileColNames = new Set(fileCols.map((c) => c.name));
     if (!fileColNames.has('note')) {
       this.db.exec(`ALTER TABLE shared_files ADD COLUMN note TEXT NULL;`);
+    }
+    if (!fileColNames.has('is_quarantined')) {
+      this.db.exec(`ALTER TABLE shared_files ADD COLUMN is_quarantined INTEGER NOT NULL DEFAULT 0;`);
+    }
+    if (!fileColNames.has('sha256')) {
+      this.db.exec(`ALTER TABLE shared_files ADD COLUMN sha256 TEXT NULL;`);
+    }
+    if (!fileColNames.has('original_extension')) {
+      this.db.exec(`ALTER TABLE shared_files ADD COLUMN original_extension TEXT NULL;`);
     }
 
     this.migrateGeneratedBasesSchema();
@@ -1078,7 +1118,38 @@ export class AppDatabase {
   }
 
   public deleteUser(id: string): void {
+    const filesToUnlink: Array<{ storagePath: string; isQuarantined: boolean }> = [];
+
     runInTransaction(this.db, () => {
+      const fileRows = this.db
+        .prepare(
+          `SELECT storage_path, COALESCE(is_quarantined, 0) AS is_quarantined
+           FROM shared_files
+           WHERE user_id = ?
+              OR folder_id IN (
+                WITH RECURSIVE user_folders(id, depth, visited_path) AS (
+                  SELECT id, 0, ',' || id || ',' FROM shared_folders WHERE user_id = ?
+                  UNION ALL
+                  SELECT f.id, uf.depth + 1, uf.visited_path || f.id || ','
+                  FROM shared_folders f
+                  JOIN user_folders uf ON f.parent_id = uf.id
+                  WHERE uf.depth < 64
+                    AND INSTR(uf.visited_path, ',' || f.id || ',') = 0
+                )
+                SELECT id FROM user_folders
+              )`
+        )
+        .all(id, id) as Array<{ storage_path: string; is_quarantined: number }>;
+
+      for (const row of fileRows) {
+        if (row.storage_path) {
+          filesToUnlink.push({
+            storagePath: row.storage_path,
+            isQuarantined: Boolean(row.is_quarantined),
+          });
+        }
+      }
+
       // Limpa links de compartilhamento das notas, arquivos e pastas pertencentes ao usuário (incluindo subárvores de pastas)
       this.db
         .prepare(
@@ -1111,6 +1182,18 @@ export class AppDatabase {
       this.db.prepare(`UPDATE users SET supervisor_id = NULL WHERE supervisor_id = ?`).run(id);
       this.db.prepare(`DELETE FROM users WHERE id = ?`).run(id);
     });
+
+    for (const item of filesToUnlink) {
+      const baseDir = item.isQuarantined ? this.quarantineDir : this.uploadsDir;
+      const filePath = path.join(baseDir, path.basename(item.storagePath));
+      try {
+        if (fs.existsSync(filePath)) {
+          fs.unlinkSync(filePath);
+        }
+      } catch {
+        // Ignora erro ao excluir arquivo físico
+      }
+    }
   }
 
   public changeUserPassword(userId: string, currentPass: string, newPass: string): void {
@@ -1817,10 +1900,55 @@ export class AppDatabase {
     return new Set(rows.map((r) => r.id));
   }
 
+  public isQuarantineFolder(folderId: string | null | undefined): boolean {
+    if (!folderId) return false;
+    const row = this.db
+      .prepare(
+        `WITH RECURSIVE ancestors(id, parent_id, is_quarantine, depth, visited_path) AS (
+           SELECT id, parent_id, COALESCE(is_quarantine, 0), 0, ',' || id || ','
+           FROM shared_folders
+           WHERE id = ?
+           UNION ALL
+           SELECT f.id, f.parent_id, COALESCE(f.is_quarantine, 0), a.depth + 1, a.visited_path || f.id || ','
+           FROM shared_folders f
+           JOIN ancestors a ON f.id = a.parent_id
+           WHERE a.depth < 64
+             AND INSTR(a.visited_path, ',' || f.id || ',') = 0
+         )
+         SELECT 1 AS quarantined
+         FROM ancestors
+         WHERE is_quarantine = 1
+         LIMIT 1`
+      )
+      .get(folderId) as { quarantined: number } | undefined;
+    return Boolean(row?.quarantined);
+  }
+
+  public getQuarantineFolderIds(): Set<string> {
+    const rows = this.db
+      .prepare(
+        `WITH RECURSIVE q_tree(id, depth, visited_path) AS (
+           SELECT id, 0, ',' || id || ','
+           FROM shared_folders
+           WHERE COALESCE(is_quarantine, 0) = 1
+           UNION ALL
+           SELECT f.id, q.depth + 1, q.visited_path || f.id || ','
+           FROM shared_folders f
+           JOIN q_tree q ON f.parent_id = q.id
+           WHERE q.depth < 64
+             AND INSTR(q.visited_path, ',' || f.id || ',') = 0
+         )
+         SELECT DISTINCT id FROM q_tree`
+      )
+      .all() as Array<{ id: string }>;
+    return new Set(rows.map((r) => r.id));
+  }
+
   private mapFolderRow(
     row: any,
     currentUser: PublicUser,
-    isSystemProtected?: boolean
+    isSystemProtected?: boolean,
+    isQuarantineOverride?: boolean
   ): StoredSharedFolderRow {
     const isSystem =
       Boolean(row.is_system) ||
@@ -1830,12 +1958,21 @@ export class AppDatabase {
       isSystemProtected !== undefined
         ? isSystemProtected
         : isSystem || this.isSystemProtectedFolder(row.id);
+    const isQuarantine =
+      isQuarantineOverride !== undefined
+        ? isQuarantineOverride
+        : Boolean(row.is_quarantine) || this.isQuarantineFolder(row.id);
+    const canEdit = protectedFolder
+      ? false
+      : isQuarantine
+        ? currentUser.role === 'admin'
+        : currentUser.role === 'admin' || currentUser.id === row.user_id;
     const canShare =
       currentUser.role === 'operador'
         ? false
-        : protectedFolder
-        ? currentUser.role === 'admin'
-        : currentUser.role === 'admin' || currentUser.id === row.user_id;
+        : protectedFolder || isQuarantine
+          ? currentUser.role === 'admin'
+          : currentUser.role === 'admin' || currentUser.id === row.user_id;
 
     return {
       id: row.id,
@@ -1849,7 +1986,8 @@ export class AppDatabase {
       note: typeof row.note === 'string' && row.note.trim() ? row.note.trim() : null,
       isSystem,
       systemKey,
-      canEdit: !protectedFolder && (currentUser.role === 'admin' || currentUser.id === row.user_id),
+      isQuarantine,
+      canEdit,
       canShare,
     };
   }
@@ -1931,7 +2069,45 @@ export class AppDatabase {
     return this.mapFolderRow(created, { id: '', role: 'admin' } as PublicUser, true);
   }
 
-  private mapFileRow(row: any, currentUser: PublicUser): StoredSharedFileRow {
+  private mapFileRow(
+    row: any,
+    currentUser: PublicUser,
+    quarantineFolderIds?: Set<string>
+  ): StoredSharedFileRow {
+    const isQuarantined =
+      Boolean(row.is_quarantined) ||
+      Boolean(
+        row.folder_id &&
+          (quarantineFolderIds
+            ? quarantineFolderIds.has(row.folder_id)
+            : this.isQuarantineFolder(row.folder_id))
+      );
+    const sizeBytes = Number(row.size_bytes || 0);
+    const sha256 =
+      typeof row.sha256 === 'string' && row.sha256.trim() ? row.sha256.trim() : null;
+    const originalExtension =
+      typeof row.original_extension === 'string' && row.original_extension.trim()
+        ? row.original_extension.trim()
+        : normalizeFilenameExtension(row.original_name || row.name) || null;
+    const canInspectText = isQuarantined
+      ? canInspectQuarantinedFile(row.name || row.original_name, sizeBytes)
+      : false;
+    const canEdit = isQuarantined
+      ? currentUser.role === 'admin'
+      : currentUser.role === 'admin' || currentUser.id === row.user_id;
+    const canShare =
+      currentUser.role === 'operador'
+        ? false
+        : isQuarantined
+          ? currentUser.role === 'admin'
+          : currentUser.role === 'admin' || currentUser.id === row.user_id;
+    const canDownload =
+      currentUser.role === 'operador'
+        ? false
+        : isQuarantined
+          ? currentUser.role === 'admin'
+          : true;
+
     return {
       id: row.id,
       folderId: row.folder_id ?? null,
@@ -1939,14 +2115,20 @@ export class AppDatabase {
       originalName: row.original_name,
       storagePath: row.storage_path,
       mimeType: row.mime_type,
-      sizeBytes: Number(row.size_bytes || 0),
+      sizeBytes,
       userId: row.user_id,
       authorName: row.author_name || 'Desconhecido',
       authorRole: row.author_role || 'supervisor',
       createdAt: row.created_at,
       updatedAt: row.updated_at,
       note: typeof row.note === 'string' && row.note.trim() ? row.note.trim() : null,
-      canEdit: currentUser.role === 'admin' || currentUser.id === row.user_id,
+      isQuarantined,
+      sha256,
+      originalExtension,
+      canInspectText,
+      canDownload,
+      canShare,
+      canEdit,
     };
   }
 
@@ -2004,6 +2186,7 @@ export class AppDatabase {
     this.ensureCrachasSystemFolder();
     const term = (search || '').trim().toLowerCase();
     const systemProtectedIds = this.getSystemProtectedFolderIds();
+    const quarantineFolderIds = this.getQuarantineFolderIds();
 
     // Se houver busca textual, pesquisa em todo o drive
     if (term) {
@@ -2032,9 +2215,14 @@ export class AppDatabase {
         currentFolder: null,
         breadcrumbs: [{ id: null, name: 'Início' }],
         folders: folderRows.map((r) =>
-          this.mapFolderRow(r, currentUser, systemProtectedIds.has(r.id))
+          this.mapFolderRow(
+            r,
+            currentUser,
+            systemProtectedIds.has(r.id),
+            quarantineFolderIds.has(r.id)
+          )
         ),
-        files: fileRows.map((r) => this.mapFileRow(r, currentUser)),
+        files: fileRows.map((r) => this.mapFileRow(r, currentUser, quarantineFolderIds)),
       };
     }
 
@@ -2052,7 +2240,12 @@ export class AppDatabase {
         )
         .get(targetFolderId) as any;
       if (row) {
-        currentFolder = this.mapFolderRow(row, currentUser, systemProtectedIds.has(row.id));
+        currentFolder = this.mapFolderRow(
+          row,
+          currentUser,
+          systemProtectedIds.has(row.id),
+          quarantineFolderIds.has(row.id)
+        );
       }
     }
 
@@ -2102,15 +2295,20 @@ export class AppDatabase {
       currentFolder,
       breadcrumbs,
       folders: folderRows.map((r) =>
-        this.mapFolderRow(r, currentUser, systemProtectedIds.has(r.id))
+        this.mapFolderRow(
+          r,
+          currentUser,
+          systemProtectedIds.has(r.id),
+          quarantineFolderIds.has(r.id)
+        )
       ),
-      files: fileRows.map((r) => this.mapFileRow(r, currentUser)),
+      files: fileRows.map((r) => this.mapFileRow(r, currentUser, quarantineFolderIds)),
     };
   }
 
   public createSharedFolder(
     currentUser: PublicUser,
-    data: { name: string; parentId?: string | null; note?: string | null }
+    data: { name: string; parentId?: string | null; note?: string | null; isQuarantine?: boolean }
   ): StoredSharedFolderRow {
     const name = (data.name || '').trim();
     if (!name) throw new ShareOperationError(400, 'O nome da pasta é obrigatório.');
@@ -2118,6 +2316,7 @@ export class AppDatabase {
     const note = normalizeSharedItemNote(data.note);
 
     const parentId = data.parentId || null;
+    let parentIsQuarantine = false;
     if (parentId) {
       const parent = this.db.prepare(`SELECT id FROM shared_folders WHERE id = ?`).get(parentId);
       if (!parent) throw new ShareOperationError(400, 'Pasta pai não encontrada.');
@@ -2127,8 +2326,17 @@ export class AppDatabase {
           'A pasta "Crachás" é exclusiva para crachás gerados e não permite criar subpastas.'
         );
       }
+      parentIsQuarantine = this.isQuarantineFolder(parentId);
     } else if (['crachás', 'crachas'].includes(name.toLowerCase())) {
       throw new ShareOperationError(400, 'A pasta exclusiva "Crachás" já existe na raiz.');
+    }
+
+    const effectiveIsQuarantine = Boolean(data.isQuarantine) || parentIsQuarantine;
+    if (effectiveIsQuarantine && currentUser.role !== 'admin') {
+      throw new ShareOperationError(
+        403,
+        'Apenas o Administrador pode criar pastas ou subpastas de quarentena.'
+      );
     }
 
     const id = crypto.randomUUID();
@@ -2136,13 +2344,13 @@ export class AppDatabase {
 
     this.db
       .prepare(
-        `INSERT INTO shared_folders (id, name, parent_id, note, user_id, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO shared_folders (id, name, parent_id, note, user_id, is_quarantine, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
       )
-      .run(id, name, parentId, note, currentUser.id, now, now);
+      .run(id, name, parentId, note, currentUser.id, effectiveIsQuarantine ? 1 : 0, now, now);
 
     const created = this.fetchSharedFolderWithAuthor(id);
-    return this.mapFolderRow(created, currentUser);
+    return this.mapFolderRow(created, currentUser, false, effectiveIsQuarantine);
   }
 
   public updateSharedFolderNote(
@@ -2161,7 +2369,14 @@ export class AppDatabase {
       throw new TaskError(403, 'A pasta exclusiva "Crachás" é protegida pelo sistema e não permite editar nota.');
     }
 
-    if (currentUser.role !== 'admin' && folder.user_id !== currentUser.id) {
+    if (this.isQuarantineFolder(folderId)) {
+      if (currentUser.role !== 'admin') {
+        throw new TaskError(
+          403,
+          'Apenas o Administrador pode editar a nota de pastas de quarentena.'
+        );
+      }
+    } else if (currentUser.role !== 'admin' && folder.user_id !== currentUser.id) {
       throw new TaskError(403, 'Você não tem permissão para editar a nota desta pasta.');
     }
 
@@ -2197,7 +2412,14 @@ export class AppDatabase {
       );
     }
 
-    if (currentUser.role !== 'admin' && folder.user_id !== currentUser.id) {
+    if (this.isQuarantineFolder(folderId)) {
+      if (currentUser.role !== 'admin') {
+        throw new ShareOperationError(
+          403,
+          'Apenas o Administrador pode renomear pastas de quarentena.'
+        );
+      }
+    } else if (currentUser.role !== 'admin' && folder.user_id !== currentUser.id) {
       throw new ShareOperationError(403, 'Você não tem permissão para renomear esta pasta.');
     }
 
@@ -2268,39 +2490,79 @@ export class AppDatabase {
       );
     }
 
-    if (currentUser.role !== 'admin' && folder.user_id !== currentUser.id) {
+    if (this.isQuarantineFolder(folderId)) {
+      if (currentUser.role !== 'admin') {
+        throw new ShareOperationError(
+          403,
+          'Apenas o Administrador pode excluir pastas de quarentena.'
+        );
+      }
+    } else if (currentUser.role !== 'admin' && folder.user_id !== currentUser.id) {
       throw new ShareOperationError(403, 'Você não tem permissão para excluir esta pasta.');
     }
 
-    const storagePathsToUnlink: string[] = [];
+    const filesToUnlink: Array<{ storagePath: string; isQuarantined: boolean }> = [];
 
     runInTransaction(this.db, () => {
       const subfolderRows = this.db
         .prepare(
-          `WITH RECURSIVE subfolders(id, depth, visited_path) AS (
-             SELECT id, 0, ',' || id || ',' FROM shared_folders WHERE id = ?
+          `WITH RECURSIVE subfolders(id, is_quarantine, depth, visited_path) AS (
+             SELECT id, COALESCE(is_quarantine, 0), 0, ',' || id || ',' FROM shared_folders WHERE id = ?
              UNION ALL
-             SELECT f.id, s.depth + 1, s.visited_path || f.id || ','
+             SELECT f.id, COALESCE(f.is_quarantine, 0), s.depth + 1, s.visited_path || f.id || ','
              FROM shared_folders f
              JOIN subfolders s ON f.parent_id = s.id
              WHERE s.depth < 64
                AND INSTR(s.visited_path, ',' || f.id || ',') = 0
            )
-           SELECT id FROM subfolders`
+           SELECT id, is_quarantine FROM subfolders`
         )
-        .all(folderId) as { id: string }[];
+        .all(folderId) as Array<{ id: string; is_quarantine: number }>;
+
+      if (
+        currentUser.role !== 'admin' &&
+        subfolderRows.some((r) => Boolean(r.is_quarantine))
+      ) {
+        throw new ShareOperationError(
+          403,
+          'Esta pasta contém subpastas em quarentena e só pode ser excluída pelo Administrador.'
+        );
+      }
 
       const folderIds = subfolderRows.map((r) => r.id);
       if (folderIds.length > 0) {
         const placeholders = folderIds.map(() => '?').join(',');
         const fileRows = this.db
-          .prepare(`SELECT id, storage_path FROM shared_files WHERE folder_id IN (${placeholders})`)
-          .all(...folderIds) as { id: string; storage_path: string }[];
+          .prepare(
+            `SELECT id, storage_path, COALESCE(is_quarantined, 0) AS is_quarantined
+             FROM shared_files
+             WHERE folder_id IN (${placeholders})`
+          )
+          .all(...folderIds) as Array<{
+          id: string;
+          storage_path: string;
+          is_quarantined: number;
+        }>;
+
+        if (
+          currentUser.role !== 'admin' &&
+          fileRows.some((r) => Boolean(r.is_quarantined))
+        ) {
+          throw new ShareOperationError(
+            403,
+            'Esta pasta contém arquivos em quarentena e só pode ser excluída pelo Administrador.'
+          );
+        }
 
         const fileIds: string[] = [];
         for (const row of fileRows) {
           if (row.id) fileIds.push(row.id);
-          if (row.storage_path) storagePathsToUnlink.push(row.storage_path);
+          if (row.storage_path) {
+            filesToUnlink.push({
+              storagePath: row.storage_path,
+              isQuarantined: Boolean(row.is_quarantined),
+            });
+          }
         }
 
         if (fileIds.length > 0) {
@@ -2320,8 +2582,9 @@ export class AppDatabase {
       this.db.prepare(`DELETE FROM shared_folders WHERE id = ?`).run(folderId);
     });
 
-    for (const storagePath of storagePathsToUnlink) {
-      const filePath = path.join(this.uploadsDir, path.basename(storagePath));
+    for (const item of filesToUnlink) {
+      const baseDir = item.isQuarantined ? this.quarantineDir : this.uploadsDir;
+      const filePath = path.join(baseDir, path.basename(item.storagePath));
       try {
         if (fs.existsSync(filePath)) {
           fs.unlinkSync(filePath);
@@ -2344,6 +2607,9 @@ export class AppDatabase {
       mimeType: string;
       sizeBytes: number;
       note?: string | null;
+      isQuarantined?: boolean;
+      sha256?: string | null;
+      originalExtension?: string | null;
     }
   ): StoredSharedFileRow {
     const note = normalizeSharedItemNote(params.note);
@@ -2351,6 +2617,7 @@ export class AppDatabase {
     const now = new Date().toISOString();
     const folderId = params.folderId || null;
 
+    let inQuarantineFolder = false;
     if (folderId) {
       const parent = this.db.prepare(`SELECT id FROM shared_folders WHERE id = ?`).get(folderId);
       if (!parent) throw new ShareOperationError(400, 'Pasta de destino não encontrada.');
@@ -2360,12 +2627,30 @@ export class AppDatabase {
           'A pasta "Crachás" é exclusiva. Gere e salve novos crachás através da aba Crachás.'
         );
       }
+      inQuarantineFolder = this.isQuarantineFolder(folderId);
     }
+
+    const effectiveQuarantined = inQuarantineFolder || Boolean(params.isQuarantined);
+    if (effectiveQuarantined && currentUser.role !== 'admin') {
+      throw new ShareOperationError(
+        403,
+        'Apenas o Administrador pode enviar arquivos para pastas de quarentena.'
+      );
+    }
+
+    const originalExtension =
+      params.originalExtension !== undefined
+        ? params.originalExtension
+        : normalizeFilenameExtension(params.originalName || params.name) || null;
+    const sha256 =
+      typeof params.sha256 === 'string' && params.sha256.trim() ? params.sha256.trim() : null;
 
     this.db
       .prepare(
-        `INSERT INTO shared_files (id, folder_id, name, original_name, storage_path, mime_type, size_bytes, note, user_id, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO shared_files (
+           id, folder_id, name, original_name, storage_path, mime_type, size_bytes, note,
+           is_quarantined, sha256, original_extension, user_id, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         id,
@@ -2373,9 +2658,12 @@ export class AppDatabase {
         params.name.trim() || params.originalName.trim(),
         params.originalName.trim(),
         params.storagePath,
-        params.mimeType || 'application/octet-stream',
+        effectiveQuarantined ? 'application/octet-stream' : params.mimeType || 'application/octet-stream',
         params.sizeBytes,
         note,
+        effectiveQuarantined ? 1 : 0,
+        sha256,
+        originalExtension,
         currentUser.id,
         now,
         now
@@ -2393,7 +2681,18 @@ export class AppDatabase {
     const file = this.db.prepare(`SELECT * FROM shared_files WHERE id = ?`).get(fileId) as any;
     if (!file) throw new TaskError(404, 'Arquivo não encontrado.');
 
-    if (currentUser.role !== 'admin' && file.user_id !== currentUser.id) {
+    const isQuarantined =
+      Boolean(file.is_quarantined) ||
+      Boolean(file.folder_id && this.isQuarantineFolder(file.folder_id));
+
+    if (isQuarantined) {
+      if (currentUser.role !== 'admin') {
+        throw new TaskError(
+          403,
+          'Apenas o Administrador pode editar a nota de arquivos em quarentena.'
+        );
+      }
+    } else if (currentUser.role !== 'admin' && file.user_id !== currentUser.id) {
       throw new TaskError(403, 'Você não tem permissão para editar a nota deste arquivo.');
     }
 
@@ -2407,13 +2706,33 @@ export class AppDatabase {
 
   public renameSharedFile(currentUser: PublicUser, fileId: string, newName: string): StoredSharedFileRow {
     const name = (newName || '').trim();
-    if (!name) throw new Error('O novo nome do arquivo é obrigatório.');
+    if (!name) throw new ShareOperationError(400, 'O novo nome do arquivo é obrigatório.');
 
     const file = this.db.prepare(`SELECT * FROM shared_files WHERE id = ?`).get(fileId) as any;
-    if (!file) throw new Error('Arquivo não encontrado.');
+    if (!file) throw new ShareOperationError(404, 'Arquivo não encontrado.');
 
-    if (currentUser.role !== 'admin' && file.user_id !== currentUser.id) {
-      throw new Error('Você não tem permissão para renomear este arquivo.');
+    const isQuarantined =
+      Boolean(file.is_quarantined) ||
+      Boolean(file.folder_id && this.isQuarantineFolder(file.folder_id));
+
+    if (isQuarantined) {
+      if (currentUser.role !== 'admin') {
+        throw new ShareOperationError(
+          403,
+          'Apenas o Administrador pode renomear arquivos em quarentena.'
+        );
+      }
+    } else {
+      if (currentUser.role !== 'admin' && file.user_id !== currentUser.id) {
+        throw new ShareOperationError(403, 'Você não tem permissão para renomear este arquivo.');
+      }
+      if (isBlockedFileExtension(name)) {
+        const ext = normalizeFilenameExtension(name);
+        throw new ShareOperationError(
+          400,
+          `Arquivos com extensão "${ext}" não são permitidos fora de pastas de quarentena por motivos de segurança.`
+        );
+      }
     }
 
     const now = new Date().toISOString();
@@ -2433,10 +2752,21 @@ export class AppDatabase {
 
   public deleteSharedFile(currentUser: PublicUser, fileId: string): { ok: boolean } {
     const file = this.db.prepare(`SELECT * FROM shared_files WHERE id = ?`).get(fileId) as any;
-    if (!file) throw new Error('Arquivo não encontrado.');
+    if (!file) throw new ShareOperationError(404, 'Arquivo não encontrado.');
 
-    if (currentUser.role !== 'admin' && file.user_id !== currentUser.id) {
-      throw new Error('Você não tem permissão para excluir este arquivo.');
+    const isQuarantined =
+      Boolean(file.is_quarantined) ||
+      Boolean(file.folder_id && this.isQuarantineFolder(file.folder_id));
+
+    if (isQuarantined) {
+      if (currentUser.role !== 'admin') {
+        throw new ShareOperationError(
+          403,
+          'Apenas o Administrador pode excluir arquivos em quarentena.'
+        );
+      }
+    } else if (currentUser.role !== 'admin' && file.user_id !== currentUser.id) {
+      throw new ShareOperationError(403, 'Você não tem permissão para excluir este arquivo.');
     }
 
     runInTransaction(this.db, () => {
@@ -2446,7 +2776,8 @@ export class AppDatabase {
     });
 
     if (file.storage_path) {
-      const filePath = path.join(this.uploadsDir, path.basename(file.storage_path));
+      const baseDir = Boolean(file.is_quarantined) ? this.quarantineDir : this.uploadsDir;
+      const filePath = path.join(baseDir, path.basename(file.storage_path));
       try {
         if (fs.existsSync(filePath)) {
           fs.unlinkSync(filePath);
@@ -3034,6 +3365,15 @@ export class AppDatabase {
     `;
   }
 
+  public isSharedFileQuarantined(fileId: string | null | undefined): boolean {
+    if (!fileId) return false;
+    const row = this.db
+      .prepare(`SELECT folder_id, COALESCE(is_quarantined, 0) AS is_quarantined FROM shared_files WHERE id = ?`)
+      .get(fileId) as { folder_id: string | null; is_quarantined: number } | undefined;
+    if (!row) return false;
+    return Boolean(row.is_quarantined) || Boolean(row.folder_id && this.isQuarantineFolder(row.folder_id));
+  }
+
   private assertCanManageShareResource(
     user: PublicUser,
     resourceType: ShareResourceType,
@@ -3051,6 +3391,15 @@ export class AppDatabase {
         .get(resourceId) as { id: string; user_id: string } | undefined;
       if (!folder) {
         throw new ShareOperationError(404, 'Pasta não encontrada.');
+      }
+      if (this.isQuarantineFolder(folder.id)) {
+        if (user.role !== 'admin') {
+          throw new ShareOperationError(
+            403,
+            'Apenas o Administrador pode gerenciar links de compartilhamento para pastas de quarentena.'
+          );
+        }
+        return;
       }
       if (this.isSystemProtectedFolder(folder.id)) {
         if (user.role !== 'admin') {
@@ -3078,10 +3427,28 @@ export class AppDatabase {
         );
       }
       const file = this.db
-        .prepare(`SELECT id, user_id FROM shared_files WHERE id = ?`)
-        .get(resourceId) as { id: string; user_id: string } | undefined;
+        .prepare(
+          `SELECT id, user_id, folder_id, COALESCE(is_quarantined, 0) AS is_quarantined
+           FROM shared_files
+           WHERE id = ?`
+        )
+        .get(resourceId) as
+        | { id: string; user_id: string; folder_id: string | null; is_quarantined: number }
+        | undefined;
       if (!file) {
         throw new ShareOperationError(404, 'Arquivo não encontrado.');
+      }
+      const isQuarantined =
+        Boolean(file.is_quarantined) ||
+        Boolean(file.folder_id && this.isQuarantineFolder(file.folder_id));
+      if (isQuarantined) {
+        if (user.role !== 'admin') {
+          throw new ShareOperationError(
+            403,
+            'Apenas o Administrador pode gerenciar links de compartilhamento para arquivos em quarentena.'
+          );
+        }
+        return;
       }
       if (user.role !== 'admin' && file.user_id !== user.id) {
         throw new ShareOperationError(
@@ -3140,19 +3507,81 @@ export class AppDatabase {
     };
   }
 
+  private mapSharedFilePayloadRow(row: any, forceQuarantined?: boolean): SharedFilePayload {
+    const isQuarantined =
+      forceQuarantined !== undefined
+        ? forceQuarantined
+        : Boolean(row.is_quarantined) ||
+          Boolean(row.folder_id && this.isQuarantineFolder(row.folder_id));
+    const sizeBytes = Number(row.size_bytes || 0);
+    const displayName = row.name || row.original_name;
+
+    if (isQuarantined) {
+      const canInspect = canInspectQuarantinedFile(displayName, sizeBytes);
+      return {
+        id: row.id,
+        name: row.name,
+        originalName: row.original_name,
+        mimeType: 'application/octet-stream',
+        sizeBytes,
+        authorName: row.author_name || 'Desconhecido',
+        authorRole: row.author_role || 'supervisor',
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+        note: typeof row.note === 'string' && row.note.trim() ? row.note.trim() : null,
+        previewable: canInspect,
+        previewType: canInspect ? 'text' : null,
+        isQuarantined: true,
+        sha256: typeof row.sha256 === 'string' && row.sha256.trim() ? row.sha256.trim() : null,
+        originalExtension:
+          typeof row.original_extension === 'string' && row.original_extension.trim()
+            ? row.original_extension.trim()
+            : normalizeFilenameExtension(row.original_name || row.name) || null,
+        canInspectText: canInspect,
+      };
+    }
+
+    const previewInfo = getShareFilePreviewInfo(displayName, row.mime_type || '');
+    return {
+      id: row.id,
+      name: row.name,
+      originalName: row.original_name,
+      mimeType: row.mime_type || 'application/octet-stream',
+      sizeBytes,
+      authorName: row.author_name || 'Desconhecido',
+      authorRole: row.author_role || 'supervisor',
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      note: typeof row.note === 'string' && row.note.trim() ? row.note.trim() : null,
+      previewable: previewInfo.previewable,
+      previewType: previewInfo.previewType,
+      isQuarantined: false,
+      sha256: null,
+      originalExtension:
+        typeof row.original_extension === 'string' && row.original_extension.trim()
+          ? row.original_extension.trim()
+          : normalizeFilenameExtension(row.original_name || row.name) || null,
+      canInspectText: false,
+    };
+  }
+
   public getSharedFileForShare(
     fileId: string
-  ): { payload: SharedFilePayload; storagePath: string } | null {
+  ): { payload: SharedFilePayload; storagePath: string; isQuarantined: boolean } | null {
     const row = this.db
       .prepare(
         `SELECT
            f.id,
+           f.folder_id,
            f.name,
            f.original_name,
            f.storage_path,
            f.mime_type,
            f.size_bytes,
            f.note,
+           COALESCE(f.is_quarantined, 0) AS is_quarantined,
+           f.sha256,
+           f.original_extension,
            f.created_at,
            f.updated_at,
            u.display_name AS author_name,
@@ -3165,27 +3594,24 @@ export class AppDatabase {
 
     if (!row) return null;
 
-    const previewInfo = getShareFilePreviewInfo(row.name || row.original_name, row.mime_type || '');
+    const isQuarantined =
+      Boolean(row.is_quarantined) ||
+      Boolean(row.folder_id && this.isQuarantineFolder(row.folder_id));
     return {
       storagePath: row.storage_path,
-      payload: {
-        id: row.id,
-        name: row.name,
-        originalName: row.original_name,
-        mimeType: row.mime_type || 'application/octet-stream',
-        sizeBytes: Number(row.size_bytes || 0),
-        authorName: row.author_name || 'Desconhecido',
-        authorRole: row.author_role || 'supervisor',
-        createdAt: row.created_at,
-        updatedAt: row.updated_at,
-        note: typeof row.note === 'string' && row.note.trim() ? row.note.trim() : null,
-        previewable: previewInfo.previewable,
-        previewType: previewInfo.previewType,
-      },
+      isQuarantined,
+      payload: this.mapSharedFilePayloadRow(row, isQuarantined),
     };
   }
 
-  public resolveSharedFileDiskPath(storagePath: string): string | null {
+  public resolveSharedFileDiskPath(storagePath: string, isQuarantined = false): string | null {
+    if (isQuarantined) {
+      try {
+        return resolveSafeQuarantineFilePath(this.quarantineDir, storagePath);
+      } catch {
+        return null;
+      }
+    }
     const safeName = path.basename(storagePath || '');
     if (!safeName || safeName === '.' || safeName === '..') return null;
     const fullPath = path.join(this.uploadsDir, safeName);
@@ -3203,6 +3629,7 @@ export class AppDatabase {
         `SELECT
            f.id,
            f.name,
+           COALESCE(f.is_quarantine, 0) AS is_quarantine,
            f.created_at,
            f.updated_at,
            u.display_name AS author_name,
@@ -3222,6 +3649,7 @@ export class AppDatabase {
       authorRole: row.author_role || 'supervisor',
       createdAt: row.created_at,
       updatedAt: row.updated_at,
+      isQuarantine: Boolean(row.is_quarantine) || this.isQuarantineFolder(row.id),
     };
   }
 
@@ -3293,10 +3721,20 @@ export class AppDatabase {
       );
     }
 
+    const rootIsQuarantine = Boolean(rootFolder.isQuarantine);
     const effectiveId =
       targetFolderId && targetFolderId.trim() ? targetFolderId.trim() : rootFolderId;
 
     if (!this.isFolderInSubtree(rootFolderId, effectiveId)) {
+      throw new ShareOperationError(
+        404,
+        'Pasta não encontrada neste compartilhamento.',
+        'not_found'
+      );
+    }
+
+    // Se o compartilhamento é de uma pasta pai comum, bloqueia acesso direto a subpastas de quarentena
+    if (!rootIsQuarantine && this.isQuarantineFolder(effectiveId)) {
       throw new ShareOperationError(
         404,
         'Pasta não encontrada neste compartilhamento.',
@@ -3316,23 +3754,44 @@ export class AppDatabase {
       );
     }
 
-    const folderRows = this.db
-      .prepare(
-        `SELECT
-           f.id,
-           f.name,
-           f.created_at,
-           f.updated_at,
-           u.display_name AS author_name,
-           u.role AS author_role,
-           (SELECT COUNT(*) FROM shared_folders sf WHERE sf.parent_id = f.id) AS subfolder_count,
-           (SELECT COUNT(*) FROM shared_files sfl WHERE sfl.folder_id = f.id) AS file_count
-         FROM shared_folders f
-         LEFT JOIN users u ON f.user_id = u.id
-         WHERE f.parent_id = ?
-         ORDER BY f.name COLLATE NOCASE ASC`
-      )
-      .all(effectiveId) as any[];
+    const folderRows = rootIsQuarantine
+      ? (this.db
+          .prepare(
+            `SELECT
+               f.id,
+               f.name,
+               COALESCE(f.is_quarantine, 0) AS is_quarantine,
+               f.created_at,
+               f.updated_at,
+               u.display_name AS author_name,
+               u.role AS author_role,
+               (SELECT COUNT(*) FROM shared_folders sf WHERE sf.parent_id = f.id) AS subfolder_count,
+               (SELECT COUNT(*) FROM shared_files sfl WHERE sfl.folder_id = f.id) AS file_count
+             FROM shared_folders f
+             LEFT JOIN users u ON f.user_id = u.id
+             WHERE f.parent_id = ?
+             ORDER BY f.name COLLATE NOCASE ASC`
+          )
+          .all(effectiveId) as any[])
+      : (this.db
+          .prepare(
+            `SELECT
+               f.id,
+               f.name,
+               COALESCE(f.is_quarantine, 0) AS is_quarantine,
+               f.created_at,
+               f.updated_at,
+               u.display_name AS author_name,
+               u.role AS author_role,
+               (SELECT COUNT(*) FROM shared_folders sf WHERE sf.parent_id = f.id AND COALESCE(sf.is_quarantine, 0) = 0) AS subfolder_count,
+               (SELECT COUNT(*) FROM shared_files sfl WHERE sfl.folder_id = f.id AND COALESCE(sfl.is_quarantined, 0) = 0) AS file_count
+             FROM shared_folders f
+             LEFT JOIN users u ON f.user_id = u.id
+             WHERE f.parent_id = ?
+               AND COALESCE(f.is_quarantine, 0) = 0
+             ORDER BY f.name COLLATE NOCASE ASC`
+          )
+          .all(effectiveId) as any[]);
 
     const folders: SharedFolderItem[] = folderRows.map((r) => ({
       id: r.id,
@@ -3343,45 +3802,61 @@ export class AppDatabase {
       updatedAt: r.updated_at,
       subfolderCount: Number(r.subfolder_count || 0),
       fileCount: Number(r.file_count || 0),
+      isQuarantine: rootIsQuarantine || Boolean(r.is_quarantine),
     }));
 
-    const fileRows = this.db
-      .prepare(
-        `SELECT
-           f.id,
-           f.name,
-           f.original_name,
-           f.mime_type,
-           f.size_bytes,
-           f.note,
-           f.created_at,
-           f.updated_at,
-           u.display_name AS author_name,
-           u.role AS author_role
-         FROM shared_files f
-         LEFT JOIN users u ON f.user_id = u.id
-         WHERE f.folder_id = ?
-         ORDER BY f.name COLLATE NOCASE ASC`
-      )
-      .all(effectiveId) as any[];
+    const fileRows = rootIsQuarantine
+      ? (this.db
+          .prepare(
+            `SELECT
+               f.id,
+               f.folder_id,
+               f.name,
+               f.original_name,
+               f.mime_type,
+               f.size_bytes,
+               f.note,
+               COALESCE(f.is_quarantined, 0) AS is_quarantined,
+               f.sha256,
+               f.original_extension,
+               f.created_at,
+               f.updated_at,
+               u.display_name AS author_name,
+               u.role AS author_role
+             FROM shared_files f
+             LEFT JOIN users u ON f.user_id = u.id
+             WHERE f.folder_id = ?
+             ORDER BY f.name COLLATE NOCASE ASC`
+          )
+          .all(effectiveId) as any[])
+      : (this.db
+          .prepare(
+            `SELECT
+               f.id,
+               f.folder_id,
+               f.name,
+               f.original_name,
+               f.mime_type,
+               f.size_bytes,
+               f.note,
+               COALESCE(f.is_quarantined, 0) AS is_quarantined,
+               f.sha256,
+               f.original_extension,
+               f.created_at,
+               f.updated_at,
+               u.display_name AS author_name,
+               u.role AS author_role
+             FROM shared_files f
+             LEFT JOIN users u ON f.user_id = u.id
+             WHERE f.folder_id = ?
+               AND COALESCE(f.is_quarantined, 0) = 0
+             ORDER BY f.name COLLATE NOCASE ASC`
+          )
+          .all(effectiveId) as any[]);
 
-    const files: SharedFilePayload[] = fileRows.map((r) => {
-      const previewInfo = getShareFilePreviewInfo(r.name || r.original_name, r.mime_type || '');
-      return {
-        id: r.id,
-        name: r.name,
-        originalName: r.original_name,
-        mimeType: r.mime_type || 'application/octet-stream',
-        sizeBytes: Number(r.size_bytes || 0),
-        authorName: r.author_name || 'Desconhecido',
-        authorRole: r.author_role || 'supervisor',
-        createdAt: r.created_at,
-        updatedAt: r.updated_at,
-        note: typeof r.note === 'string' && r.note.trim() ? r.note.trim() : null,
-        previewable: previewInfo.previewable,
-        previewType: previewInfo.previewType,
-      };
-    });
+    const files: SharedFilePayload[] = fileRows.map((r) =>
+      this.mapSharedFilePayloadRow(r, rootIsQuarantine ? true : Boolean(r.is_quarantined))
+    );
 
     return {
       rootFolder,
@@ -3395,59 +3870,93 @@ export class AppDatabase {
   public getSharedFileInFolderSubtreeForShare(
     rootFolderId: string,
     fileId: string
-  ): { payload: SharedFilePayload; storagePath: string } | null {
+  ): { payload: SharedFilePayload; storagePath: string; isQuarantined: boolean } | null {
     if (!rootFolderId || !fileId) return null;
-    const row = this.db
-      .prepare(
-        `WITH RECURSIVE subtree(id, depth) AS (
-           SELECT id, 0
-           FROM shared_folders
-           WHERE id = ?
-           UNION ALL
-           SELECT f.id, st.depth + 1
-           FROM shared_folders f
-           JOIN subtree st ON f.parent_id = st.id
-           WHERE st.depth < 64
-         )
-         SELECT
-           sf.id,
-           sf.name,
-           sf.original_name,
-           sf.storage_path,
-           sf.mime_type,
-           sf.size_bytes,
-           sf.note,
-           sf.created_at,
-           sf.updated_at,
-           u.display_name AS author_name,
-           u.role AS author_role
-         FROM shared_files sf
-         JOIN subtree st ON sf.folder_id = st.id
-         LEFT JOIN users u ON sf.user_id = u.id
-         WHERE sf.id = ?
-         LIMIT 1`
-      )
-      .get(rootFolderId, fileId) as any;
+    const rootIsQuarantine = this.isQuarantineFolder(rootFolderId);
+
+    const row = rootIsQuarantine
+      ? (this.db
+          .prepare(
+            `WITH RECURSIVE subtree(id, depth, visited_path) AS (
+               SELECT id, 0, ',' || id || ','
+               FROM shared_folders
+               WHERE id = ?
+               UNION ALL
+               SELECT f.id, st.depth + 1, st.visited_path || f.id || ','
+               FROM shared_folders f
+               JOIN subtree st ON f.parent_id = st.id
+               WHERE st.depth < 64
+                 AND INSTR(st.visited_path, ',' || f.id || ',') = 0
+             )
+             SELECT
+               sf.id,
+               sf.folder_id,
+               sf.name,
+               sf.original_name,
+               sf.storage_path,
+               sf.mime_type,
+               sf.size_bytes,
+               sf.note,
+               COALESCE(sf.is_quarantined, 0) AS is_quarantined,
+               sf.sha256,
+               sf.original_extension,
+               sf.created_at,
+               sf.updated_at,
+               u.display_name AS author_name,
+               u.role AS author_role
+             FROM shared_files sf
+             JOIN subtree st ON sf.folder_id = st.id
+             LEFT JOIN users u ON sf.user_id = u.id
+             WHERE sf.id = ?
+             LIMIT 1`
+          )
+          .get(rootFolderId, fileId) as any)
+      : (this.db
+          .prepare(
+            `WITH RECURSIVE subtree(id, depth, visited_path) AS (
+               SELECT id, 0, ',' || id || ','
+               FROM shared_folders
+               WHERE id = ? AND COALESCE(is_quarantine, 0) = 0
+               UNION ALL
+               SELECT f.id, st.depth + 1, st.visited_path || f.id || ','
+               FROM shared_folders f
+               JOIN subtree st ON f.parent_id = st.id
+               WHERE st.depth < 64
+                 AND COALESCE(f.is_quarantine, 0) = 0
+                 AND INSTR(st.visited_path, ',' || f.id || ',') = 0
+             )
+             SELECT
+               sf.id,
+               sf.folder_id,
+               sf.name,
+               sf.original_name,
+               sf.storage_path,
+               sf.mime_type,
+               sf.size_bytes,
+               sf.note,
+               COALESCE(sf.is_quarantined, 0) AS is_quarantined,
+               sf.sha256,
+               sf.original_extension,
+               sf.created_at,
+               sf.updated_at,
+               u.display_name AS author_name,
+               u.role AS author_role
+             FROM shared_files sf
+             JOIN subtree st ON sf.folder_id = st.id
+             LEFT JOIN users u ON sf.user_id = u.id
+             WHERE sf.id = ?
+               AND COALESCE(sf.is_quarantined, 0) = 0
+             LIMIT 1`
+          )
+          .get(rootFolderId, fileId) as any);
 
     if (!row) return null;
 
-    const previewInfo = getShareFilePreviewInfo(row.name || row.original_name, row.mime_type || '');
+    const isQuarantined = rootIsQuarantine || Boolean(row.is_quarantined);
     return {
       storagePath: row.storage_path,
-      payload: {
-        id: row.id,
-        name: row.name,
-        originalName: row.original_name,
-        mimeType: row.mime_type || 'application/octet-stream',
-        sizeBytes: Number(row.size_bytes || 0),
-        authorName: row.author_name || 'Desconhecido',
-        authorRole: row.author_role || 'supervisor',
-        createdAt: row.created_at,
-        updatedAt: row.updated_at,
-        note: typeof row.note === 'string' && row.note.trim() ? row.note.trim() : null,
-        previewable: previewInfo.previewable,
-        previewType: previewInfo.previewType,
-      },
+      isQuarantined,
+      payload: this.mapSharedFilePayloadRow(row, isQuarantined),
     };
   }
 
@@ -3496,6 +4005,25 @@ export class AppDatabase {
     input: CreateShareLinkInput
   ): CreateShareLinkResponse {
     this.assertCanManageShareResource(user, input.resourceType, input.resourceId);
+
+    const isQuarantineTarget =
+      (input.resourceType === 'folder' && this.isQuarantineFolder(input.resourceId)) ||
+      (input.resourceType === 'file' && this.isSharedFileQuarantined(input.resourceId));
+
+    if (isQuarantineTarget) {
+      if (user.role !== 'admin') {
+        throw new ShareOperationError(
+          403,
+          'Apenas o Administrador pode compartilhar itens em quarentena.'
+        );
+      }
+      if (input.mode !== 'password') {
+        throw new ShareOperationError(
+          400,
+          'Itens em quarentena só podem ser compartilhados no modo protegido por senha (uso único não é permitido).'
+        );
+      }
+    }
 
     const id = crypto.randomUUID();
     const nowMs = Date.now();
@@ -3676,7 +4204,14 @@ export class AppDatabase {
         .get(existing.resourceId) as { id: string; user_id: string } | undefined;
 
       if (folderRow) {
-        if (this.isSystemProtectedFolder(folderRow.id)) {
+        if (this.isQuarantineFolder(folderRow.id)) {
+          if (user.role !== 'admin') {
+            throw new ShareOperationError(
+              403,
+              'Apenas o Administrador pode revogar links de pastas de quarentena.'
+            );
+          }
+        } else if (this.isSystemProtectedFolder(folderRow.id)) {
           if (user.role !== 'admin') {
             throw new ShareOperationError(
               403,
@@ -3701,12 +4236,29 @@ export class AppDatabase {
           ? (this.db.prepare(`SELECT user_id FROM notes WHERE id = ?`).get(existing.resourceId) as
               | { user_id: string }
               | undefined)
-          : (this.db.prepare(`SELECT user_id FROM shared_files WHERE id = ?`).get(existing.resourceId) as
-              | { user_id: string }
+          : (this.db
+              .prepare(
+                `SELECT user_id, folder_id, COALESCE(is_quarantined, 0) AS is_quarantined
+                 FROM shared_files
+                 WHERE id = ?`
+              )
+              .get(existing.resourceId) as
+              | { user_id: string; folder_id: string | null; is_quarantined: number }
               | undefined);
 
       if (ownerRow) {
-        if (user.role !== 'admin' && ownerRow.user_id !== user.id) {
+        const isQuarantinedFile =
+          existing.resourceType === 'file' &&
+          (Boolean((ownerRow as any).is_quarantined) ||
+            Boolean((ownerRow as any).folder_id && this.isQuarantineFolder((ownerRow as any).folder_id)));
+        if (isQuarantinedFile) {
+          if (user.role !== 'admin') {
+            throw new ShareOperationError(
+              403,
+              'Apenas o Administrador pode revogar links de arquivos em quarentena.'
+            );
+          }
+        } else if (user.role !== 'admin' && ownerRow.user_id !== user.id) {
           throw new ShareOperationError(
             403,
             'Apenas o autor do item ou o Administrador podem revogar este link.'
@@ -3781,10 +4333,24 @@ export class AppDatabase {
         }
         note = loaded;
       } else if (link.resourceType === 'folder') {
+        if (this.isQuarantineFolder(link.resourceId)) {
+          throw new ShareOperationError(
+            403,
+            'Pastas em quarentena não podem ser acessadas via link de uso único.',
+            'permission_denied'
+          );
+        }
         folder = this.getSharedFolderListingForShare(link.resourceId);
       } else {
         const loaded = this.getSharedFileForShare(link.resourceId);
-        if (!loaded || !this.resolveSharedFileDiskPath(loaded.storagePath)) {
+        if (loaded?.isQuarantined) {
+          throw new ShareOperationError(
+            403,
+            'Arquivos em quarentena não podem ser acessados via link de uso único.',
+            'permission_denied'
+          );
+        }
+        if (!loaded || !this.resolveSharedFileDiskPath(loaded.storagePath, loaded.isQuarantined)) {
           throw new ShareOperationError(
             410,
             'O arquivo compartilhado não está mais disponível.',

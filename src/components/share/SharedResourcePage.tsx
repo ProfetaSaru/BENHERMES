@@ -154,7 +154,7 @@ function renderPermissionsChips(
 async function fetchSafePreviewObjectUrl(
   token: string,
   grantToken: string,
-  previewType: 'pdf' | 'image' | null,
+  previewType: 'pdf' | 'image' | 'text' | null,
   fileId?: string
 ): Promise<string> {
   const { blob, contentType } = await fetchShareBlob(token, grantToken, 'view', fileId);
@@ -196,14 +196,20 @@ export const SharedResourcePage: React.FC<SharedResourcePageProps> = ({
   } | null>(null);
 
   const [previewBlobUrl, setPreviewBlobUrl] = useState<string | null>(null);
+  const [previewTextContent, setPreviewTextContent] = useState<string | null>(null);
   const [isLoadingPreview, setIsLoadingPreview] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const [copiedSha256, setCopiedSha256] = useState(false);
 
   const [folderView, setFolderView] = useState<SharedFolderPayload | null>(null);
   const [isLoadingFolder, setIsLoadingFolder] = useState(false);
   const [folderError, setFolderError] = useState<string | null>(null);
   const [activePreviewFile, setActivePreviewFile] = useState<SharedFilePayload | null>(null);
   const [downloadingFileId, setDownloadingFileId] = useState<string | null>(null);
+  const [pendingQuarantineDownload, setPendingQuarantineDownload] = useState<{
+    file: SharedFilePayload;
+    isFolderFile: boolean;
+  } | null>(null);
 
   const [isDownloading, setIsDownloading] = useState(false);
   const [actionFeedback, setActionFeedback] = useState<{
@@ -224,12 +230,15 @@ export const SharedResourcePage: React.FC<SharedResourcePageProps> = ({
     setRateLimitSeconds(0);
     setPageError(null);
     setPreviewError(null);
+    setPreviewTextContent(null);
+    setCopiedSha256(false);
     setIsLoadingPreview(false);
     setFolderView(null);
     setIsLoadingFolder(false);
     setFolderError(null);
     setActivePreviewFile(null);
     setDownloadingFileId(null);
+    setPendingQuarantineDownload(null);
     setActionFeedback(null);
     setCopiedNote(false);
     setPreviewBlobUrl((prev) => {
@@ -243,6 +252,7 @@ export const SharedResourcePage: React.FC<SharedResourcePageProps> = ({
   const closeFilePreview = useCallback(() => {
     setActivePreviewFile(null);
     setPreviewError(null);
+    setPreviewTextContent(null);
     setIsLoadingPreview(false);
     setPreviewBlobUrl((prev) => {
       if (prev) {
@@ -390,51 +400,77 @@ export const SharedResourcePage: React.FC<SharedResourcePageProps> = ({
     let active = true;
     setIsLoadingPreview(true);
     setPreviewError(null);
+    setPreviewTextContent(null);
     setPreviewBlobUrl((prev) => {
       if (prev) URL.revokeObjectURL(prev);
       return null;
     });
 
-    fetchSafePreviewObjectUrl(token, grantToken, targetFile.previewType, fileIdParam)
-      .then((objectUrl) => {
-        if (!active) {
-          URL.revokeObjectURL(objectUrl);
-          return;
-        }
-        setPreviewBlobUrl((prev) => {
-          if (prev) URL.revokeObjectURL(prev);
-          return objectUrl;
+    if (targetFile.isQuarantined || targetFile.previewType === 'text') {
+      fetchShareBlob(token, grantToken, 'view', fileIdParam)
+        .then(async ({ blob }) => {
+          const text = await blob.text();
+          if (!active) return;
+          setPreviewTextContent(text);
+        })
+        .catch((err) => {
+          if (!active) return;
+          if (handleGrantOrExpiryError(err)) return;
+          setPreviewError(
+            err?.message || 'Não foi possível carregar a inspeção segura de texto.'
+          );
+        })
+        .finally(() => {
+          if (active) {
+            setIsLoadingPreview(false);
+          }
         });
-      })
-      .catch((err) => {
-        if (!active) return;
-        if (handleGrantOrExpiryError(err)) return;
-        setPreviewError(
-          err?.message || 'Não foi possível carregar a pré-visualização do arquivo.'
-        );
-      })
-      .finally(() => {
-        if (active) {
-          setIsLoadingPreview(false);
-        }
-      });
+    } else {
+      fetchSafePreviewObjectUrl(token, grantToken, targetFile.previewType, fileIdParam)
+        .then((objectUrl) => {
+          if (!active) {
+            URL.revokeObjectURL(objectUrl);
+            return;
+          }
+          setPreviewBlobUrl((prev) => {
+            if (prev) URL.revokeObjectURL(prev);
+            return objectUrl;
+          });
+        })
+        .catch((err) => {
+          if (!active) return;
+          if (handleGrantOrExpiryError(err)) return;
+          setPreviewError(
+            err?.message || 'Não foi possível carregar a pré-visualização do arquivo.'
+          );
+        })
+        .finally(() => {
+          if (active) {
+            setIsLoadingPreview(false);
+          }
+        });
+    }
 
     return () => {
       active = false;
     };
   }, [phase, unlocked, activePreviewFile, grantToken, token, handleGrantOrExpiryError]);
 
-  // Fecha o modal de preview inline da pasta com ESC
+  // Fecha o modal de preview inline da pasta ou de confirmação de quarentena com ESC
   useEffect(() => {
-    if (!activePreviewFile) return;
+    if (!activePreviewFile && !pendingQuarantineDownload) return;
     const handleEsc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        closeFilePreview();
+        if (pendingQuarantineDownload) {
+          setPendingQuarantineDownload(null);
+        } else if (activePreviewFile) {
+          closeFilePreview();
+        }
       }
     };
     window.addEventListener('keydown', handleEsc);
     return () => window.removeEventListener('keydown', handleEsc);
-  }, [activePreviewFile, closeFilePreview]);
+  }, [activePreviewFile, pendingQuarantineDownload, closeFilePreview]);
 
   const handleUnlockOneTime = async () => {
     setIsUnlocking(true);
@@ -533,9 +569,26 @@ export const SharedResourcePage: React.FC<SharedResourcePageProps> = ({
     }
   };
 
-  const triggerBlobDownload = async (fileId?: string, fallbackName?: string) => {
+  const handleCopySha256 = async (hash: string) => {
+    const ok = await copyTextToClipboard(hash);
+    if (ok) {
+      setCopiedSha256(true);
+      setActionFeedback({ type: 'success', message: 'Hash SHA-256 copiado!' });
+      window.setTimeout(() => setCopiedSha256(false), 2200);
+    } else {
+      setActionFeedback({ type: 'error', message: 'Não foi possível copiar o SHA-256.' });
+    }
+  };
+
+  const triggerBlobDownload = async (
+    fileId?: string,
+    fallbackName?: string,
+    confirmQuarantine?: boolean
+  ) => {
     if (!grantToken || !unlocked?.permissions.allowDownload) return;
-    const { blob, filename } = await fetchShareBlob(token, grantToken, 'download', fileId);
+    const { blob, filename } = await fetchShareBlob(token, grantToken, 'download', fileId, {
+      confirmQuarantine,
+    });
     const blobUrl = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
     anchor.href = blobUrl;
@@ -547,12 +600,16 @@ export const SharedResourcePage: React.FC<SharedResourcePageProps> = ({
     window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
   };
 
-  const handleDownload = async () => {
+  const handleDownload = async (confirmedQuarantine = false) => {
     if (!grantToken || !unlocked?.permissions.allowDownload || isDownloading) return;
+    if (unlocked.file?.isQuarantined && !confirmedQuarantine) {
+      setPendingQuarantineDownload({ file: unlocked.file, isFolderFile: false });
+      return;
+    }
     setIsDownloading(true);
     setActionFeedback(null);
     try {
-      await triggerBlobDownload();
+      await triggerBlobDownload(undefined, unlocked.file?.name, confirmedQuarantine);
     } catch (err: any) {
       if (handleGrantOrExpiryError(err)) return;
       setActionFeedback({
@@ -581,12 +638,19 @@ export const SharedResourcePage: React.FC<SharedResourcePageProps> = ({
     }
   };
 
-  const handleDownloadFolderFile = async (file: SharedFilePayload) => {
+  const handleDownloadFolderFile = async (
+    file: SharedFilePayload,
+    confirmedQuarantine = false
+  ) => {
     if (!grantToken || !unlocked?.permissions.allowDownload || downloadingFileId) return;
+    if (file.isQuarantined && !confirmedQuarantine) {
+      setPendingQuarantineDownload({ file, isFolderFile: true });
+      return;
+    }
     setDownloadingFileId(file.id);
     setActionFeedback(null);
     try {
-      await triggerBlobDownload(file.id, file.name);
+      await triggerBlobDownload(file.id, file.name, confirmedQuarantine);
     } catch (err: any) {
       if (handleGrantOrExpiryError(err)) return;
       setActionFeedback({
@@ -595,6 +659,17 @@ export const SharedResourcePage: React.FC<SharedResourcePageProps> = ({
       });
     } finally {
       setDownloadingFileId(null);
+    }
+  };
+
+  const handleConfirmQuarantineDownload = async () => {
+    if (!pendingQuarantineDownload) return;
+    const target = pendingQuarantineDownload;
+    setPendingQuarantineDownload(null);
+    if (target.isFolderFile) {
+      await handleDownloadFolderFile(target.file, true);
+    } else {
+      await handleDownload(true);
     }
   };
 
@@ -976,12 +1051,23 @@ export const SharedResourcePage: React.FC<SharedResourcePageProps> = ({
         )}
 
         {phase === 'unlocked' && unlocked && unlocked.resourceType === 'file' && unlocked.file && (
-          <article className="share-resource-card">
-            <div className="share-resource-accent" />
+          <article className={`share-resource-card ${unlocked.file.isQuarantined ? 'is-quarantine' : ''}`}>
+            <div className={`share-resource-accent ${unlocked.file.isQuarantined ? 'is-quarantine' : ''}`} />
 
             <div className="share-resource-header">
               <div className="share-resource-title-block">
                 <div className="share-resource-badges">
+                  {unlocked.file.isQuarantined && (
+                    <span className="share-badge share-badge-quarantine">
+                      <ShieldAlert size={12} />
+                      <span>Quarentena</span>
+                    </span>
+                  )}
+                  {unlocked.file.isQuarantined && unlocked.file.originalExtension && (
+                    <span className="share-badge share-badge-ext">
+                      {unlocked.file.originalExtension.toUpperCase()}
+                    </span>
+                  )}
                   <span className="share-perm-chip">
                     <FileText size={12} />
                     <span>{unlocked.file.mimeType || 'Arquivo'}</span>
@@ -998,7 +1084,7 @@ export const SharedResourcePage: React.FC<SharedResourcePageProps> = ({
                 {unlocked.permissions.allowDownload && (
                   <button
                     type="button"
-                    className="share-btn-primary"
+                    className={unlocked.file.isQuarantined ? 'share-btn-danger' : 'share-btn-primary'}
                     onClick={() => void handleDownload()}
                     disabled={isDownloading}
                   >
@@ -1007,7 +1093,13 @@ export const SharedResourcePage: React.FC<SharedResourcePageProps> = ({
                     ) : (
                       <Download size={15} />
                     )}
-                    <span>{isDownloading ? 'Baixando...' : 'Baixar arquivo'}</span>
+                    <span>
+                      {isDownloading
+                        ? 'Baixando...'
+                        : unlocked.file.isQuarantined
+                          ? 'Baixar (risco)'
+                          : 'Baixar arquivo'}
+                    </span>
                   </button>
                 )}
               </div>
@@ -1025,6 +1117,32 @@ export const SharedResourcePage: React.FC<SharedResourcePageProps> = ({
             </div>
 
             <div className="share-resource-body">
+              {unlocked.file.isQuarantined && (
+                <div className="share-alert share-alert-quarantine" role="note">
+                  <ShieldAlert size={17} className="share-alert-icon" />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <strong>Arquivo isolado em Quarentena (não executável no servidor):</strong>{' '}
+                    este item pode conter scripts ou executáveis potencialmente perigosos. Scripts
+                    compatíveis são exibidos abaixo somente como texto puro.
+                    {unlocked.file.sha256 && (
+                      <div className="share-sha256-row">
+                        <span className="share-sha256-label">SHA-256:</span>
+                        <code className="share-sha256-code">{unlocked.file.sha256}</code>
+                        <button
+                          type="button"
+                          className="share-btn-outline"
+                          style={{ padding: '0.2rem 0.5rem', fontSize: '0.73rem' }}
+                          onClick={() => void handleCopySha256(unlocked.file!.sha256!)}
+                        >
+                          {copiedSha256 ? <Check size={12} /> : <Copy size={12} />}
+                          <span>{copiedSha256 ? 'Copiado' : 'Copiar'}</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {actionFeedback && (
                 <div
                   className={`share-alert ${
@@ -1045,7 +1163,7 @@ export const SharedResourcePage: React.FC<SharedResourcePageProps> = ({
 
               {unlocked.permissions.allowRead ? (
                 unlocked.file.previewable ? (
-                  <div className="share-file-preview-box">
+                  <div className={`share-file-preview-box ${unlocked.file.isQuarantined ? 'is-text' : ''}`}>
                     {isLoadingPreview ? (
                       <div
                         style={{
@@ -1064,6 +1182,10 @@ export const SharedResourcePage: React.FC<SharedResourcePageProps> = ({
                         <AlertTriangle size={16} className="share-alert-icon" />
                         <span>{previewError}</span>
                       </div>
+                    ) : unlocked.file.isQuarantined || unlocked.file.previewType === 'text' ? (
+                      previewTextContent !== null ? (
+                        <pre className="share-quarantine-code-pre">{previewTextContent}</pre>
+                      ) : null
                     ) : previewBlobUrl ? (
                       unlocked.file.previewType === 'image' ? (
                         <img
@@ -1088,9 +1210,11 @@ export const SharedResourcePage: React.FC<SharedResourcePageProps> = ({
                   <div className="share-alert share-alert-info">
                     <Info size={16} className="share-alert-icon" />
                     <span>
-                      Este formato de arquivo não possui pré-visualização inline no navegador.
+                      {unlocked.file.isQuarantined
+                        ? 'Arquivo binário ou acima de 512 KB em quarentena: a inspeção inline de texto está bloqueada por segurança.'
+                        : 'Este formato de arquivo não possui pré-visualização inline no navegador.'}
                       {unlocked.permissions.allowDownload
-                        ? ' Utilize o botão "Baixar arquivo" acima para acessá-lo.'
+                        ? ' Utilize o botão de download acima se desejar baixá-lo.'
                         : ''}
                     </span>
                   </div>
@@ -1111,12 +1235,18 @@ export const SharedResourcePage: React.FC<SharedResourcePageProps> = ({
           unlocked &&
           unlocked.resourceType === 'folder' &&
           folderView && (
-            <article className="share-resource-card is-folder">
-              <div className="share-resource-accent" />
+            <article className={`share-resource-card is-folder ${folderView.rootFolder.isQuarantine ? 'is-quarantine' : ''}`}>
+              <div className={`share-resource-accent ${folderView.rootFolder.isQuarantine ? 'is-quarantine' : ''}`} />
 
               <div className="share-resource-header">
                 <div className="share-resource-title-block">
                   <div className="share-resource-badges">
+                    {folderView.rootFolder.isQuarantine && (
+                      <span className="share-badge share-badge-quarantine">
+                        <ShieldAlert size={12} />
+                        <span>Pasta de Quarentena</span>
+                      </span>
+                    )}
                     <span className="share-perm-chip">
                       <Folder size={12} />
                       <span>Pasta compartilhada</span>
@@ -1149,6 +1279,18 @@ export const SharedResourcePage: React.FC<SharedResourcePageProps> = ({
               </div>
 
               <div className="share-resource-body">
+                {folderView.rootFolder.isQuarantine && (
+                  <div className="share-alert share-alert-quarantine" role="note">
+                    <ShieldAlert size={17} className="share-alert-icon" />
+                    <span>
+                      <strong>Pasta de Quarentena:</strong> os arquivos aqui armazenados podem ser
+                      executáveis ou scripts potencialmente perigosos e são mantidos isolados e
+                      inertes no servidor. Scripts podem ser inspecionados apenas como texto puro;
+                      downloads exigem confirmação explícita de risco.
+                    </span>
+                  </div>
+                )}
+
                 {actionFeedback && (
                   <div
                     className={`share-alert ${
@@ -1285,8 +1427,8 @@ export const SharedResourcePage: React.FC<SharedResourcePageProps> = ({
                           {folderView.files.map((file) => (
                             <div key={file.id} className="share-folder-file-row">
                               <div className="share-folder-file-main">
-                                <div className="share-folder-file-icon">
-                                  <FileText size={18} />
+                                <div className={`share-folder-file-icon ${file.isQuarantined ? 'is-quarantine' : ''}`}>
+                                  {file.isQuarantined ? <ShieldAlert size={18} /> : <FileText size={18} />}
                                 </div>
                                 <div className="share-folder-file-info">
                                   <span className="share-folder-file-name" title={file.name}>
@@ -1294,6 +1436,9 @@ export const SharedResourcePage: React.FC<SharedResourcePageProps> = ({
                                   </span>
                                   <span className="share-folder-file-meta">
                                     {formatBytes(file.sizeBytes)} • {formatDateTime(file.createdAt)}
+                                    {file.isQuarantined && file.sha256
+                                      ? ` • SHA-256: ${file.sha256.slice(0, 12)}…`
+                                      : ''}
                                   </span>
                                 </div>
                               </div>
@@ -1304,16 +1449,16 @@ export const SharedResourcePage: React.FC<SharedResourcePageProps> = ({
                                     type="button"
                                     className="share-btn-outline"
                                     onClick={() => setActivePreviewFile(file)}
-                                    title="Pré-visualizar arquivo"
+                                    title={file.isQuarantined ? 'Inspecionar texto com segurança' : 'Pré-visualizar arquivo'}
                                   >
                                     <Eye size={15} />
-                                    <span>Visualizar</span>
+                                    <span>{file.isQuarantined ? 'Inspecionar' : 'Visualizar'}</span>
                                   </button>
                                 )}
                                 {unlocked.permissions.allowDownload && (
                                   <button
                                     type="button"
-                                    className="share-btn-primary"
+                                    className={file.isQuarantined ? 'share-btn-danger' : 'share-btn-primary'}
                                     onClick={() => void handleDownloadFolderFile(file)}
                                     disabled={downloadingFileId === file.id}
                                     title="Baixar arquivo"
@@ -1393,7 +1538,26 @@ export const SharedResourcePage: React.FC<SharedResourcePageProps> = ({
                 </div>
               </div>
 
-              <div className="share-preview-modal-body">
+              <div className={`share-preview-modal-body ${activePreviewFile.isQuarantined ? 'is-text' : ''}`}>
+                {activePreviewFile.isQuarantined && activePreviewFile.sha256 && (
+                  <div className="share-sha256-row" style={{ width: '100%', marginBottom: '0.75rem' }}>
+                    <span className="share-badge share-badge-quarantine">
+                      <ShieldAlert size={11} />
+                      <span>Somente Leitura</span>
+                    </span>
+                    <span className="share-sha256-label">SHA-256:</span>
+                    <code className="share-sha256-code">{activePreviewFile.sha256}</code>
+                    <button
+                      type="button"
+                      className="share-btn-outline"
+                      style={{ padding: '0.2rem 0.5rem', fontSize: '0.73rem' }}
+                      onClick={() => void handleCopySha256(activePreviewFile.sha256!)}
+                    >
+                      {copiedSha256 ? <Check size={12} /> : <Copy size={12} />}
+                      <span>{copiedSha256 ? 'Copiado' : 'Copiar'}</span>
+                    </button>
+                  </div>
+                )}
                 {isLoadingPreview ? (
                   <div
                     style={{
@@ -1412,6 +1576,10 @@ export const SharedResourcePage: React.FC<SharedResourcePageProps> = ({
                     <AlertTriangle size={16} className="share-alert-icon" />
                     <span>{previewError}</span>
                   </div>
+                ) : activePreviewFile.isQuarantined || activePreviewFile.previewType === 'text' ? (
+                  previewTextContent !== null ? (
+                    <pre className="share-quarantine-code-pre">{previewTextContent}</pre>
+                  ) : null
                 ) : previewBlobUrl ? (
                   activePreviewFile.previewType === 'image' ? (
                     <img
@@ -1435,6 +1603,80 @@ export const SharedResourcePage: React.FC<SharedResourcePageProps> = ({
             </div>
           </div>
         )}
+
+      {pendingQuarantineDownload && (
+        <div
+          className="share-preview-modal-backdrop"
+          onClick={() => setPendingQuarantineDownload(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirmação de risco para download em quarentena"
+        >
+          <div
+            className="share-center-card"
+            style={{ maxWidth: 520 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
+              <div className="share-state-icon-box is-error">
+                <ShieldAlert size={26} />
+              </div>
+              <div>
+                <span className="share-badge share-badge-quarantine">
+                  <AlertTriangle size={11} />
+                  <span>Aviso de Segurança</span>
+                </span>
+                <h2 className="share-center-heading" style={{ marginTop: '0.3rem', fontSize: '1.08rem' }}>
+                  Baixar arquivo em quarentena?
+                </h2>
+              </div>
+            </div>
+
+            <p className="share-center-desc">
+              O arquivo <strong>{pendingQuarantineDownload.file.name}</strong> está isolado em uma{' '}
+              <strong>Pasta de Quarentena</strong> e pode conter código executável ou script
+              potencialmente perigoso. Ao baixar, ele manterá a extensão original (
+              <strong>{pendingQuarantineDownload.file.originalExtension || 'original'}</strong>)
+              fora do ambiente não executável do BENHERMES.
+            </p>
+
+            <div className="share-alert share-alert-quarantine">
+              <AlertTriangle size={16} className="share-alert-icon" />
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div>
+                  Tamanho: <strong>{formatBytes(pendingQuarantineDownload.file.sizeBytes)}</strong>
+                </div>
+                {pendingQuarantineDownload.file.sha256 && (
+                  <div className="share-sha256-row" style={{ marginTop: '0.35rem' }}>
+                    <span className="share-sha256-label">SHA-256:</span>
+                    <code className="share-sha256-code">
+                      {pendingQuarantineDownload.file.sha256}
+                    </code>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="share-btn-outline"
+                onClick={() => setPendingQuarantineDownload(null)}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                className="share-btn-danger"
+                onClick={() => void handleConfirmQuarantineDownload()}
+              >
+                <Download size={15} />
+                <span>Entendo os riscos — Baixar</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
