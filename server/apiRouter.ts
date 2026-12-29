@@ -245,21 +245,30 @@ function validateShareGrantRequest(
     return null;
   }
 
-  const tokenHash = hashShareToken(rawToken);
-  const canonicalIp = getCanonicalClientIp(req);
-  if (grant.tokenHashPrefix !== tokenHash.slice(0, 16) || grant.clientIp !== canonicalIp) {
-    sendShareJson(res, 401, {
-      erro: 'Autorização de acesso inválida para este dispositivo ou link.',
-      code: 'grant_invalid',
+  const link = appDb.getShareLinkById(grant.linkId);
+  if (!link) {
+    sendShareJson(res, 404, {
+      erro: 'Link de compartilhamento não encontrado.',
+      code: 'not_found',
     });
     return null;
   }
 
-  const link = appDb.getShareLinkByTokenHash(tokenHash);
-  if (!link || link.id !== grant.linkId) {
-    sendShareJson(res, 404, {
-      erro: 'Link de compartilhamento não encontrado.',
-      code: 'not_found',
+  const matchesToken =
+    link.customSlug !== null
+      ? rawToken.toLowerCase() === link.customSlug &&
+        hashShareToken(link.customSlug) === link.tokenHash
+      : hashShareToken(rawToken) === link.tokenHash;
+
+  const canonicalIp = getCanonicalClientIp(req);
+  if (
+    !matchesToken ||
+    grant.tokenHashPrefix !== link.tokenHash.slice(0, 16) ||
+    grant.clientIp !== canonicalIp
+  ) {
+    sendShareJson(res, 401, {
+      erro: 'Autorização de acesso inválida para este dispositivo ou link.',
+      code: 'grant_invalid',
     });
     return null;
   }
@@ -567,8 +576,7 @@ export function createApiHandler(
             return true;
           }
 
-          const tokenHash = hashShareToken(rawToken);
-          const link = appDb.getShareLinkByTokenHash(tokenHash);
+          const link = appDb.resolveShareLinkByToken(rawToken);
           if (!link) {
             sendShareJson(res, 404, {
               erro: 'Link de compartilhamento não encontrado.',
@@ -657,8 +665,7 @@ export function createApiHandler(
             return true;
           }
 
-          const tokenHash = hashShareToken(rawToken);
-          const link = appDb.getShareLinkByTokenHash(tokenHash);
+          const link = appDb.resolveShareLinkByToken(rawToken);
           if (!link) {
             sendShareJson(res, 404, {
               erro: 'Link de compartilhamento não encontrado.',
@@ -667,6 +674,7 @@ export function createApiHandler(
             return true;
           }
 
+          const canonicalTokenHash = link.tokenHash;
           auditCtx.setResource({ type: link.resourceType, id: link.resourceId });
           auditCtx.mergeMetadata({ linkId: link.id, mode: link.mode });
 
@@ -683,7 +691,7 @@ export function createApiHandler(
             }
 
             try {
-              const consumed = appDb.consumeOneTimeShareLink(tokenHash, {
+              const consumed = appDb.consumeOneTimeShareLink(canonicalTokenHash, {
                 userId: optionalUser?.id ?? null,
                 clientIp: displayIp,
               });
@@ -697,7 +705,7 @@ export function createApiHandler(
               const grantToken = signShareGrant({
                 v: 1,
                 linkId: consumed.link.id,
-                tokenHashPrefix: tokenHash.slice(0, 16),
+                tokenHashPrefix: canonicalTokenHash.slice(0, 16),
                 mode: 'one_time',
                 resourceType: consumed.link.resourceType,
                 resourceId: consumed.link.resourceId,
@@ -755,7 +763,7 @@ export function createApiHandler(
           }
 
           // Rate limit verificado ANTES do scryptSync
-          const rateKey = makeShareRateLimitKey(canonicalIp, tokenHash);
+          const rateKey = makeShareRateLimitKey(canonicalIp, canonicalTokenHash);
           const rateCheck = shareRateLimiter.check(rateKey);
           if (!rateCheck.allowed) {
             sendShareJson(
@@ -800,7 +808,7 @@ export function createApiHandler(
             return true;
           }
 
-          const freshLink = appDb.getShareLinkByTokenHash(tokenHash);
+          const freshLink = appDb.getShareLinkById(link.id);
           if (!freshLink) {
             sendShareJson(res, 404, {
               erro: 'Link de compartilhamento não encontrado.',
@@ -911,7 +919,7 @@ export function createApiHandler(
           const grantToken = signShareGrant({
             v: 1,
             linkId: freshLink.id,
-            tokenHashPrefix: tokenHash.slice(0, 16),
+            tokenHashPrefix: canonicalTokenHash.slice(0, 16),
             mode: 'password',
             resourceType: freshLink.resourceType,
             resourceId: freshLink.resourceId,
@@ -2428,6 +2436,7 @@ export function createApiHandler(
             mode: validation.sanitized.mode,
             resourceType: validation.sanitized.resourceType,
             resourceId: validation.sanitized.resourceId,
+            isCustomSlug: Boolean(created.link.customSlug),
           });
           sendJson(res, 201, created);
         } catch (err: any) {

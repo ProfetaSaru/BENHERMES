@@ -50,6 +50,7 @@ import {
 import {
   computeShareLinkStatus,
   getShareFilePreviewInfo,
+  isValidCustomShareSlug,
   resolveShareExpirationIso,
   type CreateShareLinkInput,
   type CreateShareLinkResponse,
@@ -99,6 +100,8 @@ export interface StoredShareLinkRow {
   id: string;
   tokenHash: string;
   tokenPrefix: string;
+  customSlug: string | null;
+  slugActive: boolean;
   resourceType: ShareResourceType;
   resourceId: string;
   mode: ShareLinkMode;
@@ -443,8 +446,10 @@ export class AppDatabase {
 
       CREATE TABLE IF NOT EXISTS share_links (
         id TEXT PRIMARY KEY,
-        token_hash TEXT UNIQUE NOT NULL,
+        token_hash TEXT NOT NULL,
         token_prefix TEXT NOT NULL,
+        custom_slug TEXT NULL,
+        slug_active INTEGER NOT NULL DEFAULT 0,
         resource_type TEXT NOT NULL CHECK (resource_type IN ('note', 'file', 'folder')),
         resource_id TEXT NOT NULL,
         mode TEXT NOT NULL CHECK (mode IN ('one_time', 'password')),
@@ -578,6 +583,7 @@ export class AppDatabase {
 
     this.migrateGeneratedBasesSchema();
     this.migrateShareLinksResourceTypeCheck();
+    this.migrateShareLinksCustomSlugSchema();
     ensureResourceLinksSchema(this.db);
     ensureAuditSchema(this.db);
   }
@@ -763,15 +769,22 @@ export class AppDatabase {
     }
   }
 
-  private migrateShareLinksResourceTypeCheck(): void {
-    const tableRow = this.db
-      .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'share_links'`)
-      .get() as { sql?: string } | undefined;
+  private ensureShareLinksIndexes(): void {
+    this.db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_share_links_resource ON share_links(resource_type, resource_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_share_links_expires_at ON share_links(expires_at);
+      CREATE INDEX IF NOT EXISTS idx_share_links_token_hash ON share_links(token_hash);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_share_links_random_token_hash ON share_links(token_hash) WHERE custom_slug IS NULL;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_share_links_active_custom_slug ON share_links(custom_slug) WHERE custom_slug IS NOT NULL AND slug_active = 1;
+    `);
+  }
 
-    if (!tableRow?.sql) return;
-    if (/CHECK\s*\(\s*resource_type\s+IN\s*\([^)]*'folder'[^)]*\)\s*\)/i.test(tableRow.sql)) {
-      return;
-    }
+  private rebuildShareLinksWithCurrentSchema(
+    hasCustomSlugCol: boolean,
+    hasSlugActiveCol: boolean
+  ): void {
+    const customSlugExpr = hasCustomSlugCol ? 'custom_slug' : 'NULL';
+    const slugActiveExpr = hasSlugActiveCol ? 'COALESCE(slug_active, 0)' : '0';
 
     this.db.exec('PRAGMA foreign_keys = OFF;');
     try {
@@ -782,8 +795,10 @@ export class AppDatabase {
 
           CREATE TABLE share_links_new (
             id TEXT PRIMARY KEY,
-            token_hash TEXT UNIQUE NOT NULL,
+            token_hash TEXT NOT NULL,
             token_prefix TEXT NOT NULL,
+            custom_slug TEXT NULL,
+            slug_active INTEGER NOT NULL DEFAULT 0,
             resource_type TEXT NOT NULL CHECK (resource_type IN ('note', 'file', 'folder')),
             resource_id TEXT NOT NULL,
             mode TEXT NOT NULL CHECK (mode IN ('one_time', 'password')),
@@ -805,22 +820,22 @@ export class AppDatabase {
           );
 
           INSERT INTO share_links_new (
-            id, token_hash, token_prefix, resource_type, resource_id, mode, password_hash,
+            id, token_hash, token_prefix, custom_slug, slug_active,
+            resource_type, resource_id, mode, password_hash,
             allow_read, allow_copy, allow_download, created_by_user_id, created_at, expires_at,
             used_at, used_by_user_id, used_by_ip, access_count, last_accessed_at, revoked_at
           )
           SELECT
-            id, token_hash, token_prefix, resource_type, resource_id, mode, password_hash,
+            id, token_hash, token_prefix, ${customSlugExpr}, ${slugActiveExpr},
+            resource_type, resource_id, mode, password_hash,
             allow_read, allow_copy, allow_download, created_by_user_id, created_at, expires_at,
             used_at, used_by_user_id, used_by_ip, access_count, last_accessed_at, revoked_at
           FROM share_links;
 
           DROP TABLE share_links;
           ALTER TABLE share_links_new RENAME TO share_links;
-
-          CREATE INDEX IF NOT EXISTS idx_share_links_resource ON share_links(resource_type, resource_id, created_at DESC);
-          CREATE INDEX IF NOT EXISTS idx_share_links_expires_at ON share_links(expires_at);
         `);
+        this.ensureShareLinksIndexes();
         this.db.exec('COMMIT;');
       } catch (err) {
         try {
@@ -833,6 +848,50 @@ export class AppDatabase {
     } finally {
       this.db.exec('PRAGMA foreign_keys = ON;');
     }
+  }
+
+  private migrateShareLinksResourceTypeCheck(): void {
+    const tableRow = this.db
+      .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'share_links'`)
+      .get() as { sql?: string } | undefined;
+
+    if (!tableRow?.sql) return;
+    if (/CHECK\s*\(\s*resource_type\s+IN\s*\([^)]*'folder'[^)]*\)\s*\)/i.test(tableRow.sql)) {
+      return;
+    }
+
+    const cols = this.db
+      .prepare(`PRAGMA table_info(share_links)`)
+      .all() as Array<{ name: string }>;
+    const colNames = new Set(cols.map((c) => c.name));
+    this.rebuildShareLinksWithCurrentSchema(
+      colNames.has('custom_slug'),
+      colNames.has('slug_active')
+    );
+  }
+
+  private migrateShareLinksCustomSlugSchema(): void {
+    const tableRow = this.db
+      .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'share_links'`)
+      .get() as { sql?: string } | undefined;
+
+    if (!tableRow?.sql) return;
+
+    const cols = this.db
+      .prepare(`PRAGMA table_info(share_links)`)
+      .all() as Array<{ name: string }>;
+    const colNames = new Set(cols.map((c) => c.name));
+
+    const hasLegacyUniqueTokenHash = /\btoken_hash\b[^,)]*\bUNIQUE\b/i.test(tableRow.sql);
+    if (!colNames.has('custom_slug') || !colNames.has('slug_active') || hasLegacyUniqueTokenHash) {
+      this.rebuildShareLinksWithCurrentSchema(
+        colNames.has('custom_slug'),
+        colNames.has('slug_active')
+      );
+      return;
+    }
+
+    this.ensureShareLinksIndexes();
   }
 
   private seedInitialAdmin(): void {
@@ -2907,6 +2966,8 @@ export class AppDatabase {
       id: row.id,
       tokenHash: row.token_hash,
       tokenPrefix: row.token_prefix,
+      customSlug: row.custom_slug || null,
+      slugActive: Boolean(row.slug_active),
       resourceType: row.resource_type as ShareResourceType,
       resourceId: row.resource_id,
       mode: row.mode as ShareLinkMode,
@@ -2934,6 +2995,7 @@ export class AppDatabase {
       resourceType: row.resourceType,
       resourceId: row.resourceId,
       tokenPrefix: row.tokenPrefix,
+      customSlug: row.customSlug,
       mode: row.mode,
       permissions: {
         allowRead: row.allowRead,
@@ -3391,10 +3453,34 @@ export class AppDatabase {
 
   public getShareLinkByTokenHash(tokenHash: string): StoredShareLinkRow | null {
     const row = this.db
-      .prepare(this.getShareLinkSelectSql(`WHERE sl.token_hash = ?`))
+      .prepare(
+        this.getShareLinkSelectSql(
+          `WHERE sl.token_hash = ? ORDER BY sl.slug_active DESC, sl.created_at DESC, sl.rowid DESC LIMIT 1`
+        )
+      )
       .get(tokenHash) as any;
     if (!row) return null;
     return this.mapShareLinkRow(row);
+  }
+
+  public resolveShareLinkByToken(rawToken: string): StoredShareLinkRow | null {
+    if (typeof rawToken !== 'string' || !rawToken) return null;
+    const direct = this.getShareLinkByTokenHash(hashShareToken(rawToken));
+    if (direct) return direct;
+
+    const lower = rawToken.toLowerCase();
+    if (lower !== rawToken && isValidCustomShareSlug(lower)) {
+      const row = this.db
+        .prepare(
+          this.getShareLinkSelectSql(
+            `WHERE sl.custom_slug = ? ORDER BY sl.slug_active DESC, sl.created_at DESC, sl.rowid DESC LIMIT 1`
+          )
+        )
+        .get(lower) as any;
+      if (row) return this.mapShareLinkRow(row);
+    }
+
+    return null;
   }
 
   public getShareLinkById(id: string): StoredShareLinkRow | null {
@@ -3412,9 +3498,6 @@ export class AppDatabase {
     this.assertCanManageShareResource(user, input.resourceType, input.resourceId);
 
     const id = crypto.randomUUID();
-    const rawToken = generateShareToken();
-    const tokenHash = hashShareToken(rawToken);
-    const tokenPrefix = rawToken.slice(0, 6);
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
     const expiresAt = resolveShareExpirationIso(input.expiresIn, nowMs);
@@ -3422,13 +3505,110 @@ export class AppDatabase {
     const allowRead = input.permissions.allowRead ? 1 : 0;
     const allowCopy = input.resourceType === 'note' && input.permissions.allowCopy ? 1 : 0;
     const allowDownload = input.permissions.allowDownload ? 1 : 0;
+    const customSlug = input.customSlug?.trim() ? input.customSlug.trim().toLowerCase() : null;
+
+    if (customSlug) {
+      const rawToken = customSlug;
+      const tokenHash = hashShareToken(rawToken);
+      const tokenPrefix = rawToken.slice(0, 6);
+
+      this.db.exec('BEGIN IMMEDIATE');
+      try {
+        // Libera slugs customizados que já expiraram naturalmente
+        this.db
+          .prepare(
+            `UPDATE share_links
+             SET slug_active = 0
+             WHERE custom_slug = ?
+               AND slug_active = 1
+               AND expires_at IS NOT NULL
+               AND expires_at <= ?`
+          )
+          .run(customSlug, nowIso);
+
+        const conflict = this.db
+          .prepare(
+            `SELECT id
+             FROM share_links
+             WHERE (custom_slug = ? AND slug_active = 1)
+                OR (token_hash = ? AND custom_slug IS NULL)
+             LIMIT 1`
+          )
+          .get(customSlug, tokenHash) as { id: string } | undefined;
+
+        if (conflict) {
+          throw new ShareOperationError(
+            409,
+            'Este endereço personalizado já está em uso por outro link ativo. Escolha outro nome.',
+            'slug_in_use'
+          );
+        }
+
+        try {
+          this.db
+            .prepare(
+              `INSERT INTO share_links (
+                 id, token_hash, token_prefix, custom_slug, slug_active,
+                 resource_type, resource_id, mode, password_hash,
+                 allow_read, allow_copy, allow_download, created_by_user_id, created_at, expires_at
+               ) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            )
+            .run(
+              id,
+              tokenHash,
+              tokenPrefix,
+              customSlug,
+              input.resourceType,
+              input.resourceId,
+              input.mode,
+              passwordHash,
+              allowRead,
+              allowCopy,
+              allowDownload,
+              user.id,
+              nowIso,
+              expiresAt
+            );
+        } catch (err: any) {
+          if (typeof err?.message === 'string' && /UNIQUE constraint failed/i.test(err.message)) {
+            throw new ShareOperationError(
+              409,
+              'Este endereço personalizado já está em uso por outro link ativo. Escolha outro nome.',
+              'slug_in_use'
+            );
+          }
+          throw err;
+        }
+
+        this.db.exec('COMMIT');
+      } catch (err) {
+        try {
+          this.db.exec('ROLLBACK');
+        } catch {
+          // Ignora erro caso transação já tenha sido revertida
+        }
+        throw err;
+      }
+
+      const created = this.getShareLinkById(id)!;
+      return {
+        link: this.toShareLinkSummary(created, user),
+        token: rawToken,
+        sharePath: `/compartilhar/${rawToken}`,
+      };
+    }
+
+    const rawToken = generateShareToken();
+    const tokenHash = hashShareToken(rawToken);
+    const tokenPrefix = rawToken.slice(0, 6);
 
     this.db
       .prepare(
         `INSERT INTO share_links (
-           id, token_hash, token_prefix, resource_type, resource_id, mode, password_hash,
+           id, token_hash, token_prefix, custom_slug, slug_active,
+           resource_type, resource_id, mode, password_hash,
            allow_read, allow_copy, allow_download, created_by_user_id, created_at, expires_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         ) VALUES (?, ?, ?, NULL, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         id,
@@ -3542,7 +3722,12 @@ export class AppDatabase {
 
     const nowIso = new Date().toISOString();
     this.db
-      .prepare(`UPDATE share_links SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ?`)
+      .prepare(
+        `UPDATE share_links
+         SET revoked_at = COALESCE(revoked_at, ?),
+             slug_active = 0
+         WHERE id = ?`
+      )
       .run(nowIso, linkId);
 
     const updated = this.getShareLinkById(linkId)!;
@@ -3616,7 +3801,8 @@ export class AppDatabase {
                used_by_user_id = ?,
                used_by_ip = ?,
                access_count = access_count + 1,
-               last_accessed_at = ?
+               last_accessed_at = ?,
+               slug_active = 0
            WHERE id = ?
              AND mode = 'one_time'
              AND used_at IS NULL

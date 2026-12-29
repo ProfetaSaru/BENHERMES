@@ -9,7 +9,15 @@ import { createApiHandler } from './apiRouter.ts';
 import { signAuthToken } from './auth.ts';
 import { hashShareToken } from './shareGrant.ts';
 import { ShareRateLimiter } from './shareRateLimit.ts';
-import { getShareFilePreviewInfo, SHARE_TOKEN_RE } from '../src/types/shareLinks.ts';
+import {
+  getShareFilePreviewInfo,
+  isValidCustomShareSlug,
+  isValidShareTokenFormat,
+  normalizeCustomShareSlug,
+  SHARE_TOKEN_RE,
+  suggestCustomShareSlug,
+  validateCreateShareLinkInput,
+} from '../src/types/shareLinks.ts';
 
 interface ApiResponse {
   status: number;
@@ -2897,5 +2905,692 @@ describe('Links de Compartilhamento (Notas e Arquivos): Segurança, Atomicidade,
     expect(unlockOtGoneRes.status).toBe(410);
     expect(unlockOtGoneRes.data.code).toBe('resource_deleted');
     expect(db.getShareLinkById(otLinkGone.data.link.id)!.usedAt).toBeNull();
+  });
+
+  it('cria links com customSlug para nota, arquivo e pasta nos modos one_time e password e valida formatos e normalização', async () => {
+    // 1. Validação de helpers e entradas inválidas
+    expect(normalizeCustomShareSlug('  Relatório Mensal 2026  ')).toBe('relatorio-mensal-2026');
+    expect(suggestCustomShareSlug('Manual Operação (2026) — Versão Final!')).toBe(
+      'manual-operacao-2026-versao-final'
+    );
+    expect(suggestCustomShareSlug('ab')).toBe('');
+    expect(suggestCustomShareSlug('Admin')).toBe('');
+    expect(isValidCustomShareSlug('manual-vendas')).toBe(true);
+    expect(isValidCustomShareSlug('admin')).toBe(false);
+    expect(isValidShareTokenFormat('Manual-Vendas')).toBe(true);
+    expect(isValidShareTokenFormat('admin')).toBe(false);
+    expect(isValidShareTokenFormat('foo/bar')).toBe(false);
+
+    const invalidSlugs = [
+      'ab', // < 3 chars
+      'a'.repeat(65), // > 64 chars
+      'foo/bar',
+      'foo@bar',
+      '-abc',
+      'abc-',
+      'a--b',
+      'admin',
+      'unlock',
+      'compartilhar',
+    ];
+
+    for (const badSlug of invalidSlugs) {
+      const check = validateCreateShareLinkInput({
+        resourceType: 'note',
+        resourceId: 'n-1',
+        mode: 'one_time',
+        permissions: { allowRead: true, allowCopy: true, allowDownload: false },
+        expiresIn: '24h',
+        customSlug: badSlug,
+      });
+      expect(check.valid, `slug "${badSlug}" deveria ser inválido`).toBe(false);
+    }
+
+    const noteRes = await callApi(handler, {
+      method: 'POST',
+      url: '/api/notes',
+      token: supervisorAToken,
+      body: { title: 'Nota Custom', content: 'Conteúdo da nota customizada' },
+    });
+    const noteId = noteRes.data.note.id;
+
+    const supOwner = {
+      id: supervisorAId,
+      username: 'sup_a',
+      displayName: 'Marcos Supervisor A',
+      role: 'supervisor' as const,
+    };
+    const { file } = createDiskFile(supOwner, {
+      name: 'manual.txt',
+      content: 'Conteúdo do manual customizado',
+    });
+
+    const folderRes = await callApi(handler, {
+      method: 'POST',
+      url: '/api/files/folders',
+      token: supervisorAToken,
+      body: { name: 'Pasta Custom' },
+    });
+    const folderId = folderRes.data.folder.id;
+
+    // 2. Normalização na API ('Relatório Mensal 2026' -> 'relatorio-mensal-2026') e ambos os modos
+    const noteOneTime = await callApi(handler, {
+      method: 'POST',
+      url: '/api/share-links',
+      token: supervisorAToken,
+      body: {
+        resourceType: 'note',
+        resourceId: noteId,
+        mode: 'one_time',
+        customSlug: '  Relatório Mensal 2026  ',
+        permissions: { allowRead: true, allowCopy: true, allowDownload: true },
+        expiresIn: '24h',
+      },
+    });
+    expect(noteOneTime.status).toBe(201);
+    expect(noteOneTime.data.token).toBe('relatorio-mensal-2026');
+    expect(noteOneTime.data.sharePath).toBe('/compartilhar/relatorio-mensal-2026');
+    expect(noteOneTime.data.link.customSlug).toBe('relatorio-mensal-2026');
+
+    const filePassword = await callApi(handler, {
+      method: 'POST',
+      url: '/api/share-links',
+      token: supervisorAToken,
+      body: {
+        resourceType: 'file',
+        resourceId: file.id,
+        mode: 'password',
+        password: 'SenhaCustom1',
+        customSlug: 'manual-arquivo-2026',
+        permissions: { allowRead: true, allowCopy: false, allowDownload: true },
+        expiresIn: '24h',
+      },
+    });
+    expect(filePassword.status).toBe(201);
+    expect(filePassword.data.link.customSlug).toBe('manual-arquivo-2026');
+    expect(filePassword.data.sharePath).toBe('/compartilhar/manual-arquivo-2026');
+
+    const folderOneTime = await callApi(handler, {
+      method: 'POST',
+      url: '/api/share-links',
+      token: supervisorAToken,
+      body: {
+        resourceType: 'folder',
+        resourceId: folderId,
+        mode: 'one_time',
+        customSlug: 'pasta-equipe-2026',
+        permissions: { allowRead: true, allowCopy: false, allowDownload: true },
+        expiresIn: '24h',
+      },
+    });
+    expect(folderOneTime.status).toBe(201);
+    expect(folderOneTime.data.link.customSlug).toBe('pasta-equipe-2026');
+
+    const folderPassword = await callApi(handler, {
+      method: 'POST',
+      url: '/api/share-links',
+      token: supervisorAToken,
+      body: {
+        resourceType: 'folder',
+        resourceId: folderId,
+        mode: 'password',
+        password: 'PastaCustom2026',
+        customSlug: 'pasta-protegida-2026',
+        permissions: { allowRead: true, allowCopy: false, allowDownload: true },
+        expiresIn: '7d',
+      },
+    });
+    expect(folderPassword.status).toBe(201);
+    expect(folderPassword.data.link.customSlug).toBe('pasta-protegida-2026');
+
+    // 3. Rejeição na API com 400 para slug inválido
+    const badCreate = await callApi(handler, {
+      method: 'POST',
+      url: '/api/share-links',
+      token: supervisorAToken,
+      body: {
+        resourceType: 'note',
+        resourceId: noteId,
+        mode: 'one_time',
+        customSlug: 'admin',
+        permissions: { allowRead: true, allowCopy: true, allowDownload: false },
+        expiresIn: '1h',
+      },
+    });
+    expect(badCreate.status).toBe(400);
+  });
+
+  it('retorna 409 slug_in_use em conflito ativo (inclusive variando maiúsculas/minúsculas) e permite reutilização após revogação, consumo e expiração', async () => {
+    const note1 = (
+      await callApi(handler, {
+        method: 'POST',
+        url: '/api/notes',
+        token: supervisorAToken,
+        body: { title: 'Nota 1', content: 'Conteúdo 1' },
+      })
+    ).data.note;
+    const note2 = (
+      await callApi(handler, {
+        method: 'POST',
+        url: '/api/notes',
+        token: supervisorAToken,
+        body: { title: 'Nota 2', content: 'Conteúdo 2' },
+      })
+    ).data.note;
+
+    // 1. Link ativo com slug 'aviso-importante'
+    const first = await callApi(handler, {
+      method: 'POST',
+      url: '/api/share-links',
+      token: supervisorAToken,
+      body: {
+        resourceType: 'note',
+        resourceId: note1.id,
+        mode: 'password',
+        password: 'Senha123',
+        customSlug: 'aviso-importante',
+        permissions: { allowRead: true, allowCopy: true, allowDownload: false },
+        expiresIn: '24h',
+      },
+    });
+    expect(first.status).toBe(201);
+
+    // Conflito ativo (incluindo variação de caixa) -> 409 slug_in_use
+    const conflict = await callApi(handler, {
+      method: 'POST',
+      url: '/api/share-links',
+      token: supervisorAToken,
+      body: {
+        resourceType: 'note',
+        resourceId: note2.id,
+        mode: 'one_time',
+        customSlug: 'Aviso-Importante',
+        permissions: { allowRead: true, allowCopy: true, allowDownload: false },
+        expiresIn: '1h',
+      },
+    });
+    expect(conflict.status).toBe(409);
+    expect(conflict.data.code).toBe('slug_in_use');
+
+    // 2. Reutilização após revogação
+    const revokeRes = await callApi(handler, {
+      method: 'DELETE',
+      url: `/api/share-links/${first.data.link.id}`,
+      token: supervisorAToken,
+    });
+    expect(revokeRes.status).toBe(200);
+
+    const second = await callApi(handler, {
+      method: 'POST',
+      url: '/api/share-links',
+      token: supervisorAToken,
+      body: {
+        resourceType: 'note',
+        resourceId: note2.id,
+        mode: 'one_time',
+        customSlug: 'aviso-importante',
+        permissions: { allowRead: true, allowCopy: true, allowDownload: false },
+        expiresIn: '24h',
+      },
+    });
+    expect(second.status).toBe(201);
+    expect(second.data.link.id).not.toBe(first.data.link.id);
+
+    // Histórico da nota 1 preserva customSlug e status 'revoked'
+    const listNote1 = await callApi(handler, {
+      method: 'GET',
+      url: `/api/share-links?resourceType=note&resourceId=${note1.id}`,
+      token: supervisorAToken,
+    });
+    expect(listNote1.status).toBe(200);
+    expect(listNote1.data.links[0].customSlug).toBe('aviso-importante');
+    expect(listNote1.data.links[0].status).toBe('revoked');
+
+    // Lookup público resolve para o link ativo (second: one_time)
+    const metaActive = await callApi(handler, {
+      method: 'GET',
+      url: '/api/share/aviso-importante',
+    });
+    expect(metaActive.status).toBe(200);
+    expect(metaActive.data.mode).toBe('one_time');
+
+    // 3. Reutilização após consumo one_time
+    const unlockSecond = await callApi(handler, {
+      method: 'POST',
+      url: '/api/share/aviso-importante/unlock',
+    });
+    expect(unlockSecond.status).toBe(200);
+    expect(unlockSecond.data.note.id).toBe(note2.id);
+
+    const third = await callApi(handler, {
+      method: 'POST',
+      url: '/api/share-links',
+      token: supervisorAToken,
+      body: {
+        resourceType: 'note',
+        resourceId: note1.id,
+        mode: 'password',
+        password: 'NovaSenha123',
+        customSlug: 'aviso-importante',
+        permissions: { allowRead: true, allowCopy: false, allowDownload: false },
+        expiresIn: '1h',
+      },
+    });
+    expect(third.status).toBe(201);
+
+    // Histórico da nota 2 preserva customSlug e status 'used'
+    const listNote2 = await callApi(handler, {
+      method: 'GET',
+      url: `/api/share-links?resourceType=note&resourceId=${note2.id}`,
+      token: supervisorAToken,
+    });
+    expect(listNote2.data.links[0].customSlug).toBe('aviso-importante');
+    expect(listNote2.data.links[0].status).toBe('used');
+
+    // 4. Reutilização após expiração natural
+    const pastIso = new Date(Date.now() - 60_000).toISOString();
+    db.db.prepare(`UPDATE share_links SET expires_at = ? WHERE id = ?`).run(pastIso, third.data.link.id);
+
+    const fourth = await callApi(handler, {
+      method: 'POST',
+      url: '/api/share-links',
+      token: supervisorAToken,
+      body: {
+        resourceType: 'note',
+        resourceId: note2.id,
+        mode: 'password',
+        password: 'QuartaSenha123',
+        customSlug: 'aviso-importante',
+        permissions: { allowRead: true, allowCopy: true, allowDownload: false },
+        expiresIn: '24h',
+      },
+    });
+    expect(fourth.status).toBe(201);
+
+    const unlockFourth = await callApi(handler, {
+      method: 'POST',
+      url: '/api/share/aviso-importante/unlock',
+      body: { password: 'QuartaSenha123' },
+    });
+    expect(unlockFourth.status).toBe(200);
+    expect(unlockFourth.data.note.id).toBe(note2.id);
+
+    // Nota 1 mostra os links históricos com customSlug preservado (expired e revoked)
+    const listNote1After = await callApi(handler, {
+      method: 'GET',
+      url: `/api/share-links?resourceType=note&resourceId=${note1.id}`,
+      token: supervisorAToken,
+    });
+    expect(listNote1After.data.links.map((l: any) => l.status)).toEqual(['expired', 'revoked']);
+    expect(listNote1After.data.links.every((l: any) => l.customSlug === 'aviso-importante')).toBe(
+      true
+    );
+  });
+
+  it('lookup case-insensitive, rate limit compartilhado entre variações de caixa, grant one_time resiliente à reutilização e aleatório case-sensitive', async () => {
+    const customLimiter = new ShareRateLimiter({ maxAttempts: 10, windowMs: 60_000 });
+    const customHandler = createApiHandler(db, {
+      enforceIp: false,
+      shareRateLimit: customLimiter,
+    });
+
+    const supOwner = {
+      id: supervisorAId,
+      username: 'sup_a',
+      displayName: 'Marcos Supervisor A',
+      role: 'supervisor' as const,
+    };
+    const { file } = createDiskFile(supOwner, {
+      name: 'guia.txt',
+      content: 'Conteúdo do guia de vendas',
+    });
+
+    // 1. Link password com slug 'manual-vendas'
+    const pwdRes = await callApi(customHandler, {
+      method: 'POST',
+      url: '/api/share-links',
+      token: supervisorAToken,
+      body: {
+        resourceType: 'file',
+        resourceId: file.id,
+        mode: 'password',
+        password: 'Vendas2026',
+        customSlug: 'manual-vendas',
+        permissions: { allowRead: true, allowCopy: false, allowDownload: true },
+        expiresIn: '24h',
+      },
+    });
+    expect(pwdRes.status).toBe(201);
+
+    // Meta e unlock aceitam casing variado
+    const metaUpper = await callApi(customHandler, {
+      method: 'GET',
+      url: '/api/share/Manual-Vendas',
+      ip: '201.93.163.100',
+    });
+    expect(metaUpper.status).toBe(200);
+    expect(metaUpper.data.mode).toBe('password');
+
+    // 10 falhas espalhadas entre Manual-Vendas, MANUAL-VENDAS e manual-vendas compartilham o mesmo bucket
+    const casings = ['Manual-Vendas', 'MANUAL-VENDAS', 'manual-vendas'];
+    for (let i = 0; i < 10; i++) {
+      const fail = await callApi(customHandler, {
+        method: 'POST',
+        url: `/api/share/${casings[i % casings.length]}/unlock`,
+        ip: '201.93.163.100',
+        body: { password: 'errada' },
+      });
+      expect(fail.status).toBe(401);
+    }
+
+    // 11ª tentativa (mesmo com senha correta e outro casing) -> 429 rate_limited
+    const blocked = await callApi(customHandler, {
+      method: 'POST',
+      url: '/api/share/manual-VENDAS/unlock',
+      ip: '201.93.163.100',
+      body: { password: 'Vendas2026' },
+    });
+    expect(blocked.status).toBe(429);
+    expect(blocked.data.code).toBe('rate_limited');
+
+    // Outro IP consegue desbloquear usando casing misto e usar grant em /view e /download
+    const unlockOk = await callApi(customHandler, {
+      method: 'POST',
+      url: '/api/share/Manual-Vendas/unlock',
+      ip: '201.93.163.101',
+      body: { password: 'Vendas2026' },
+    });
+    expect(unlockOk.status).toBe(200);
+
+    const viewMixed = await callApi(customHandler, {
+      method: 'GET',
+      url: '/api/share/MANUAL-VENDAS/view',
+      ip: '201.93.163.101',
+      headers: { 'x-share-grant': unlockOk.data.grantToken },
+    });
+    expect(viewMixed.status).toBe(200);
+    expect(viewMixed.text).toBe('Conteúdo do guia de vendas');
+
+    // 2. Grant one_time continua válido para /view e /download mesmo após outro link reutilizar o mesmo slug
+    const oneTimeRes = await callApi(customHandler, {
+      method: 'POST',
+      url: '/api/share-links',
+      token: supervisorAToken,
+      body: {
+        resourceType: 'file',
+        resourceId: file.id,
+        mode: 'one_time',
+        customSlug: 'link-unico-reuso',
+        permissions: { allowRead: true, allowCopy: false, allowDownload: true },
+        expiresIn: '1h',
+      },
+    });
+    expect(oneTimeRes.status).toBe(201);
+
+    const otUnlock = await callApi(customHandler, {
+      method: 'POST',
+      url: '/api/share/link-unico-reuso/unlock',
+      ip: '201.93.163.102',
+    });
+    expect(otUnlock.status).toBe(200);
+    const otGrant = otUnlock.data.grantToken;
+
+    // Outro link reutiliza imediatamente 'link-unico-reuso'
+    const reusedRes = await callApi(customHandler, {
+      method: 'POST',
+      url: '/api/share-links',
+      token: supervisorAToken,
+      body: {
+        resourceType: 'file',
+        resourceId: file.id,
+        mode: 'password',
+        password: 'Reuso2026',
+        customSlug: 'link-unico-reuso',
+        permissions: { allowRead: true, allowCopy: false, allowDownload: true },
+        expiresIn: '1h',
+      },
+    });
+    expect(reusedRes.status).toBe(201);
+
+    // O grant do link one_time anterior continua válido para /view e /download!
+    const otViewAfterReuse = await callApi(customHandler, {
+      method: 'GET',
+      url: '/api/share/link-unico-reuso/view',
+      ip: '201.93.163.102',
+      headers: { 'x-share-grant': otGrant },
+    });
+    expect(otViewAfterReuse.status).toBe(200);
+    expect(otViewAfterReuse.text).toBe('Conteúdo do guia de vendas');
+
+    const otDownloadAfterReuse = await callApi(customHandler, {
+      method: 'GET',
+      url: '/api/share/link-unico-reuso/download',
+      ip: '201.93.163.102',
+      headers: { 'x-share-grant': otGrant },
+    });
+    expect(otDownloadAfterReuse.status).toBe(200);
+    expect(otDownloadAfterReuse.text).toBe('Conteúdo do guia de vendas');
+
+    // 3. Links aleatórios permanecem case-sensitive e retornam customSlug: null
+    const randomRes = await callApi(customHandler, {
+      method: 'POST',
+      url: '/api/share-links',
+      token: supervisorAToken,
+      body: {
+        resourceType: 'file',
+        resourceId: file.id,
+        mode: 'one_time',
+        permissions: { allowRead: true, allowCopy: false, allowDownload: true },
+        expiresIn: '1h',
+      },
+    });
+    expect(randomRes.status).toBe(201);
+    expect(randomRes.data.link.customSlug).toBeNull();
+    const randomToken: string = randomRes.data.token;
+    const flippedToken =
+      randomToken === randomToken.toLowerCase()
+        ? randomToken.toUpperCase()
+        : randomToken.toLowerCase();
+    expect(flippedToken).not.toBe(randomToken);
+
+    const wrongCaseRandom = await callApi(customHandler, {
+      method: 'GET',
+      url: `/api/share/${flippedToken}`,
+    });
+    expect(wrongCaseRandom.status).toBe(404);
+  });
+
+  it('migra banco legado com token_hash UNIQUE (pré-customSlug) preservando links existentes e habilitando reuso de slug', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'benhermes-slug-mig-'));
+    const tmpDbPath = path.join(tmpDir, 'legacy_pre_slug.db');
+    let rawDb: DatabaseSync | null = null;
+    let migratedDb: AppDatabase | null = null;
+
+    try {
+      rawDb = new DatabaseSync(tmpDbPath);
+      rawDb.exec(`
+        CREATE TABLE users (
+          id TEXT PRIMARY KEY,
+          username TEXT UNIQUE NOT NULL,
+          display_name TEXT NOT NULL,
+          password_hash TEXT NOT NULL,
+          role TEXT NOT NULL CHECK (role IN ('admin', 'gerente', 'supervisor', 'operador')),
+          supervisor_id TEXT NULL,
+          active INTEGER NOT NULL DEFAULT 1,
+          created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE notes (
+          id TEXT PRIMARY KEY,
+          title TEXT NOT NULL,
+          content TEXT NOT NULL,
+          category TEXT NOT NULL DEFAULT 'Geral',
+          color TEXT NOT NULL DEFAULT 'blue',
+          user_id TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE share_links (
+          id TEXT PRIMARY KEY,
+          token_hash TEXT UNIQUE NOT NULL,
+          token_prefix TEXT NOT NULL,
+          resource_type TEXT NOT NULL CHECK (resource_type IN ('note', 'file', 'folder')),
+          resource_id TEXT NOT NULL,
+          mode TEXT NOT NULL CHECK (mode IN ('one_time', 'password')),
+          password_hash TEXT NULL,
+          allow_read INTEGER NOT NULL DEFAULT 1,
+          allow_copy INTEGER NOT NULL DEFAULT 1,
+          allow_download INTEGER NOT NULL DEFAULT 1,
+          created_by_user_id TEXT NULL,
+          created_at TEXT NOT NULL,
+          expires_at TEXT NULL,
+          used_at TEXT NULL,
+          used_by_user_id TEXT NULL,
+          used_by_ip TEXT NULL,
+          access_count INTEGER NOT NULL DEFAULT 0,
+          last_accessed_at TEXT NULL,
+          revoked_at TEXT NULL,
+          FOREIGN KEY (created_by_user_id) REFERENCES users(id) ON DELETE SET NULL,
+          FOREIGN KEY (used_by_user_id) REFERENCES users(id) ON DELETE SET NULL
+        );
+
+        CREATE INDEX idx_share_links_resource ON share_links(resource_type, resource_id, created_at DESC);
+        CREATE INDEX idx_share_links_expires_at ON share_links(expires_at);
+      `);
+
+      const now = '2026-12-10T10:00:00.000Z';
+      const legacyToken = 'LegacyRandomToken12345678901234567890AB';
+      const legacyHash = hashShareToken(legacyToken);
+
+      rawDb
+        .prepare(
+          `INSERT INTO users (id, username, display_name, password_hash, role, supervisor_id, active, created_at)
+           VALUES ('u-admin', 'legacy_admin', 'Admin Legado', 'salt:hash', 'admin', NULL, 1, ?)`
+        )
+        .run(now);
+      rawDb
+        .prepare(
+          `INSERT INTO notes (id, title, content, category, color, user_id, created_at, updated_at)
+           VALUES ('note-legacy', 'Nota Legada', 'Conteúdo legado', 'Geral', 'blue', 'u-admin', ?, ?)`
+        )
+        .run(now, now);
+      rawDb
+        .prepare(
+          `INSERT INTO share_links (
+             id, token_hash, token_prefix, resource_type, resource_id, mode, password_hash,
+             allow_read, allow_copy, allow_download, created_by_user_id, created_at, expires_at
+           ) VALUES (
+             'sl-legacy', ?, ?, 'note', 'note-legacy', 'one_time', NULL,
+             1, 1, 0, 'u-admin', ?, NULL
+           )`
+        )
+        .run(legacyHash, legacyToken.slice(0, 6), now);
+
+      rawDb.close();
+      rawDb = null;
+
+      migratedDb = new AppDatabase(tmpDbPath);
+
+      const cols = migratedDb.db
+        .prepare(`PRAGMA table_info(share_links)`)
+        .all() as Array<{ name: string }>;
+      expect(cols.map((c) => c.name)).toEqual(
+        expect.arrayContaining(['custom_slug', 'slug_active'])
+      );
+
+      const indexes = migratedDb.db
+        .prepare(`SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'share_links'`)
+        .all() as Array<{ name: string }>;
+      expect(indexes.map((i) => i.name)).toEqual(
+        expect.arrayContaining([
+          'idx_share_links_token_hash',
+          'idx_share_links_random_token_hash',
+          'idx_share_links_active_custom_slug',
+        ])
+      );
+
+      const migratedHandler = createApiHandler(migratedDb, { enforceIp: false });
+      const legacyAdminToken = signAuthToken({
+        id: 'u-admin',
+        username: 'legacy_admin',
+        role: 'admin',
+      });
+
+      // Link legado continua funcionando normalmente
+      const legacyMeta = await callApi(migratedHandler, {
+        method: 'GET',
+        url: `/api/share/${legacyToken}`,
+      });
+      expect(legacyMeta.status).toBe(200);
+
+      const legacyUnlock = await callApi(migratedHandler, {
+        method: 'POST',
+        url: `/api/share/${legacyToken}/unlock`,
+      });
+      expect(legacyUnlock.status).toBe(200);
+      expect(legacyUnlock.data.note.id).toBe('note-legacy');
+
+      // Reuso de custom slug funciona após a migração (sem UNIQUE global em token_hash)
+      const c1 = await callApi(migratedHandler, {
+        method: 'POST',
+        url: '/api/share-links',
+        token: legacyAdminToken,
+        body: {
+          resourceType: 'note',
+          resourceId: 'note-legacy',
+          mode: 'one_time',
+          customSlug: 'slug-migrado',
+          permissions: { allowRead: true, allowCopy: true, allowDownload: false },
+          expiresIn: '24h',
+        },
+      });
+      expect(c1.status).toBe(201);
+
+      const revokeC1 = await callApi(migratedHandler, {
+        method: 'DELETE',
+        url: `/api/share-links/${c1.data.link.id}`,
+        token: legacyAdminToken,
+      });
+      expect(revokeC1.status).toBe(200);
+
+      const c2 = await callApi(migratedHandler, {
+        method: 'POST',
+        url: '/api/share-links',
+        token: legacyAdminToken,
+        body: {
+          resourceType: 'note',
+          resourceId: 'note-legacy',
+          mode: 'password',
+          password: 'Migrado2026',
+          customSlug: 'slug-migrado',
+          permissions: { allowRead: true, allowCopy: false, allowDownload: false },
+          expiresIn: '24h',
+        },
+      });
+      expect(c2.status).toBe(201);
+
+      const unlockC2 = await callApi(migratedHandler, {
+        method: 'POST',
+        url: '/api/share/slug-migrado/unlock',
+        body: { password: 'Migrado2026' },
+      });
+      expect(unlockC2.status).toBe(200);
+      expect(unlockC2.data.note.id).toBe('note-legacy');
+
+      migratedDb.db.close();
+      migratedDb = null;
+    } finally {
+      try {
+        rawDb?.close();
+      } catch {}
+      try {
+        migratedDb?.db.close();
+      } catch {}
+      try {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      } catch {}
+    }
   });
 });

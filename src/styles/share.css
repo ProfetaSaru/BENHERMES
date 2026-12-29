@@ -231,6 +231,68 @@
   background: var(--paper-surface);
 }
 
+/* Endereço Personalizado (Slug) */
+.share-slug-row {
+  display: flex;
+  gap: 0.5rem;
+  align-items: stretch;
+}
+
+.share-slug-input-group {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: stretch;
+  border-radius: var(--radius-sm, 8px);
+  border: 1px solid var(--line-strong);
+  background: var(--paper);
+  overflow: hidden;
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.share-slug-input-group:focus-within {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.16);
+}
+
+.share-slug-prefix {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 0.65rem;
+  background: var(--paper-surface);
+  border-right: 1px solid var(--line);
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.78rem;
+  font-weight: 600;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.share-slug-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  padding: 0.6rem 0.75rem;
+  font-size: 0.86rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color: var(--ink);
+  outline: none;
+}
+
+.share-slug-preview {
+  margin: 0.42rem 0 0;
+  font-size: 0.76rem;
+  color: var(--muted);
+  word-break: break-all;
+  line-height: 1.4;
+}
+
+.share-slug-preview.is-invalid {
+  color: var(--amber);
+}
+
 .share-btn-outline {
   display: inline-flex;
   align-items: center;
@@ -513,6 +575,37 @@
   background: var(--paper-surface);
   border: 1px solid var(--line);
   color: var(--ink);
+}
+
+.share-custom-slug-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+  max-width: 100%;
+  padding: 0.16rem 0.5rem 0.16rem 0.22rem;
+  border-radius: 6px;
+  background: var(--blue-soft);
+  border: 1px solid rgba(59, 130, 246, 0.32);
+  color: var(--blue);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.76rem;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.share-custom-slug-badge {
+  font-family: inherit;
+  font-size: 0.67rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  padding: 0.1rem 0.36rem;
+  border-radius: 4px;
+  background: var(--blue);
+  color: #ffffff;
+  flex-shrink: 0;
 }
 
 .share-badge {
@@ -1188,6 +1281,15 @@
 @media (max-width: 640px) {
   .share-mode-grid {
     grid-template-columns: 1fr;
+  }
+
+  .share-slug-row {
+    flex-direction: column;
+  }
+
+  .share-slug-prefix {
+    padding: 0 0.5rem;
+    font-size: 0.73rem;
   }
 
   .share-page-header {
