@@ -21,14 +21,22 @@ import {
   User,
   Globe,
   Info,
+  Sparkles,
 } from 'lucide-react';
 import {
+  SHARE_CUSTOM_SLUG_MAX_LENGTH,
+  SHARE_CUSTOM_SLUG_MIN_LENGTH,
+  SHARE_CUSTOM_SLUG_RE,
   SHARE_EXPIRATION_LABELS,
   SHARE_EXPIRATION_PRESETS,
   SHARE_MODE_LABELS,
   SHARE_PASSWORD_MAX_LENGTH,
   SHARE_PASSWORD_MIN_LENGTH,
+  SHARE_RESERVED_SLUGS,
   SHARE_STATUS_LABELS,
+  isValidCustomShareSlug,
+  normalizeCustomShareSlug,
+  suggestCustomShareSlug,
   validateCreateShareLinkInput,
 } from '../../types/shareLinks';
 import type {
@@ -100,6 +108,7 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({
   const [mode, setMode] = useState<ShareLinkMode>('one_time');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [customSlug, setCustomSlug] = useState('');
 
   const [allowRead, setAllowRead] = useState(true);
   const [allowCopy, setAllowCopy] = useState(true);
@@ -120,6 +129,7 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({
     setMode('one_time');
     setPassword('');
     setShowPassword(false);
+    setCustomSlug('');
     setAllowRead(true);
     setAllowCopy(resourceType === 'note');
     setAllowDownload(true);
@@ -152,6 +162,7 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({
       setSessionShareUrls({});
       setLastCreatedLinkId(null);
       setPassword('');
+      setCustomSlug('');
       setErrorMsg(null);
     }
   }, [isOpen, resourceId, resourceType, resetDefaults, loadLinks]);
@@ -200,6 +211,7 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({
       resourceId,
       mode,
       password: mode === 'password' ? password : undefined,
+      customSlug: customSlug.trim() ? customSlug : undefined,
       permissions: {
         allowRead: resourceType === 'note' ? true : allowRead,
         allowCopy: resourceType === 'note' ? allowCopy : false,
@@ -226,6 +238,7 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({
       setLinks((prev) => [res.link, ...prev.filter((item) => item.id !== res.link.id)]);
       setPassword('');
       setShowPassword(false);
+      setCustomSlug('');
 
       if (onNotify) {
         onNotify('Link de compartilhamento criado com sucesso!', 'success');
@@ -262,6 +275,37 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({
   };
 
   const lastCreatedUrl = lastCreatedLinkId ? sessionShareUrls[lastCreatedLinkId] : undefined;
+  const lastCreatedLink = lastCreatedLinkId
+    ? links.find((item) => item.id === lastCreatedLinkId)
+    : undefined;
+  const suggestedSlug = suggestCustomShareSlug(resourceTitle);
+  const trimmedCustomSlug = customSlug.trim();
+  const normalizedSlugPreview = trimmedCustomSlug ? normalizeCustomShareSlug(customSlug) : '';
+  const isCustomSlugPreviewValid =
+    normalizedSlugPreview.length > 0 && isValidCustomShareSlug(normalizedSlugPreview);
+  const customSlugHint = (() => {
+    if (!trimmedCustomSlug) return null;
+    if (normalizedSlugPreview.length < SHARE_CUSTOM_SLUG_MIN_LENGTH) {
+      return `Informe pelo menos ${SHARE_CUSTOM_SLUG_MIN_LENGTH} caracteres (letras, números e hífen).`;
+    }
+    if (normalizedSlugPreview.length > SHARE_CUSTOM_SLUG_MAX_LENGTH) {
+      return `Máximo de ${SHARE_CUSTOM_SLUG_MAX_LENGTH} caracteres.`;
+    }
+    if (!SHARE_CUSTOM_SLUG_RE.test(normalizedSlugPreview)) {
+      return 'Use apenas letras, números e hífen (sem símbolos, espaços duplos ou hífen nas pontas).';
+    }
+    if (SHARE_RESERVED_SLUGS.has(normalizedSlugPreview)) {
+      return 'Este endereço é reservado pelo sistema. Escolha outro nome.';
+    }
+    return null;
+  })();
+
+  const handleUseTitleSlug = () => {
+    if (!suggestedSlug) return;
+    setCustomSlug(suggestedSlug);
+    setErrorMsg(null);
+  };
+
   const showNonPreviewableWarning =
     resourceType === 'file' && allowRead && !allowDownload && !resourcePreviewable;
   const showFolderDownloadOnlyHint =
@@ -340,8 +384,9 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({
                 </button>
               </div>
               <p className="share-created-warning">
-                Por segurança (armazenamento hash-only), o endereço completo do link é exibido
-                apenas agora enquanto esta janela permanecer aberta.
+                {lastCreatedLink?.customSlug
+                  ? 'Link com endereço personalizado: este link permanece disponível para cópia na lista abaixo enquanto estiver ativo.'
+                  : 'Por segurança (armazenamento hash-only), o endereço completo do link é exibido apenas agora enquanto esta janela permanecer aberta.'}
               </p>
             </div>
           )}
@@ -433,6 +478,66 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({
                 </div>
               </div>
             )}
+
+            <div>
+              <label className="share-field-label" htmlFor="share-link-custom-slug-input">
+                Endereço personalizado (opcional)
+              </label>
+              <div className="share-slug-row">
+                <div className="share-slug-input-group">
+                  <span className="share-slug-prefix">/compartilhar/</span>
+                  <input
+                    id="share-link-custom-slug-input"
+                    type="text"
+                    className="share-slug-input"
+                    placeholder="ex: manual-operacao"
+                    value={customSlug}
+                    onChange={(e) => {
+                      setCustomSlug(e.target.value);
+                      setErrorMsg(null);
+                    }}
+                    maxLength={SHARE_CUSTOM_SLUG_MAX_LENGTH}
+                    autoComplete="off"
+                    spellCheck={false}
+                  />
+                </div>
+                <button
+                  type="button"
+                  className="share-btn-outline"
+                  onClick={handleUseTitleSlug}
+                  disabled={!suggestedSlug}
+                  title={
+                    suggestedSlug
+                      ? `Usar "${suggestedSlug}"`
+                      : 'Título sem caracteres suficientes para gerar endereço'
+                  }
+                >
+                  <Sparkles size={14} />
+                  <span>Usar título</span>
+                </button>
+              </div>
+
+              {trimmedCustomSlug && (
+                <p
+                  className={`share-slug-preview ${isCustomSlugPreviewValid ? '' : 'is-invalid'}`}
+                >
+                  {isCustomSlugPreviewValid
+                    ? `Prévia: ${window.location.origin}/compartilhar/${normalizedSlugPreview}`
+                    : customSlugHint}
+                </p>
+              )}
+
+              {mode === 'one_time' && trimmedCustomSlug.length > 0 && (
+                <div className="share-alert share-alert-warning" style={{ marginTop: '0.55rem' }}>
+                  <ShieldAlert size={16} className="share-alert-icon" />
+                  <span>
+                    Atenção: links de uso único não exigem senha. Um endereço previsível pode ser
+                    aberto e consumido por outra pessoa na rede antes do destinatário. Para
+                    conteúdos sensíveis, prefira link aleatório ou proteja com senha.
+                  </span>
+                </div>
+              )}
+            </div>
 
             <div>
               <span className="share-field-label">Permissões do link</span>
@@ -609,14 +714,26 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({
             ) : (
               <div className="share-links-list">
                 {links.map((link) => {
-                  const sessionUrl = sessionShareUrls[link.id];
+                  const copyUrl = link.customSlug
+                    ? `${window.location.origin}/compartilhar/${link.customSlug}`
+                    : sessionShareUrls[link.id];
                   const copyKey = `item-${link.id}`;
 
                   return (
                     <div key={link.id} className="share-link-item">
                       <div className="share-link-item-top">
                         <div className="share-link-badges">
-                          <span className="share-token-prefix">{link.tokenPrefix}...</span>
+                          {link.customSlug ? (
+                            <span
+                              className="share-custom-slug-chip"
+                              title={`/compartilhar/${link.customSlug}`}
+                            >
+                              <span className="share-custom-slug-badge">Personalizado</span>
+                              <span>/compartilhar/{link.customSlug}</span>
+                            </span>
+                          ) : (
+                            <span className="share-token-prefix">{link.tokenPrefix}...</span>
+                          )}
                           <span className={`share-badge share-badge-mode-${link.mode}`}>
                             {link.mode === 'one_time' ? <Flame size={11} /> : <Lock size={11} />}
                             <span>{SHARE_MODE_LABELS[link.mode]}</span>
@@ -627,12 +744,12 @@ export const ShareLinkModal: React.FC<ShareLinkModalProps> = ({
                         </div>
 
                         <div className="share-link-actions-row">
-                          {sessionUrl && link.status === 'active' && (
+                          {copyUrl && link.status === 'active' && (
                             <button
                               type="button"
                               className="share-btn-outline"
                               style={{ padding: '0.28rem 0.6rem', fontSize: '0.75rem' }}
-                              onClick={() => void handleCopyUrl(sessionUrl, copyKey)}
+                              onClick={() => void handleCopyUrl(copyUrl, copyKey)}
                             >
                               {copiedKey === copyKey ? <Check size={12} /> : <Copy size={12} />}
                               <span>{copiedKey === copyKey ? 'Copiado!' : 'Copiar'}</span>
