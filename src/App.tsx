@@ -17,6 +17,12 @@ import { TopNavbar } from './components/layout/TopNavbar';
 import { ToolPlaceholder } from './components/layout/ToolPlaceholder';
 import { ReportsHub } from './components/reports/ReportsHub';
 import { LoginScreen } from './components/auth/LoginScreen';
+import {
+  PostLoginLoadingScreen,
+  POST_LOGIN_EXIT_DURATION_MS,
+  POST_LOGIN_MAX_DURATION_MS,
+  POST_LOGIN_MIN_DURATION_MS,
+} from './components/auth/PostLoginLoadingScreen';
 import { Modal } from './components/common/Modal';
 import { NewReportChoiceModal } from './components/common/NewReportChoiceModal';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
@@ -106,6 +112,8 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
   const confirm = useConfirm();
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [authChecking, setAuthChecking] = useState<boolean>(true);
+  const [postLoginPhase, setPostLoginPhase] = useState<'idle' | 'loading' | 'exiting'>('idle');
+  const postLoginStartedAtRef = useRef<number>(0);
   const [loginInitialError, setLoginInitialError] = useState<string>('');
   const [draftsHydratedForUser, setDraftsHydratedForUser] = useState<string | null>(null);
   const [draftsLoadError, setDraftsLoadError] = useState<string | null>(null);
@@ -888,6 +896,44 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
     notify('Todas as tarefas foram excluídas.', 'success');
   };
 
+  const isPostLoginDataReady = Boolean(
+    currentUser && (draftsHydratedForUser === currentUser.id || draftsLoadError)
+  );
+
+  useEffect(() => {
+    if (postLoginPhase !== 'loading' || !currentUser) return;
+
+    const elapsed = Date.now() - postLoginStartedAtRef.current;
+    const maxRemaining = Math.max(0, POST_LOGIN_MAX_DURATION_MS - elapsed);
+
+    const safetyTimer = window.setTimeout(() => {
+      setPostLoginPhase('exiting');
+    }, maxRemaining);
+
+    let readyTimer: number | undefined;
+    if (isPostLoginDataReady) {
+      const minRemaining = Math.max(0, POST_LOGIN_MIN_DURATION_MS - elapsed);
+      readyTimer = window.setTimeout(() => {
+        setPostLoginPhase('exiting');
+      }, minRemaining);
+    }
+
+    return () => {
+      window.clearTimeout(safetyTimer);
+      if (readyTimer !== undefined) {
+        window.clearTimeout(readyTimer);
+      }
+    };
+  }, [postLoginPhase, currentUser, isPostLoginDataReady]);
+
+  useEffect(() => {
+    if (postLoginPhase !== 'exiting') return;
+    const exitTimer = window.setTimeout(() => {
+      setPostLoginPhase('idle');
+    }, POST_LOGIN_EXIT_DURATION_MS);
+    return () => window.clearTimeout(exitTimer);
+  }, [postLoginPhase]);
+
   if (authChecking) {
     return (
       <div
@@ -909,6 +955,8 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
     return (
       <LoginScreen
         onLoginSuccess={(user) => {
+          postLoginStartedAtRef.current = Date.now();
+          setPostLoginPhase('loading');
           clearWorkingReportState();
           setLoginInitialError('');
           setCurrentUser(user);
@@ -922,7 +970,15 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
   }
 
   return (
-    <div className="dashboard-root">
+    <>
+      {postLoginPhase !== 'idle' && (
+        <PostLoginLoadingScreen
+          user={currentUser}
+          isDataReady={isPostLoginDataReady}
+          isExiting={postLoginPhase === 'exiting'}
+        />
+      )}
+      <div className="dashboard-root" aria-hidden={postLoginPhase !== 'idle'}>
       <Sidebar
         items={navItems}
         activeToolId={activeToolId}
@@ -1159,7 +1215,8 @@ const AuthenticatedDashboard: React.FC<AuthenticatedDashboardProps> = ({
         onKeepData={handleConfirmNewReportKeepData}
         onClearData={handleConfirmNewReportClearData}
       />
-    </div>
+      </div>
+    </>
   );
 };
 
